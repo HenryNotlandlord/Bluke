@@ -8,7 +8,7 @@ private const val INPUT_MODE_CYCLE_VERSION_PREFERENCE = "cycle_connection_modes_
 
 // Bumped whenever a mode joins the defaults. An untouched older default is upgraded once per bump,
 // so a mode the user unticks afterwards stays unticked even though the set now looks like an old default.
-private const val INPUT_MODE_CYCLE_VERSION = 1
+private const val INPUT_MODE_CYCLE_VERSION = 2
 
 enum class InputMode(
     val id: Int,
@@ -17,9 +17,8 @@ enum class InputMode(
 ) {
     KEYBOARD(0, "keyboard", "Keyboard"),
     TOUCHPAD(1, "touchpad", "Touchpad"),
-    GAMEPAD(2, "gamepad", "Gamepad"),
     MEDIA_PRESENTATION(4, "media_presentation", "Multimedia"),
-    // Id 3 belonged to a removed mode and is migrated away, so it is not reused.
+    // Ids 2 and 3 belonged to removed modes and are not reused.
     PHONE_KEYBOARD(5, "phone_keyboard", "Phone Keyboard"),
     ;
 
@@ -35,6 +34,7 @@ private val legacyDefaultModeKeySets = setOf(
 )
 private const val REMOVED_MOUSE_MODE_KEY = "mouse"
 private const val REMOVED_KEYBOARD_TOUCHPAD_MODE_KEY = "keyboard_touchpad"
+private const val REMOVED_GAMEPAD_MODE_KEY = "gamepad"
 val defaultInputModeKeys: Set<String> = InputMode.entries.mapTo(linkedSetOf()) { it.preferenceKey }
 
 fun normalizeInputModeKeys(savedKeys: Set<String>?, upgradeLegacyDefaults: Boolean = true): Set<String> {
@@ -44,7 +44,7 @@ fun normalizeInputModeKeys(savedKeys: Set<String>?, upgradeLegacyDefaults: Boole
         else -> savedKeys.mapNotNullTo(linkedSetOf()) { key ->
             when (key) {
                 REMOVED_MOUSE_MODE_KEY -> InputMode.MEDIA_PRESENTATION.preferenceKey
-                REMOVED_KEYBOARD_TOUCHPAD_MODE_KEY -> null
+                REMOVED_KEYBOARD_TOUCHPAD_MODE_KEY, REMOVED_GAMEPAD_MODE_KEY -> null
                 else -> key
             }
         }.filterTo(linkedSetOf()) { key ->

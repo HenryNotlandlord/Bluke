@@ -13,3 +13,34 @@ object TouchpadGesturePolicy {
     fun isSecondTap(elapsedSinceReleaseMillis: Long): Boolean =
         elapsedSinceReleaseMillis in 0..DOUBLE_TAP_TIMEOUT_MILLIS
 }
+
+internal class MouseWheelScrollAccumulator(
+    private val thresholdPx: Float,
+    private val direction: Int = 1,
+) {
+    private var accumulatedY = 0f
+
+    init {
+        require(thresholdPx > 0f)
+        require(direction == -1 || direction == 1)
+    }
+
+    fun add(deltaY: Float): Int {
+        accumulatedY += deltaY
+        var steps = 0
+        while (accumulatedY <= -thresholdPx) {
+            steps += direction
+            accumulatedY += thresholdPx
+        }
+        while (accumulatedY >= thresholdPx) {
+            steps -= direction
+            accumulatedY -= thresholdPx
+        }
+        return steps
+    }
+
+    fun reset() {
+        accumulatedY = 0f
+    }
+
+}

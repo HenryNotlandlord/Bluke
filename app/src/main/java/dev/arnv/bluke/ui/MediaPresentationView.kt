@@ -465,7 +465,7 @@ private fun MultimediaButtonDeck(
                     triggerVibration,
                 )
                 MultimediaActionButton(
-                    RemoteAction.Key(resourceContext.getString(R.string.ui_start), null, KeyboardLayouts.KEY_F5),
+                    RemoteAction.Key("Space", null, KeyboardLayouts.KEY_SPACE),
                     btManager,
                     buttonWidth,
                     buttonHeight,
@@ -473,7 +473,7 @@ private fun MultimediaButtonDeck(
                     triggerVibration,
                 )
                 MultimediaActionButton(
-                    RemoteAction.Key(resourceContext.getString(R.string.ui_menu), null, KEY_APPLICATION),
+                    RemoteAction.Key("Esc", null, KeyboardLayouts.KEY_ESC),
                     btManager,
                     buttonWidth,
                     buttonHeight,
@@ -543,19 +543,25 @@ private fun MultimediaTouchpad(
     triggerVibration: (Long) -> Unit,
     modifier: Modifier,
 ) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(RemoteTouchpadColor)
-            .testTag("multimedia_touchpad"),
-    ) {
-        TouchGestureLayer(
+    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            modifier = Modifier.weight(1f).fillMaxHeight()
+                .clip(RoundedCornerShape(8.dp))
+                .background(RemoteTouchpadColor)
+                .testTag("multimedia_touchpad"),
+        ) {
+            TouchGestureLayer(
+                btManager = btManager,
+                sensitivity = sensitivity,
+                scrollSensitivity = scrollSensitivity,
+                buttonMode = TrackpadButtonMode.CLICKPAD,
+                triggerVibration = triggerVibration,
+                showNumpadLed = false,
+            )
+        }
+        MouseWheelStrip(
             btManager = btManager,
-            sensitivity = sensitivity,
-            scrollSensitivity = scrollSensitivity,
-            buttonMode = TrackpadButtonMode.CLICKPAD,
-            triggerVibration = triggerVibration,
-            showNumpadLed = false,
+            modifier = Modifier.width(34.dp).fillMaxHeight(),
         )
     }
 }
@@ -736,20 +742,20 @@ private val homeAction = RemoteAction.Key("Home", null, KeyboardLayouts.KEY_HOME
 private val endAction = RemoteAction.Key("End", null, KeyboardLayouts.KEY_END)
 private val pageUpAction = RemoteAction.Key("PgUp", null, KeyboardLayouts.KEY_PAGEUP)
 private val pageDownAction = RemoteAction.Key("PgDn", null, KeyboardLayouts.KEY_PAGEDOWN)
-private val blackAction = RemoteAction.Key("Black", null, KeyboardLayouts.KEY_B)
+private val tabAction = RemoteAction.Key("Tab", null, KeyboardLayouts.KEY_TAB)
 
 private val landscapeMediaRows = listOf(
     listOf(muteAction, volumeUpAction, volumeDownAction),
     listOf(previousAction, playAction, nextAction),
     listOf(escapeAction, homeAction, endAction),
-    listOf(pageUpAction, pageDownAction, blackAction),
+    listOf(pageUpAction, pageDownAction, tabAction),
 )
 
 // Content is rotated -90 degrees when held upright, so later rows appear further to the
 // user's left. Next sits above Play and Previous below it so they read Previous, Play, Next.
 private val portraitHeldMediaRows = listOf(
     listOf(muteAction, volumeUpAction, volumeDownAction),
-    listOf(nextAction, escapeAction, blackAction),
+    listOf(nextAction, escapeAction, tabAction),
     listOf(playAction, pageDownAction, endAction),
     listOf(previousAction, pageUpAction, homeAction),
 )
@@ -956,7 +962,6 @@ private fun MultimediaTopBar(
     }
 }
 
-private const val KEY_APPLICATION = 0x65
 private const val POSTURE_ENTRY_DEGREES = 20
 internal const val POSTURE_STABILITY_MILLIS = 500L
 

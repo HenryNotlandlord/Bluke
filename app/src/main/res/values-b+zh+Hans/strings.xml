@@ -230,7 +230,7 @@
     <string name="ui_bluke_is_a_generic_hid_gamepad_not_an_xbox_xinput_device_some_newer_wind">Bluke 是通用 HID 手柄，并非 Xbox XInput 设备。部分较新的 Windows 游戏在没有兼容层时只接受 XInput。</string>
     <string name="ui_platform_limitations">平台限制</string>
     <string name="ui_support_depends_on_the_phone_firmware_exposing_android_s_bluetooth_hid_d">能否使用取决于手机固件是否提供 Android 蓝牙 HID Device 角色。</string>
-    <string name="ui_apple_hosts_may_pair_but_can_restrict_composite_keyboard_pointer_or_game">Apple 设备可能可以配对，但会限制复合键盘、指针或手柄功能；具体表现因 iOS/iPadOS 版本而异。</string>
+    <string name="ui_apple_hosts_may_pair_but_can_restrict_composite_keyboard_pointer_or_game">Apple 设备可能会限制部分键盘、指针或多媒体功能；具体表现因 iOS/iPadOS 版本而异。</string>
     <string name="ui_host_audio_routing_prevention_is_a_best_effort_workaround_for_linux_and_">阻止主机接管音频是面向 Linux 的尽力修复方案，可能被主机或手机固件撤销。</string>
     <string name="ui_if_android_repeatedly_rejects_hid_registration_use_retry_once_the_incomp">如果 Android 反复拒绝 HID 注册，请重试一次。只有在达到注册尝试上限后才会显示设备不兼容界面。</string>
     <string name="ui_let_s_start">开始使用</string>
@@ -511,4 +511,5 @@
     <string name="ui_typing_straight_into_the_host_as_1_s">正以 %1$s 布局直接输入主机</string>
     <string name="ui_composing_1_s">正在组合：%1$s</string>
     <string name="ui_sending_1_d_keystrokes_to_go">正在发送，剩余 %1$d 次按键</string>
+    <string name="ui_scroll_wheel">滚轮</string>
 </resources>

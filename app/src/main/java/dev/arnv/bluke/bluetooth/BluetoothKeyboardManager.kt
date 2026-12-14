@@ -70,8 +70,7 @@ class BluetoothKeyboardManager(private val context: Context) {
         if (!DeveloperLogManager.isEnabled) return
         val message = "t=${android.os.SystemClock.elapsedRealtime()} thread=${Thread.currentThread().name} " +
             "$event epoch=${connectionEpoch.get()} foreground=$appInForeground " +
-            "registered=${appRegistrationState.value} mode=$registeredGamepadMode " +
-            "switching=$switchingGamepadDescriptor pending=${_hasPendingConnection.value} " +
+            "registered=${appRegistrationState.value} pending=${_hasPendingConnection.value} " +
             "target=${_connectionTargetAddress.value} host=${_connectedDevice.value?.address} closed=$closed"
         Log.d("BlukeLifecycle", message)
         DeveloperLogManager.log("BlukeLifecycle", message)
@@ -81,7 +80,6 @@ class BluetoothKeyboardManager(private val context: Context) {
     private fun submitReport(dev: BluetoothDevice, reportId: Int, report: ByteArray) {
         val hid = hidDeviceProfile
         val epoch = connectionEpoch.get()
-        val reportMode = gamepadDpadOutputMode
         if (hid != null && !closed) {
             try {
             reportExecutor.submit {
@@ -91,9 +89,8 @@ class BluetoothKeyboardManager(private val context: Context) {
                     val accepted = hid.sendReport(dev, reportId, report)
                     if (DeveloperLogManager.isEnabled) {
                         reportDiagnostics.record(reportId, accepted, android.os.SystemClock.elapsedRealtime())?.let { summary ->
-                            val axes = if (reportId == 3) gamepadAxisDiagnostic(report) else ""
                             val message = "sendReport ID=0x${reportId.toString(16)} $summary " +
-                                "mode=$reportMode epoch=$epoch $axes " +
+                                "epoch=$epoch " +
                                 "Data=[${report.joinToString(" ") { String.format("%02X", it) }}]"
                             Log.d("BlukeHID", message)
                             DeveloperLogManager.log("BlukeHID", message, LogType.BLUETOOTH_PACKET)
@@ -290,14 +287,14 @@ class BluetoothKeyboardManager(private val context: Context) {
 
     // Keyboard and Mouse/Trackpad HID descriptor definition.
 
-    private fun sdpSettings(mode: GamepadDpadOutputMode): BluetoothHidDeviceAppSdpSettings? {
+    private fun sdpSettings(): BluetoothHidDeviceAppSdpSettings? {
         return try {
             BluetoothHidDeviceAppSdpSettings(
-                "Bluke",                         // Name
-                "Bluetooth Keyboard",           // Description
+                "Bluetooth Keyboard",           // Name
+                "Keyboard and Mouse",            // Description
                 "Bluke",                         // Provider
                 BluetoothHidDevice.SUBCLASS1_COMBO, // Subclass
-                hidDescriptorForMode(mode)       // Shared keyboard and mouse descriptor
+                sharedHidDescriptor()
             )
         } catch (e: Throwable) {
             Log.e("BlukeBT", "Failed to create BluetoothHidDeviceAppSdpSettings", e)
@@ -307,66 +304,6 @@ class BluetoothKeyboardManager(private val context: Context) {
 
     private val sharedPrefs = context.getSharedPreferences("bluetooth_keyboard_prefs", Context.MODE_PRIVATE)
     private val appPreferences = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-    @Volatile
-    private var gamepadDpadOutputMode = GamepadDpadOutputMode.fromPreference(
-        appPreferences.getString(GAMEPAD_DPAD_MODE_PREFERENCE, null),
-    )
-    @Volatile
-    private var registeredGamepadMode: GamepadDpadOutputMode? = null
-    @Volatile
-    private var gamepadDescriptorSwitchJob: Job? = null
-    @Volatile
-    private var switchingGamepadDescriptor = false
-    private val _gamepadModeSwitchState = MutableStateFlow(GamepadModeSwitchState.IDLE)
-    internal val gamepadModeSwitchState: StateFlow<GamepadModeSwitchState> = _gamepadModeSwitchState
-    private val _gamepadModeSwitchError = MutableStateFlow<String?>(null)
-    private var gamepadModeSwitchHost: BluetoothDevice? = null
-    internal val gamepadModeSwitchError: StateFlow<String?> = _gamepadModeSwitchError
-    internal fun dismissGamepadModeSwitchError() { _gamepadModeSwitchError.value = null }
-    internal fun retryGamepadModeSwitch() {
-        if (canChangeGamepadMode(_gamepadModeSwitchState.value)) switchGamepadDescriptor()
-    }
-
-    internal fun changeGamepadMode(mode: GamepadDpadOutputMode): Boolean = synchronized(connectionSelectionLock) {
-        if (closed || !canChangeGamepadMode(_gamepadModeSwitchState.value)) return false
-        appPreferences.edit { putString(GAMEPAD_DPAD_MODE_PREFERENCE, mode.preferenceValue) }
-        true
-    }
-    private val behaviorPreferenceListener =
-        android.content.SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
-            if (key == GAMEPAD_DPAD_MODE_PREFERENCE) {
-                val newMode = GamepadDpadOutputMode.fromPreference(
-                    preferences.getString(GAMEPAD_DPAD_MODE_PREFERENCE, null),
-                )
-                if (newMode != gamepadDpadOutputMode) {
-                    if (!canChangeGamepadMode(_gamepadModeSwitchState.value)) {
-                        // Settings/preference writes must not bypass the same single-flight UI guard.
-                        preferences.edit { putString(GAMEPAD_DPAD_MODE_PREFERENCE, gamepadDpadOutputMode.preferenceValue) }
-                        return@OnSharedPreferenceChangeListener
-                    }
-                    val descriptorChanged = requiresGamepadDescriptorRestart(gamepadDpadOutputMode, newMode)
-                    _connectedDevice.value?.let { device ->
-                        submitReport(
-                            device,
-                            3,
-                            buildGamepadReport(0, 0, 0f, 0f, 0f, 0f, gamepadDpadOutputMode),
-                        )
-                    }
-                    gamepadDpadOutputMode = newMode
-                    if (descriptorChanged) {
-                        switchGamepadDescriptor()
-                        return@OnSharedPreferenceChangeListener
-                    }
-                    _connectedDevice.value?.let { device ->
-                        submitReport(
-                            device,
-                            3,
-                            buildGamepadReport(0, 0, 0f, 0f, 0f, 0f, newMode),
-                        )
-                    }
-                }
-            }
-        }
 
     private var lastConnectedDeviceAddress: String?
         get() = sharedPrefs.getString("last_connected_device_address", null)
@@ -417,7 +354,7 @@ class BluetoothKeyboardManager(private val context: Context) {
         override fun connect(address: String): Boolean {
             logHidEvent("command connect device=$address")
             return (!closed && !suppressIncomingConnection && sessionOperationJob?.isActive != true &&
-                (_connectionTargetAddress.value == address || switchingGamepadDescriptor) &&
+                _connectionTargetAddress.value == address &&
                 appRegistrationState.value && hidDeviceProfile?.connect(bluetoothAdapter?.getRemoteDevice(address)) == true)
                 .also { logHidEvent("result connect device=$address accepted=$it") }
         }
@@ -471,7 +408,6 @@ class BluetoothKeyboardManager(private val context: Context) {
     init {
         try {
             logHidEvent("manager init manufacturer=${Build.MANUFACTURER} model=${Build.MODEL} sdk=${Build.VERSION.SDK_INT} autoConnect=${appPreferences.getBoolean("auto_connect", true)}")
-            appPreferences.registerOnSharedPreferenceChangeListener(behaviorPreferenceListener)
             checkBluetoothCapabilities()
             registerBondReceiver()
         } catch (e: Throwable) {
@@ -498,7 +434,6 @@ class BluetoothKeyboardManager(private val context: Context) {
         }
         if (!bluetoothAdapter.isEnabled) {
             sessionOperationJob?.cancel()
-            gamepadDescriptorSwitchJob?.cancel()
             synchronized(capabilityCheckLock) {
                 capabilityCheckGeneration.incrementAndGet()
                 capabilityCheckJob?.cancel()
@@ -515,7 +450,6 @@ class BluetoothKeyboardManager(private val context: Context) {
             _statusMessage.value = "Bluetooth is currently turned off. Please enable Bluetooth."
             hidDeviceProfile = null
             activeRegistrationAttempt = null
-            registeredGamepadMode = null
             appRegistrationState.value = false
             return
         }
@@ -551,7 +485,7 @@ class BluetoothKeyboardManager(private val context: Context) {
             return
         }
 
-        if (switchingGamepadDescriptor || sessionOperationJob?.isActive == true) return
+        if (sessionOperationJob?.isActive == true) return
 
         if (isCapabilityCheckRunning()) {
             return
@@ -644,7 +578,7 @@ class BluetoothKeyboardManager(private val context: Context) {
     fun pairDevice(device: BluetoothDevice): Unit = synchronized(connectionSelectionLock) {
         logHidEvent("request pair device=${device.address} bondState=${device.bondState}")
         if (closed || incompatibleVerdictLatched) return
-        if (switchingGamepadDescriptor || sessionOperationJob?.isActive == true) return
+        if (sessionOperationJob?.isActive == true) return
         if (_hasPendingConnection.value && _connectionTargetAddress.value == device.address &&
             device.bondState == BluetoothDevice.BOND_BONDING) return
         connectRequestProcessor.clear()
@@ -674,7 +608,6 @@ class BluetoothKeyboardManager(private val context: Context) {
     fun connectDevice(device: BluetoothDevice, delayMs: Long = 0, automatic: Boolean = false): Unit = synchronized(connectionSelectionLock) {
         logHidEvent("request connect device=${device.address} delayMs=$delayMs automatic=$automatic")
         if (closed || incompatibleVerdictLatched) return
-        if (switchingGamepadDescriptor) return // The switch owns the retained host and reconnect.
         if (sessionOperationJob?.isActive == true) {
             _statusMessage.value = "Bluetooth recovery is in progress. Connect when it finishes."
             return
@@ -773,19 +706,6 @@ class BluetoothKeyboardManager(private val context: Context) {
         logHidEvent("request disconnect reason=explicit-disconnect")
         if (closed || incompatibleVerdictLatched) return
         if (sessionOperationJob?.isActive == true) return
-        if (switchingGamepadDescriptor) {
-            suppressIncomingConnection = true
-            gamepadModeSwitchHost = null
-            lastConnectedDeviceAddress = null
-            val switchJob = gamepadDescriptorSwitchJob
-            switchJob?.cancel()
-            managerScope.launch {
-                switchJob?.join()
-                connectionCoordinator.disconnectAll()
-                restartHidService()
-            }
-            return
-        }
         suppressIncomingConnection = true
         connectRequestProcessor.clear()
         _hasPendingConnection.value = false
@@ -1047,9 +967,7 @@ class BluetoothKeyboardManager(private val context: Context) {
             logHidEvent("callback proxy disconnected profile=$profile")
             if (closed) return
             if (profile == BluetoothProfile.HID_DEVICE) {
-                gamepadDescriptorSwitchJob?.cancel()
                 activeRegistrationAttempt = null
-                registeredGamepadMode = null
                 registrationCommandAccepted = false
                 hidDeviceProfile = null
                 appRegistrationState.value = false
@@ -1131,7 +1049,6 @@ class BluetoothKeyboardManager(private val context: Context) {
     private fun publishConnectedHost(device: BluetoothDevice): Unit = synchronized(connectionSelectionLock) {
         val pending = connectRequestProcessor.pending.value
         if (closed || incompatibleVerdictLatched || !appRegistrationState.value ||
-            (switchingGamepadDescriptor && _gamepadModeSwitchState.value != GamepadModeSwitchState.RECONNECTING) ||
             !canAdoptIncomingHost(device.address, _connectionTargetAddress.value,
                 _hasPendingConnection.value && pending?.automatic != true,
                 suppressIncomingConnection)) return
@@ -1180,12 +1097,11 @@ class BluetoothKeyboardManager(private val context: Context) {
                     ?: "This device appears incompatible with the Bluetooth HID Device role."
                 return
             }
-            registeredGamepadMode = if (registered) attempt.mode else null
             appRegistrationState.value = registered
             if (registered) recordSupportedFirmware()
             if (!registered) registrationCommandAccepted = false
             if (registered) {
-                if (switchingGamepadDescriptor || sessionOperationJob?.isActive == true) return
+                if (sessionOperationJob?.isActive == true) return
                 if (isCapabilityCheckRunning()) return
                 publishRegisteredUiState(scheduleReconnect = true)
             } else {
@@ -1323,17 +1239,13 @@ class BluetoothKeyboardManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private suspend fun ensureRegistered(hid: BluetoothHidDevice, forceReset: Boolean = false, forModeSwitch: Boolean = false): Boolean =
+    private suspend fun ensureRegistered(hid: BluetoothHidDevice, forceReset: Boolean = false): Boolean =
         registrationMutex.withLock {
             if (closed || incompatibleVerdictLatched || (!appInForeground && !_hasPendingConnection.value)) return@withLock false
-            if (appRegistrationState.value && !forceReset && registeredGamepadMode?.let {
-                    !requiresGamepadDescriptorRestart(it, gamepadDpadOutputMode)
-                } == true) return@withLock true
-            if (switchingGamepadDescriptor && !forModeSwitch) return@withLock false
+            if (appRegistrationState.value && !forceReset) return@withLock true
             lastRegistrationFailure = null
             _lifecycleState.value = HidLifecycleState.Registering(1)
-            val registrationMode = gamepadDpadOutputMode
-            val settings = sdpSettings(registrationMode)
+            val settings = sdpSettings()
             if (settings == null) {
                 confirmIncompatibleVerdict(
                     "Bluetooth HID Device role is not supported on this device.",
@@ -1367,12 +1279,10 @@ class BluetoothKeyboardManager(private val context: Context) {
                         } != null
                         if (!confirmed || activeRegistrationAttempt !== previous || hid !== hidDeviceProfile) return false
                     }
-                    if (forModeSwitch && !connectionCoordinator.disconnectAll()) return false
                     // Retire the callback before a replacement registration can start.
                     withContext(callbackDispatcher) {
                         if (activeRegistrationAttempt === previous) activeRegistrationAttempt = null
                         registrationCommandAccepted = false
-                        registeredGamepadMode = null
                         appRegistrationState.value = false
                     }
                     return true
@@ -1381,13 +1291,13 @@ class BluetoothKeyboardManager(private val context: Context) {
                 override suspend fun registerApp(): Boolean = withContext(callbackDispatcher) {
                     if (closed || hid !== hidDeviceProfile || bluetoothAdapter?.isEnabled != true) return@withContext false
                     registrationCommandAccepted = false
-                    val attempt = HidRegistrationAttempt(registrationMode)
+                    val attempt = HidRegistrationAttempt()
                     activeRegistrationAttempt = attempt
                     if (DeveloperLogManager.isEnabled) {
-                        val descriptor = hidDescriptorForMode(registrationMode)
+                        val descriptor = sharedHidDescriptor()
                         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(descriptor)
                             .joinToString("") { "%02x".format(it) }
-                        logHidEvent("command register requestedMode=$registrationMode descriptorLength=${descriptor.size} descriptorSha256=$hash descriptor=[${descriptor.joinToString(" ") { "%02X".format(it) }}]")
+                        logHidEvent("command register descriptorLength=${descriptor.size} descriptorSha256=$hash descriptor=[${descriptor.joinToString(" ") { "%02X".format(it) }}]")
                     }
                     val accepted = try {
                         hid.registerApp(settings, null, null, executor, createHidCallback(attempt))
@@ -1457,7 +1367,7 @@ class BluetoothKeyboardManager(private val context: Context) {
     fun restartHidService(): Unit = synchronized(connectionSelectionLock) {
         logHidEvent("request restartHidService")
         if (closed || incompatibleVerdictLatched) return
-        if (switchingGamepadDescriptor || sessionOperationJob?.isActive == true) return
+        if (sessionOperationJob?.isActive == true) return
         val capabilityJob = synchronized(capabilityCheckLock) {
             capabilityCheckGeneration.incrementAndGet()
             capabilityCheckJob.also { it?.cancel(); capabilityCheckJob = null }
@@ -1503,82 +1413,6 @@ class BluetoothKeyboardManager(private val context: Context) {
         }
         sessionOperationJob = job
         job.start()
-    }
-
-    /** Mode changes never navigate or run the startup compatibility screen. */
-    @SuppressLint("MissingPermission")
-    private fun switchGamepadDescriptor(): Unit = synchronized(connectionSelectionLock) {
-        logHidEvent("request descriptor switch desiredMode=$gamepadDpadOutputMode")
-        if (closed || incompatibleVerdictLatched || gamepadDescriptorSwitchJob?.isActive == true) return
-        val host = _connectedDevice.value ?: connectRequestProcessor.pending.value?.device
-            ?: gamepadModeSwitchHost.takeIf { _gamepadModeSwitchError.value != null }
-        gamepadModeSwitchHost = host
-        switchingGamepadDescriptor = true
-        synchronized(capabilityCheckLock) {
-            capabilityCheckGeneration.incrementAndGet()
-            capabilityCheckJob?.cancel()
-            capabilityCheckJob = null
-        }
-        _gamepadModeSwitchError.value = null
-        _gamepadModeSwitchState.value = GamepadModeSwitchState.REGISTERING
-        connectRequestProcessor.clear()
-        _hasPendingConnection.value = host != null
-        connectionEpoch.incrementAndGet()
-        _connectedDevice.value = null
-        var registeredSuccessfully = false
-        val job = managerScope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val hid = bindHidProxy() ?: return@launch
-                if (!connectionCoordinator.disconnectAll()) {
-                    _gamepadModeSwitchError.value = "The previous connection did not disconnect. Try again after disconnecting the host."
-                    return@launch
-                }
-                // Coalesce rapid toggles; each completed registration must match the latest choice.
-                if (!registerLatestGamepadDescriptor(
-                        selectedMode = { gamepadDpadOutputMode },
-                        registeredMode = { registeredGamepadMode },
-                        register = { ensureRegistered(hid, forceReset = true, forModeSwitch = true) },
-                    )) return@launch
-                registeredSuccessfully = true
-                _gamepadModeSwitchState.value = GamepadModeSwitchState.RECONNECTING
-                if (host != null && !suppressIncomingConnection &&
-                    _connectionTargetAddress.value.let { it == null || it == host.address }) {
-                    val result = connectionCoordinator.connect(host.address, requireFreshConnection = true)
-                    if (result == ConnectionResult.CONNECTED && hid === hidDeviceProfile &&
-                        appRegistrationState.value && registeredGamepadMode == gamepadDpadOutputMode &&
-                        !suppressIncomingConnection && !closed) {
-                        publishConnectedHost(host)
-                    } else {
-                        _gamepadModeSwitchError.value = "Controller mode was registered, but reconnect failed. Try reconnecting to the host."
-                    }
-                } else {
-                    if (connectRequestProcessor.pending.value == null) _hasPendingConnection.value = false
-                    publishRegisteredUiState(scheduleReconnect = false)
-                }
-            } catch (e: CancellationException) {
-                if (!closed) _gamepadModeSwitchError.value = "Controller mode change was interrupted. Check Bluetooth and reconnect."
-                throw e
-            } catch (e: Exception) {
-                logHidEvent("descriptor switch failed ${e.javaClass.simpleName}")
-                _gamepadModeSwitchError.value = "Controller mode could not be changed. Check Bluetooth and retry."
-            } finally {
-                if (!registeredSuccessfully && !closed && _gamepadModeSwitchError.value == null) {
-                    _gamepadModeSwitchError.value = "Controller mode could not be confirmed. Check Bluetooth and retry the mode change."
-                }
-                switchingGamepadDescriptor = false
-                _gamepadModeSwitchState.value = GamepadModeSwitchState.IDLE
-                if (connectRequestProcessor.pending.value == null) _hasPendingConnection.value = false
-            }
-        }
-        gamepadDescriptorSwitchJob = job
-        job.invokeOnCompletion {
-            // A toggle can race the last comparison and job completion; don't lose it.
-            if (registeredSuccessfully && !closed && registeredGamepadMode?.let {
-                    requiresGamepadDescriptorRestart(it, gamepadDpadOutputMode)
-                } == true) switchGamepadDescriptor()
-        }
-        job.start()
-        Unit
     }
 
     @SuppressLint("MissingPermission")
@@ -1664,21 +1498,6 @@ class BluetoothKeyboardManager(private val context: Context) {
         }
     }
 
-    @SuppressLint("MissingPermission")
-    @Suppress("UNUSED_PARAMETER")
-    fun sendGamepadReport(
-        buttonMask: Int,
-        dpadMask: Int,
-        leftXFloat: Float,
-        leftYFloat: Float,
-        rightXFloat: Float,
-        rightYFloat: Float
-    ) {
-        return
-    }
-
-
-
     fun resetKeyboardState() {
         synchronized(activeKeys) {
             activeModifiers = 0
@@ -1693,7 +1512,6 @@ class BluetoothKeyboardManager(private val context: Context) {
         val device = _connectedDevice.value ?: return
         submitReport(device, reportId, ByteArray(8))
         sendMouseReport(0, 0, 0, 0)
-        sendGamepadReport(0, 0, 0f, 0f, 0f, 0f)
         sendConsumerControl(null)
     }
 
@@ -1756,7 +1574,6 @@ class BluetoothKeyboardManager(private val context: Context) {
         _connectionTargetAddress.value = null
         managerJob.cancel()
         resetKeyboardState()
-        appPreferences.unregisterOnSharedPreferenceChangeListener(behaviorPreferenceListener)
         stopScanning()
         if (isReceiverRegistered) {
             try {
@@ -1806,8 +1623,8 @@ class BluetoothKeyboardManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    @Suppress("UNUSED_PARAMETER")
     fun sendConsumerControl(control: ConsumerControl?) {
-        return
+        val device = _connectedDevice.value ?: return
+        submitReport(device, 4, buildConsumerControlReport(control))
     }
 }

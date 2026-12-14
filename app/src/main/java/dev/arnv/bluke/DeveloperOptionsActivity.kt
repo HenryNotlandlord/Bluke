@@ -41,7 +41,6 @@ class DeveloperOptionsActivity : BlukeActivity() {
                 var mockUpdatePopup by remember { mutableStateOf(sharedPrefs.getBoolean("mock_update_popup", false)) }
                 var mockBtDisabled by remember { mutableStateOf(sharedPrefs.getBoolean("mock_bt_disabled", false)) }
                 var mockUnsupported by remember { mutableStateOf(sharedPrefs.getBoolean("mock_device_unsupported", false)) }
-                var mockGamepadGuide by remember { mutableStateOf(sharedPrefs.getBoolean("mock_gamepad_guide", false)) }
                 var mockTroubleshootingNudge by remember { mutableStateOf(sharedPrefs.getBoolean("mock_troubleshooting_nudge", false)) }
 
                 // Easter egg states
@@ -125,7 +124,6 @@ class DeveloperOptionsActivity : BlukeActivity() {
                                             putBoolean("mock_bt_disabled", false)
                                             putBoolean("mock_device_unsupported", false)
                                             putBoolean("mock_hid_unsupported", false)
-                                            putBoolean("mock_gamepad_guide", false)
                                             putBoolean("mock_troubleshooting_nudge", false)
                                         }
                                         finish() // Exit screen
@@ -159,19 +157,6 @@ class DeveloperOptionsActivity : BlukeActivity() {
                                             }
                                         )
                                     }
-                                ),
-                                SettingsItemData(
-                                    title = resourceContext.getString(R.string.ui_force_gamepad_guide),
-                                    subtitle = resourceContext.getString(R.string.ui_shows_the_first_use_controller_guidance_on_home),
-                                    action = {
-                                        Switch(
-                                            checked = mockGamepadGuide,
-                                            onCheckedChange = {
-                                                mockGamepadGuide = it
-                                                sharedPrefs.edit { putBoolean("mock_gamepad_guide", it) }
-                                            },
-                                        )
-                                    },
                                 ),
                                 SettingsItemData(
                                     title = resourceContext.getString(R.string.ui_force_troubleshooting_nudge),

@@ -200,17 +200,9 @@ fun HomeScreen(
 
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
     var descriptorRefreshRequired by rememberSaveable { mutableStateOf(false) }
-    var showGamepadGuide by rememberSaveable { mutableStateOf(false) }
-    var pendingGamepadMode by rememberSaveable { mutableStateOf<Int?>(null) }
-
     fun switchInputMode(newMode: Int) {
-        if (shouldShowGamepadGuide(newMode, sharedPrefs.getBoolean("has_seen_gamepad_guide", false))) {
-            pendingGamepadMode = newMode
-            showGamepadGuide = true
-        } else {
-            launchMode = newMode
-            sharedPrefs.edit { putInt("launch_mode", newMode) }
-        }
+        launchMode = newMode
+        sharedPrefs.edit { putInt("launch_mode", newMode) }
     }
     var connectionAttempts by rememberSaveable { mutableIntStateOf(0) }
     var showTroubleshootingNudge by rememberSaveable { mutableStateOf(false) }
@@ -219,7 +211,6 @@ fun HomeScreen(
 
     LaunchedEffect(devModeRefreshTrigger) {
         if (sharedPrefs.getBoolean("is_developer_mode", false)) {
-            if (sharedPrefs.getBoolean("mock_gamepad_guide", false)) showGamepadGuide = true
             if (sharedPrefs.getBoolean("mock_troubleshooting_nudge", false)) {
                 showTroubleshootingNudge = true
             }
@@ -275,12 +266,11 @@ fun HomeScreen(
             text = {
                 Text(
                     if (descriptorRefreshRequired) {
-                        "Bluke now uses one shared HID descriptor for Native, Android and Web, " +
-                            "but Bluetooth hosts cache the old layout. To use the new controls, forget the host on this phone, " +
-                            "remove Bluke on the host, then pair again once. Reinstalling the app alone is not enough. " +
-                            "After this one-time refresh, all controller modes switch live without reconnecting or re-pairing."
+                        "Bluke now uses a keyboard, mouse and multimedia HID descriptor, " +
+                            "but Bluetooth hosts may cache the old layout. To use multimedia controls, forget the host on this phone, " +
+                            "remove Bluke on the host, then pair again once. Reinstalling the app alone is not enough."
                     } else {
-                        "We've added new features and made significant underlying changes to the controller!\n" +
+                        "We've added new features and made significant underlying changes to Bluetooth HID controls!\n" +
                             "For detailed information, see the changelog."
                     }
                 )
@@ -350,47 +340,6 @@ fun HomeScreen(
                 showTroubleshootingNudge = true
             }
         }
-    }
-
-    if (showGamepadGuide) {
-        AlertDialog(
-            onDismissRequest = {
-                showGamepadGuide = false
-                pendingGamepadMode = null
-                sharedPrefs.edit { putBoolean("mock_gamepad_guide", false) }
-            },
-            icon = { Icon(Icons.Default.SportsEsports, contentDescription = null) },
-            title = { Text(stringResource(R.string.ui_before_using_the_gamepad)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(stringResource(R.string.ui_choose_native_for_windows_linux_games_android_for_games_on_android_or_we))
-                    Text(stringResource(R.string.ui_on_windows_some_newer_games_accept_only_xbox_xinput_controllers_bluke_is))
-                    Text(stringResource(R.string.ui_if_the_host_cached_an_older_bluke_controller_layout_forget_bluke_on_both))
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        sharedPrefs.edit { putBoolean("has_seen_gamepad_guide", true) }
-                        sharedPrefs.edit { putBoolean("mock_gamepad_guide", false) }
-                        showGamepadGuide = false
-                        pendingGamepadMode?.let {
-                            launchMode = it
-                            sharedPrefs.edit { putInt("launch_mode", it) }
-                        }
-                        pendingGamepadMode = null
-                        isKeyboardActive = true
-                    },
-                ) { Text(stringResource(R.string.ui_open_gamepad)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    showGamepadGuide = false
-                    pendingGamepadMode = null
-                    sharedPrefs.edit { putBoolean("mock_gamepad_guide", false) }
-                }) { Text(stringResource(R.string.ui_not_now)) }
-            },
-        )
     }
 
     // Lock Indicator State variables - single source of truth, reactive to local presses and system LED reports
@@ -626,7 +575,7 @@ fun HomeScreen(
             }
 
             when (launchMode) {
-                1, 2, 4, InputMode.PHONE_KEYBOARD.id -> {
+                1, 4, InputMode.PHONE_KEYBOARD.id -> {
                     val darkScheme = darkColorScheme(
                         primary = MaterialTheme.colorScheme.primary,
                         background = Color(0xFF141218),
@@ -648,18 +597,6 @@ fun HomeScreen(
                                     },
                                     sharedPrefs = sharedPrefs,
                                     caseBrush = caseBrush,
-                                )
-                            }
-                            2 -> {
-                                GamepadView(
-                                    btManager = btManager,
-                                    onClose = { isKeyboardActive = false },
-                                    launchMode = launchMode,
-                                    onModeChange = { newMode -> 
-                                        switchInputMode(newMode)
-                                    },
-                                    sharedPrefs = sharedPrefs,
-                                    caseBrush = caseBrush
                                 )
                             }
                             4 -> {
@@ -1293,7 +1230,6 @@ fun HomeScreen(
                             ) {
                                 val modeIcon = when (launchMode) {
                                     1 -> Icons.Default.Mouse
-                                    2 -> Icons.Default.SportsEsports
                                     4 -> Icons.Filled.SmartDisplay
                                     InputMode.PHONE_KEYBOARD.id -> Icons.Default.PhoneAndroid
                                     else -> Icons.Default.Keyboard
@@ -1308,13 +1244,7 @@ fun HomeScreen(
 
                             // Dynamic Launch Option button
                             Button(
-                                onClick = {
-                                    if (shouldShowGamepadGuide(launchMode, sharedPrefs.getBoolean("has_seen_gamepad_guide", false))) {
-                                        showGamepadGuide = true
-                                    } else {
-                                        isKeyboardActive = true
-                                    }
-                                },
+                                onClick = { isKeyboardActive = true },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(64.dp)
@@ -1326,7 +1256,6 @@ fun HomeScreen(
                             ) {
                                 val launchText = when (launchMode) {
                                     1 -> resourceContext.getString(R.string.ui_launch_touchpad)
-                                    2 -> resourceContext.getString(R.string.ui_launch_gamepad)
                                     4 -> resourceContext.getString(R.string.ui_launch_multimedia)
                                     InputMode.PHONE_KEYBOARD.id -> resourceContext.getString(R.string.ui_phone_keyboard)
                                     else -> resourceContext.getString(R.string.ui_launch_keyboard)

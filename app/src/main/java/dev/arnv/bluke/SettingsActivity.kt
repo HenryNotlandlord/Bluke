@@ -107,14 +107,6 @@ class SettingsActivity : BlukeActivity() {
                                         startActivity(Intent(this@SettingsActivity, KeyboardSettingsActivity::class.java))
                                     }
                                 ),
-                                SettingsItemData(
-                                    title = resourceContext.getString(R.string.ui_controller),
-                                    subtitle = resourceContext.getString(R.string.ui_gamepad_behavior_and_compatibility),
-                                    icon = { Icon(Icons.Default.Gamepad, null, tint = MaterialTheme.colorScheme.primary) },
-                                    onClick = {
-                                        startActivity(Intent(this@SettingsActivity, ControllerSettingsActivity::class.java))
-                                    }
-                                ),
                             )
                         )
                         SettingsCardGroup(

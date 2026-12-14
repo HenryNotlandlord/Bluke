@@ -12,14 +12,6 @@ class HomeUiPolicyTest {
         org.junit.Assert.assertTrue(shouldShowDiscoveredHost("B", setOf("A"), null))
     }
     @Test
-    fun gamepadEntryRequiresAcknowledgementRegardlessOfEntryPoint() {
-        assertTrue(shouldShowGamepadGuide(InputMode.GAMEPAD.id, guideSeen = false))
-        assertFalse(shouldShowGamepadGuide(InputMode.GAMEPAD.id, guideSeen = true))
-        assertFalse(shouldShowGamepadGuide(InputMode.KEYBOARD.id, guideSeen = false))
-        assertFalse(shouldShowGamepadGuide(InputMode.TOUCHPAD.id, guideSeen = false))
-    }
-
-    @Test
     fun launchControlsAreHiddenForBlockingBluetoothStates() {
         assertTrue(BluetoothState.InitializingCapabilities.blocksInputLaunch())
         assertTrue(BluetoothState.CheckingCapabilities.blocksInputLaunch())

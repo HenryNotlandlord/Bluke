@@ -68,33 +68,23 @@ internal val SHARED_HID_DESCRIPTOR = byteArrayOf(
     0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
     0x81.toByte(), 0x06.toByte(),         //     INPUT (Data,Var,Rel) - scroll wheel
     0xc0.toByte(),                        //   END_COLLECTION
-    0xc0.toByte()                         // END_COLLECTION
+    0xc0.toByte(),                        // END_COLLECTION
+
+    // Consumer Control (Report ID 4)
+    0x05.toByte(), 0x0c.toByte(),         // USAGE_PAGE (Consumer)
+    0x09.toByte(), 0x01.toByte(),         // USAGE (Consumer Control)
+    0xa1.toByte(), 0x01.toByte(),         // COLLECTION (Application)
+    0x85.toByte(), 0x04.toByte(),         //   REPORT_ID (4)
+    0x15.toByte(), 0x00.toByte(),         //   LOGICAL_MINIMUM (0)
+    0x26.toByte(), 0xff.toByte(), 0x03.toByte(), // LOGICAL_MAXIMUM (1023)
+    0x19.toByte(), 0x00.toByte(),         //   USAGE_MINIMUM (Unassigned)
+    0x2a.toByte(), 0xff.toByte(), 0x03.toByte(), // USAGE_MAXIMUM (1023)
+    0x75.toByte(), 0x10.toByte(),         //   REPORT_SIZE (16)
+    0x95.toByte(), 0x01.toByte(),         //   REPORT_COUNT (1)
+    0x81.toByte(), 0x00.toByte(),         //   INPUT (Data,Ary,Abs)
+    0xc0.toByte()                         // END_COLLECTION (Application)
 )
 
-// All modes advertise the same keyboard and mouse fields, even on cold launch.
-// Receivers may cache SDP across reconnects, so mode changes must not alter the descriptor.
-@Suppress("UNUSED_PARAMETER")
-internal fun hidDescriptorForMode(mode: GamepadDpadOutputMode): ByteArray {
-    return SHARED_HID_DESCRIPTOR.copyOf()
-}
-
-@Suppress("UNUSED_PARAMETER")
-internal fun requiresGamepadDescriptorRestart(
-    previous: GamepadDpadOutputMode,
-    next: GamepadDpadOutputMode,
-): Boolean = false
-
-/** Wait for the latest descriptor choice without cancelling a registration already in flight. */
-internal suspend fun registerLatestGamepadDescriptor(
-    selectedMode: () -> GamepadDpadOutputMode,
-    registeredMode: () -> GamepadDpadOutputMode?,
-    register: suspend () -> Boolean,
-): Boolean {
-    do {
-        if (!register()) return false
-    } while (registeredMode()?.let {
-        requiresGamepadDescriptorRestart(it, selectedMode())
-    } != false)
-    return true
-}
+// Receiver implementations can mutate descriptors, so each registration gets its own copy.
+internal fun sharedHidDescriptor(): ByteArray = SHARED_HID_DESCRIPTOR.copyOf()
 

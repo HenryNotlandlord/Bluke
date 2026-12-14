@@ -25,4 +25,22 @@ class TouchpadGesturePolicyTest {
             TouchpadGesturePolicy.isSecondTap(elapsedSinceReleaseMillis = 120)
         )
     }
+
+    @Test
+    fun mouseWheelEmitsOneUnitPerThresholdAndKeepsSubThresholdMotion() {
+        val scroll = MouseWheelScrollAccumulator(thresholdPx = 16f)
+
+        assertEquals(0, scroll.add(-10f))
+        assertEquals(1, scroll.add(-6f))
+        assertEquals(2, scroll.add(-32f))
+        assertEquals(-1, scroll.add(16f))
+    }
+
+    @Test
+    fun mouseWheelDirectionCanBeInverted() {
+        val scroll = MouseWheelScrollAccumulator(thresholdPx = 16f, direction = -1)
+
+        assertEquals(-1, scroll.add(-16f))
+        assertEquals(1, scroll.add(16f))
+    }
 }

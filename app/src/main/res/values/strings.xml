@@ -229,7 +229,7 @@
     <string name="ui_bluke_is_a_generic_hid_gamepad_not_an_xbox_xinput_device_some_newer_wind">Bluke is a generic HID gamepad, not an Xbox XInput device. Some newer Windows games accept only XInput without a compatibility layer.</string>
     <string name="ui_platform_limitations">Platform limitations</string>
     <string name="ui_support_depends_on_the_phone_firmware_exposing_android_s_bluetooth_hid_d">Support depends on the phone firmware exposing Android\'s Bluetooth HID Device role.</string>
-    <string name="ui_apple_hosts_may_pair_but_can_restrict_composite_keyboard_pointer_or_game">Apple hosts may pair but can restrict composite keyboard, pointer, or gamepad functions; behavior varies by iOS/iPadOS release.</string>
+    <string name="ui_apple_hosts_may_pair_but_can_restrict_composite_keyboard_pointer_or_game">Apple hosts may restrict some keyboard, pointer, or multimedia functions; behavior varies by iOS/iPadOS release.</string>
     <string name="ui_host_audio_routing_prevention_is_a_best_effort_workaround_for_linux_and_">Host audio routing prevention is a best-effort workaround for Linux and may be undone by the host or phone firmware.</string>
     <string name="ui_if_android_repeatedly_rejects_hid_registration_use_retry_once_the_incomp">If Android repeatedly rejects HID registration, use Retry once. The incompatible-device screen appears only after the registration attempt ceiling.</string>
     <string name="ui_let_s_start">Let\'s Start</string>
@@ -511,4 +511,5 @@
     <string name="ui_composing_1_s">Composing: %1$s</string>
     <string name="ui_sending_1_d_keystrokes_to_go">Sending - %1$d keystrokes to go</string>
     <string name="ui_android" translatable="false">Android</string>
+    <string name="ui_scroll_wheel">Scroll wheel</string>
 </resources>

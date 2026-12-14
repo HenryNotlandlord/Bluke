@@ -16,6 +16,15 @@ class InputModeTest {
     }
 
     @Test
+    fun gamepadModeIsRemovedFromSavedCycleAndFallsBackWhenLaunched() {
+        assertEquals(
+            setOf("keyboard", "touchpad"),
+            normalizeInputModeKeys(setOf("keyboard", "touchpad", "gamepad"), upgradeLegacyDefaults = false),
+        )
+        assertEquals(InputMode.KEYBOARD, InputMode.fromId(2))
+    }
+
+    @Test
     fun deliberateSubsetIsPreserved() {
         assertEquals(
             setOf("keyboard", "touchpad"),
@@ -66,7 +75,7 @@ class InputModeTest {
     @Test
     fun previousDefaultIsKeptOnceUpgraded() {
         // After the one-time upgrade, this set means the user unticked Phone Keyboard.
-        val withoutPhoneKeyboard = setOf("keyboard", "touchpad", "gamepad", "media_presentation")
+        val withoutPhoneKeyboard = setOf("keyboard", "touchpad", "media_presentation")
         assertEquals(
             withoutPhoneKeyboard,
             normalizeInputModeKeys(withoutPhoneKeyboard, upgradeLegacyDefaults = false),

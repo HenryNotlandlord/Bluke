@@ -133,18 +133,6 @@ class HelpActivity : BlukeActivity() {
                         )
 
                         StepSection(
-                            icon = Icons.Default.ErrorOutline, 
-                            title = resourceContext.getString(R.string.ui_controller_and_browser_games),
-                            isWarning = true,
-                            steps = listOf(
-                                resourceContext.getString(R.string.ui_choose_native_for_windows_linux_games_android_for_android_games_or_web_w),
-                                resourceContext.getString(R.string.ui_tap_the_controller_mode_button_to_cycle_native_android_web_hold_it_to_op),
-                                resourceContext.getString(R.string.ui_for_steam_enable_the_controller_in_steam_input_and_verify_it_in_steam_s_),
-                                resourceContext.getString(R.string.ui_bluke_is_a_generic_hid_gamepad_not_an_xbox_xinput_device_some_newer_wind)
-                            )
-                        )
-
-                        StepSection(
                             icon = Icons.Default.Warning,
                             title = resourceContext.getString(R.string.ui_platform_limitations),
                             steps = listOf(

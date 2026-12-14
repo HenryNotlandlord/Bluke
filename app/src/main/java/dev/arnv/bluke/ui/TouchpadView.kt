@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -494,6 +495,11 @@ fun TouchpadView(
                     }
                 }
 
+                MouseWheelStrip(
+                    btManager = btManager,
+                    modifier = Modifier.width(44.dp).fillMaxHeight(),
+                )
+
                 if (modifierPosition == TouchpadModifierPosition.RIGHT) {
                     TouchpadModifierRail(
                         modifier = Modifier.width(72.dp).fillMaxHeight(),
@@ -507,6 +513,52 @@ fun TouchpadView(
         }
     }
 }
+
+@Composable
+internal fun MouseWheelStrip(
+    btManager: BluetoothKeyboardManager,
+    modifier: Modifier = Modifier,
+) {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val thresholdPx = with(density) { 16.dp.toPx() }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.Black.copy(alpha = 0.24f))
+            .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
+            .testTag("mouse_wheel_strip")
+            .pointerInput(btManager, thresholdPx) {
+                val scroll = MouseWheelScrollAccumulator(thresholdPx, MOUSE_WHEEL_DIRECTION)
+                fun releaseWheel() {
+                    btManager.sendMouseReport(0, 0, 0, 0)
+                    scroll.reset()
+                }
+                detectDragGestures(
+                    onDragStart = { scroll.reset() },
+                    onDragEnd = ::releaseWheel,
+                    onDragCancel = ::releaseWheel,
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val steps = scroll.add(dragAmount.y)
+                        repeat(kotlin.math.abs(steps)) {
+                            btManager.sendMouseReport(0, 0, 0, (if (steps > 0) 1 else -1).toByte())
+                        }
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = androidx.compose.ui.res.stringResource(R.string.ui_scroll_wheel),
+            color = Color.White.copy(alpha = 0.8f),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 2,
+        )
+    }
+}
+
+private const val MOUSE_WHEEL_DIRECTION = 1
 
 @Composable
 private fun TouchpadModifierRail(

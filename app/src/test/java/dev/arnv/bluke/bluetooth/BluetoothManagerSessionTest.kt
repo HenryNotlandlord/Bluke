@@ -105,9 +105,8 @@ class BluetoothManagerSessionTest {
         shadowOf(device).setBondState(BluetoothDevice.BOND_BONDED)
         ReflectionHelpers.setField(manager, "hidDeviceProfile", Shadow.newInstanceOf(BluetoothHidDevice::class.java))
         ReflectionHelpers.setField(manager, "appInForeground", true)
-        ReflectionHelpers.setField(manager, "registeredGamepadMode", GamepadDpadOutputMode.NATIVE_HAT)
         ReflectionHelpers.getField<MutableStateFlow<Boolean>>(manager, "appRegistrationState").value = true
-        val attempt = HidRegistrationAttempt(GamepadDpadOutputMode.NATIVE_HAT)
+        val attempt = HidRegistrationAttempt()
         attempt.commandCompleted(true)
         attempt.statusChanged(true)
         ReflectionHelpers.setField(manager, "activeRegistrationAttempt", attempt)

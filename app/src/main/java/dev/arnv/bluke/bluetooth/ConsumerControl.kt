@@ -12,9 +12,6 @@ enum class ConsumerControl(
     PREVIOUS_TRACK(0x00B6, "F4", "Previous"),
     PLAY_PAUSE(0x00CD, "F5", "Play / pause"),
     NEXT_TRACK(0x00B5, "F6", "Next"),
-    BRIGHTNESS_DOWN(0x0070, "F7", "Brightness down"),
-    BRIGHTNESS_UP(0x006F, "F8", "Brightness up"),
-    SLEEP(0x0032, "F12", "Sleep"),
 }
 
 fun buildConsumerControlReport(control: ConsumerControl?): ByteArray {
