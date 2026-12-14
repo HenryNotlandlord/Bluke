@@ -100,5 +100,11 @@ class GamepadDescriptorTest {
         }
         assertEquals(setOf(1, 2), reportIds)
         assertEquals(mapOf(1 to 64, 2 to 32), bits)
+        val items = descriptor.asList().windowed(2)
+        assertEquals(2, items.count { it == listOf(0x81.toByte(), 0x01.toByte()) })
+        assertEquals(1, items.count { it == listOf(0x91.toByte(), 0x01.toByte()) })
+        assertFalse(items.contains(listOf(0x81.toByte(), 0x03.toByte())))
+        assertFalse(items.contains(listOf(0x91.toByte(), 0x03.toByte())))
+        assertFalse(items.contains(listOf(0x01.toByte(), 0xae.toByte())))
     }
 }

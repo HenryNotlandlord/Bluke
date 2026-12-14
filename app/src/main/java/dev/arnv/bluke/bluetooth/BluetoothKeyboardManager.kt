@@ -296,7 +296,7 @@ class BluetoothKeyboardManager(private val context: Context) {
                 "Bluke",                         // Name
                 "Bluetooth Keyboard",           // Description
                 "Bluke",                         // Provider
-                BluetoothHidDevice.SUBCLASS1_KEYBOARD, // Subclass
+                BluetoothHidDevice.SUBCLASS1_COMBO, // Subclass
                 hidDescriptorForMode(mode)       // Shared keyboard and mouse descriptor
             )
         } catch (e: Throwable) {
@@ -1806,10 +1806,8 @@ class BluetoothKeyboardManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    @Suppress("UNUSED_PARAMETER")
     fun sendConsumerControl(control: ConsumerControl?) {
-        val dev = _connectedDevice.value
-        if (dev != null) {
-            submitReport(dev, 4, buildConsumerControlReport(control))
-        }
+        return
     }
 }
