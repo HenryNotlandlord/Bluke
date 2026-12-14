@@ -68,68 +68,11 @@ internal val SHARED_HID_DESCRIPTOR = byteArrayOf(
     0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
     0x81.toByte(), 0x06.toByte(),         //     INPUT (Data,Var,Rel) - scroll wheel
     0xc0.toByte(),                        //   END_COLLECTION
-    0xc0.toByte(),                        // END_COLLECTION
-
-    // Gamepad (Report ID 3)
-    0x05.toByte(), 0x01.toByte(),         // USAGE_PAGE (Generic Desktop)
-    0x09.toByte(), 0x05.toByte(),         // USAGE (Gamepad)
-    0xa1.toByte(), 0x01.toByte(),         // COLLECTION (Application)
-    0x85.toByte(), 0x03.toByte(),         //   REPORT_ID (3)
-    0x05.toByte(), 0x09.toByte(),         //   USAGE_PAGE (Button)
-    0x19.toByte(), 0x01.toByte(),         //     USAGE_MINIMUM (Button 1)
-    0x29.toByte(), GAMEPAD_BUTTON_COUNT.toByte(), // USAGE_MAXIMUM (Button 19)
-    0x15.toByte(), 0x00.toByte(),         //     LOGICAL_MINIMUM (0)
-    0x25.toByte(), 0x01.toByte(),         //     LOGICAL_MAXIMUM (1)
-    0x75.toByte(), 0x01.toByte(),         //     REPORT_SIZE (1)
-    0x95.toByte(), GAMEPAD_BUTTON_COUNT.toByte(), // REPORT_COUNT (19)
-    0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs) - 19 Buttons
-    0x75.toByte(), 0x01.toByte(),         //     REPORT_SIZE (1)
-    0x95.toByte(), GAMEPAD_BUTTON_PADDING_BITS.toByte(), // REPORT_COUNT (5)
-    0x81.toByte(), 0x03.toByte(),         //     INPUT (Cnst,Var,Abs) - button padding
-    0x05.toByte(), 0x01.toByte(),         //     USAGE_PAGE (Generic Desktop)
-    0x09.toByte(), 0x39.toByte(),         //     USAGE (Hat Switch)
-    0x15.toByte(), 0x00.toByte(),         //     LOGICAL_MINIMUM (0)
-    0x25.toByte(), 0x07.toByte(),         //     LOGICAL_MAXIMUM (7)
-    0x35.toByte(), 0x00.toByte(),         //     PHYSICAL_MINIMUM (0)
-    0x46.toByte(), 0x3b.toByte(), 0x01.toByte(), // PHYSICAL_MAXIMUM (315)
-    0x65.toByte(), 0x14.toByte(),         //     UNIT (English Rotation, degrees)
-    0x75.toByte(), 0x04.toByte(),         //     REPORT_SIZE (4)
-    0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
-    0x81.toByte(), 0x42.toByte(),         //     INPUT (Data,Var,Abs,Null)
-    0x65.toByte(), 0x00.toByte(),         //     UNIT (None)
-    0x75.toByte(), 0x04.toByte(),         //     REPORT_SIZE (4)
-    0x95.toByte(), 0x01.toByte(),         //     REPORT_COUNT (1)
-    0x81.toByte(), 0x03.toByte(),         //     INPUT (Cnst,Var,Abs) - byte padding
-    0x05.toByte(), 0x01.toByte(),         //     USAGE_PAGE (Generic Desktop)
-    0x09.toByte(), 0x30.toByte(),         //     USAGE (X) - Left Stick X
-    0x09.toByte(), 0x31.toByte(),         //     USAGE (Y) - Left Stick Y
-    0x09.toByte(), 0x32.toByte(),         //     USAGE (Z) - Right Stick X
-    0x09.toByte(), 0x33.toByte(),         //     USAGE (Rx) - Right Stick Y
-    0x09.toByte(), 0x35.toByte(),         //     USAGE (Rz) - Android Right Stick Y
-    0x15.toByte(), 0x00.toByte(),         //     LOGICAL_MINIMUM (0)
-    0x27.toByte(), 0xff.toByte(), 0xff.toByte(), 0x00.toByte(), 0x00.toByte(), // LOGICAL_MAXIMUM (65535)
-    0x75.toByte(), 0x10.toByte(),         //     REPORT_SIZE (16)
-    0x95.toByte(), 0x05.toByte(),         //     REPORT_COUNT (5)
-    0x81.toByte(), 0x02.toByte(),         //     INPUT (Data,Var,Abs) - X, Y, Z, Rx, Rz
-    0xc0.toByte(),                        // END_COLLECTION (Application)
-
-    // Consumer controls (Report ID 4)
-    0x05.toByte(), 0x0c.toByte(),         // USAGE_PAGE (Consumer)
-    0x09.toByte(), 0x01.toByte(),         // USAGE (Consumer Control)
-    0xa1.toByte(), 0x01.toByte(),         // COLLECTION (Application)
-    0x85.toByte(), 0x04.toByte(),         //   REPORT_ID (4)
-    0x15.toByte(), 0x00.toByte(),         //   LOGICAL_MINIMUM (0)
-    0x26.toByte(), 0xff.toByte(), 0x03.toByte(), // LOGICAL_MAXIMUM (1023)
-    0x19.toByte(), 0x00.toByte(),         //   USAGE_MINIMUM (Unassigned)
-    0x2a.toByte(), 0xff.toByte(), 0x03.toByte(), // USAGE_MAXIMUM (1023)
-    0x75.toByte(), 0x10.toByte(),         //   REPORT_SIZE (16)
-    0x95.toByte(), 0x01.toByte(),         //   REPORT_COUNT (1)
-    0x81.toByte(), 0x00.toByte(),         //   INPUT (Data,Ary,Abs)
-    0xc0.toByte()                         // END_COLLECTION (Application)
+    0xc0.toByte()                         // END_COLLECTION
 )
 
-// All modes advertise the same fields, even on cold launch. Receivers may cache SDP
-// across reconnects, so mode changes must only change the values inside these fields.
+// All modes advertise the same keyboard and mouse fields, even on cold launch.
+// Receivers may cache SDP across reconnects, so mode changes must not alter the descriptor.
 @Suppress("UNUSED_PARAMETER")
 internal fun hidDescriptorForMode(mode: GamepadDpadOutputMode): ByteArray {
     return SHARED_HID_DESCRIPTOR.copyOf()

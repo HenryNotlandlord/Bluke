@@ -1,6 +1,5 @@
 package dev.arnv.bluke.bluetooth
 
-import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,28 +38,14 @@ class GamepadDescriptorTest {
         assertEquals(1, attempts)
     }
 
-    @Test fun allProfilesShareDescriptorAndPreserveOriginalFields() {
+    @Test fun allProfilesShareKeyboardAndMouseDescriptor() {
         for (mode in GamepadDpadOutputMode.entries) {
             val descriptor = hidDescriptorForMode(mode)
-            assertEquals(239, descriptor.size)
             assertArrayEquals(hidDescriptorForMode(GamepadDpadOutputMode.NATIVE_HAT), descriptor)
-            val axes = byteArrayOf(0x09, 0x30, 0x09, 0x31, 0x09, 0x32, 0x09, 0x33, 0x09, 0x35)
-            val offset = (0..descriptor.size - axes.size).single { start ->
-                axes.indices.all { descriptor[start + it] == axes[it] }
-            }
-            val original = descriptor.toMutableList()
-            original.removeAt(offset + 9)
-            original.removeAt(offset + 8)
-            assertEquals(0x95.toByte(), original[offset + 17])
-            assertEquals(5.toByte(), original[offset + 18])
-            original[offset + 18] = 4
-            val hash = MessageDigest.getInstance("SHA-256").digest(original.toByteArray())
-                .joinToString("") { "%02X".format(it.toInt() and 0xff) }
-            assertEquals("6A99D5607B74B803329498B709761B898616A6F7905527456FDCD5A3BBD2DB62", hash)
         }
     }
 
-    @Test fun androidAndDesktopAdvertiseIdenticalAxes() {
+    @Test fun androidAndDesktopAdvertiseIdenticalDescriptors() {
         val desktop = hidDescriptorForMode(GamepadDpadOutputMode.NATIVE_HAT)
         val android = hidDescriptorForMode(GamepadDpadOutputMode.ANDROID)
         assertEquals(desktop.size, android.size)
@@ -78,8 +63,8 @@ class GamepadDescriptorTest {
 
     @Test fun descriptorsAreIndependentCopies() {
         hidDescriptorForMode(GamepadDpadOutputMode.ANDROID).fill(0)
-        allProfilesShareDescriptorAndPreserveOriginalFields()
-        androidAndDesktopAdvertiseIdenticalAxes()
+        allProfilesShareKeyboardAndMouseDescriptor()
+        androidAndDesktopAdvertiseIdenticalDescriptors()
     }
 
     @Test fun androidRightAxesKeepIndependentSixteenBitFields() {
@@ -90,9 +75,10 @@ class GamepadDescriptorTest {
         assertArrayEquals(byteArrayOf(0xff.toByte(), 0xff.toByte(), 0xff.toByte(), 0xff.toByte(), 0, 0), reversed.copyOfRange(8, 14))
     }
 
-    @Test fun descriptorInputLengthsMatchReportEncoders() {
+    @Test fun descriptorInputLengthsMatchKeyboardAndMouseReports() {
         val descriptor = hidDescriptorForMode(GamepadDpadOutputMode.ANDROID)
         val bits = mutableMapOf<Int, Int>()
+        val reportIds = mutableSetOf<Int>()
         var id = 0
         var size = 0
         var count = 0
@@ -103,13 +89,16 @@ class GamepadDescriptorTest {
             var value = 0
             repeat(length) { value = value or ((descriptor[offset++].toInt() and 255) shl (8 * it)) }
             when (prefix and 0xfc) {
-                0x84 -> id = value
+                0x84 -> {
+                    id = value
+                    reportIds.add(value)
+                }
                 0x74 -> size = value
                 0x94 -> count = value
                 0x80 -> bits[id] = bits.getOrDefault(id, 0) + size * count
             }
         }
-        assertEquals(mapOf(1 to 64, 2 to 32, 3 to 112, 4 to 16), bits)
-        assertEquals(GAMEPAD_REPORT_SIZE_BYTES * 8, bits[3])
+        assertEquals(setOf(1, 2), reportIds)
+        assertEquals(mapOf(1 to 64, 2 to 32), bits)
     }
 }

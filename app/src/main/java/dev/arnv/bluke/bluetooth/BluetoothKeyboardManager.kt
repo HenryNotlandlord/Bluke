@@ -288,16 +288,16 @@ class BluetoothKeyboardManager(private val context: Context) {
         }
     }
 
-    // Composite Keyboard, Mouse/Trackpad, Gamepad & Consumer Control HID Descriptor definition
+    // Keyboard and Mouse/Trackpad HID descriptor definition.
 
     private fun sdpSettings(mode: GamepadDpadOutputMode): BluetoothHidDeviceAppSdpSettings? {
         return try {
             BluetoothHidDeviceAppSdpSettings(
                 "Bluke",                         // Name
-                "Wireless Controller Combo",    // Description
+                "Bluetooth Keyboard",           // Description
                 "Bluke",                         // Provider
-                BluetoothHidDevice.SUBCLASS1_COMBO, // Subclass
-                hidDescriptorForMode(mode)       // One descriptor for every report mapping
+                BluetoothHidDevice.SUBCLASS1_KEYBOARD, // Subclass
+                hidDescriptorForMode(mode)       // Shared keyboard and mouse descriptor
             )
         } catch (e: Throwable) {
             Log.e("BlukeBT", "Failed to create BluetoothHidDeviceAppSdpSettings", e)
@@ -1665,6 +1665,7 @@ class BluetoothKeyboardManager(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
+    @Suppress("UNUSED_PARAMETER")
     fun sendGamepadReport(
         buttonMask: Int,
         dpadMask: Int,
@@ -1673,24 +1674,7 @@ class BluetoothKeyboardManager(private val context: Context) {
         rightXFloat: Float,
         rightYFloat: Float
     ) {
-        // Never encode Android buttons against a desktop descriptor while switching profiles.
-        if (switchingGamepadDescriptor) return
-        if (registeredGamepadMode?.let {
-                requiresGamepadDescriptorRestart(it, gamepadDpadOutputMode)
-            } != false) return
-        val dev = _connectedDevice.value
-        if (dev != null) {
-            val report = buildGamepadReport(
-                buttonMask,
-                dpadMask,
-                leftXFloat,
-                leftYFloat,
-                rightXFloat,
-                rightYFloat,
-                gamepadDpadOutputMode,
-            )
-            submitReport(dev, 3, report) // Gamepad report ID is 3
-        }
+        return
     }
 
 
