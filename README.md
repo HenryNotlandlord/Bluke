@@ -18,13 +18,13 @@ Bluke turns your Android phone into a Bluetooth keyboard, touchpad, and multimed
 ## Features
 
 - Direct Bluetooth HID connection with no companion apps or server software running on the host
-- Input modes: Keyboard, Touchpad, Multimedia remote, Phone Keyboard, and Floating Screen Cast preview
+- Input modes: Keyboard, Touchpad, Multimedia remote, Phone Keyboard, and Floating Screen Cast
 - 12 mechanical switch sound profiles, plus support for importing custom Mechvibes sound packs
 - Multiple typing layouts (QWERTY, AZERTY, QWERTZ, Dvorak, Colemak, Russian ЙЦУКЕН) with `Shift + Space` cycling
 - Multiple keyboard geometries (60%, 65%, 75%) and custom themes with case, plate, and keycap styling
 - Multimedia remote with presentation controls, touchpad, and phone volume button forwarding
 - Phone Keyboard mode: type with your own keyboard app, with a configurable bar of Ctrl, Alt, Esc, arrows, F-keys and host shortcuts
-- Floating Screen Cast preview with MediaProjection permission flow, a foreground notification, and optional overlay preview. Video/audio transport is not implemented yet.
+- Phone/tablet screen casting: the sender captures with MediaProjection, encodes H.264 with MediaCodec and listens on TCP port 7890. The receiver connects to port 7890 and renders the decoded video on a SurfaceView. Quality and frame-rate settings map to encoder settings. Audio transport is not implemented yet.
 - Built for peak UX with haptic feedback, OLED black mode, and Material You dynamic theming
 
 
@@ -35,11 +35,13 @@ Bluke turns your Android phone into a Bluetooth keyboard, touchpad, and multimed
 - **Android 9 (API level 28) or higher** with firmware supporting the Bluetooth HID Device profile. Profile availability depends on device chipset and OEM ROM.
 - A compatible Bluetooth host with support for Bluetooth HID Device. iPadOS can connect as a keyboard and mouse; compatibility depends on the host OS version and Bluetooth implementation.
 
-## Floating Screen Cast preview
+## Floating Screen Cast
 
-Select **Floating Screen Cast** with the home screen's mode button or the in-mode selector. The preview UI has computer, web, and phone/tablet pages, including address/quality controls and Android screen-capture consent. Android may also request microphone or display-over-other-apps access when those options are enabled.
+Select **Floating Screen Cast** with the home screen's mode button or the in-mode selector. The phone/tablet page has sender and receiver roles.
 
-This is an early UI and permission-flow skeleton: it can request MediaProjection authorization, keep its projection service in the foreground, and show/remove a floating placeholder. It does **not** capture a preview, connect to a receiver, run a web server, or transmit audio/video yet. Connection fields and service actions are placeholders.
+On the sender, choose quality (Smooth, Standard, High, Original) and frame rate (15, 30 or 60 fps), then start casting and approve the Android screen-capture prompt. Bluke captures the screen with MediaProjection, encodes H.264 with MediaCodec and listens on TCP port 7890.
+
+On the receiver, enter the sender IP address and connect. Bluke connects to port 7890, decodes H.264 with MediaCodec and renders the video on a SurfaceView. Both devices must be on the same Wi-Fi network. Audio transport is not implemented yet. The computer and web pages remain placeholders.
 
 ## Build and Installation
 

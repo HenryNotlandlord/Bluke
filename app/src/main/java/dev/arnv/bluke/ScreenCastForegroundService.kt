@@ -22,12 +22,16 @@ import android.view.WindowManager
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import dev.arnv.bluke.screencast.CastProtocol
+import dev.arnv.bluke.screencast.ScreenCastSender
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 data class ScreenCastRuntimeState(
     val isProjectionActive: Boolean = false,
     val isOverlayVisible: Boolean = false,
+    val isSenderListening: Boolean = false,
+    val hasCastClient: Boolean = false,
     val errorMessage: String? = null,
 )
 
@@ -42,9 +46,11 @@ object ScreenCastRuntime {
 
 /** Owns the authorized projection token and the optional placeholder overlay window. */
 class ScreenCastForegroundService : Service() {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var projection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var overlayView: TextView? = null
+    private var sender: ScreenCastSender? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -135,19 +141,34 @@ class ScreenCastForegroundService : Service() {
             }
             val callback = object : MediaProjection.Callback() {
                 override fun onStop() {
+                    val activeSender = sender
+                    sender = null
+                    activeSender?.stop()
                     projection = null
                     projectionCallback = null
-                    ScreenCastRuntime.update { it.copy(isProjectionActive = false) }
+                    ScreenCastRuntime.update {
+                        it.copy(
+                            isProjectionActive = false,
+                            isSenderListening = false,
+                            hasCastClient = false,
+                        )
+                    }
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     if (overlayView == null) stopSelf()
                 }
             }
-            activeProjection.registerCallback(callback, Handler(Looper.getMainLooper()))
+            activeProjection.registerCallback(callback, mainHandler)
             projection = activeProjection
             projectionCallback = callback
             ScreenCastRuntime.update {
-                it.copy(isProjectionActive = true, errorMessage = null)
+                it.copy(
+                    isProjectionActive = true,
+                    isSenderListening = false,
+                    hasCastClient = false,
+                    errorMessage = null,
+                )
             }
+            startSender(activeProjection, intent)
         } catch (error: SecurityException) {
             Log.e(TAG, "MediaProjection authorization was rejected", error)
             ScreenCastRuntime.update {
@@ -158,14 +179,70 @@ class ScreenCastForegroundService : Service() {
         }
     }
 
+    private fun startSender(activeProjection: MediaProjection, intent: Intent) {
+        val quality = intent.getIntExtra(EXTRA_QUALITY, 1)
+        val frameRate = intent.getIntExtra(EXTRA_FRAME_RATE, 1)
+        val requestedPort = intent.getIntExtra(EXTRA_PORT, CastProtocol.DEFAULT_PORT)
+        val port = requestedPort.takeIf { it in 1..65535 } ?: CastProtocol.DEFAULT_PORT
+        val activeSender = ScreenCastSender(
+            context = applicationContext,
+            projection = activeProjection,
+            qualityIndex = quality,
+            frameRateIndex = frameRate,
+            port = port,
+            listener = object : ScreenCastSender.Listener {
+                override fun onListening() {
+                    mainHandler.post {
+                        if (sender == null) return@post
+                        ScreenCastRuntime.update {
+                            it.copy(isSenderListening = true, errorMessage = null)
+                        }
+                    }
+                }
+
+                override fun onClientConnected(connected: Boolean) {
+                    mainHandler.post {
+                        if (sender == null) return@post
+                        ScreenCastRuntime.update { it.copy(hasCastClient = connected) }
+                    }
+                }
+
+                override fun onError(message: String) {
+                    mainHandler.post {
+                        if (sender == null) return@post
+                        ScreenCastRuntime.update {
+                            it.copy(
+                                errorMessage = message,
+                                isSenderListening = false,
+                                hasCastClient = false,
+                            )
+                        }
+                        stopProjection()
+                    }
+                }
+            },
+        )
+        sender = activeSender
+        activeSender.start()
+    }
+
     private fun stopProjection() {
+        val activeSender = sender
+        sender = null
+        activeSender?.stop()
         val activeProjection = projection ?: return
         val callback = projectionCallback
         projection = null
         projectionCallback = null
         if (callback != null) activeProjection.unregisterCallback(callback)
         activeProjection.stop()
-        ScreenCastRuntime.update { it.copy(isProjectionActive = false) }
+        ScreenCastRuntime.update {
+            it.copy(
+                isProjectionActive = false,
+                isSenderListening = false,
+                hasCastClient = false,
+            )
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
@@ -249,6 +326,9 @@ class ScreenCastForegroundService : Service() {
         const val EXTRA_RESULT_CODE = "projection_result_code"
         const val EXTRA_RESULT_DATA = "projection_result_data"
         const val EXTRA_USE_MICROPHONE = "projection_use_microphone"
+        const val EXTRA_QUALITY = "projection_quality"
+        const val EXTRA_FRAME_RATE = "projection_frame_rate"
+        const val EXTRA_PORT = "projection_port"
 
         private const val CHANNEL_ID = "screen_cast"
         private const val NOTIFICATION_ID = 42

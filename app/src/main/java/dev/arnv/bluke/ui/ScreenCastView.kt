@@ -13,6 +13,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -61,9 +64,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,10 +85,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import dev.arnv.bluke.R
 import dev.arnv.bluke.ScreenCastForegroundService
 import dev.arnv.bluke.ScreenCastRuntime
+import dev.arnv.bluke.screencast.CastProtocol
+import dev.arnv.bluke.screencast.CastReceiverError
+import dev.arnv.bluke.screencast.ScreenCastReceiver
 import androidx.compose.foundation.layout.ColumnScope
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -113,11 +122,15 @@ fun ScreenCastView(
     var quality by rememberSaveable { mutableIntStateOf(1) }
     var frameRate by rememberSaveable { mutableIntStateOf(1) }
     var pcAddress by rememberSaveable { mutableStateOf(localIpv4Address()) }
-    var mobileAddress by rememberSaveable { mutableStateOf(localIpv4Address()) }
+    var mobileAddress by rememberSaveable { mutableStateOf("") }
     var pcPort by rememberSaveable { mutableStateOf(DEFAULT_CAST_PORT.toString()) }
     var mobilePort by rememberSaveable { mutableStateOf(DEFAULT_CAST_PORT.toString()) }
     var permissionStep by remember { mutableStateOf(ProjectionPermissionStep.IDLE) }
     var localError by remember { mutableStateOf<String?>(null) }
+    var receiverSurface by remember { mutableStateOf<Surface?>(null) }
+    var receiverConnecting by remember { mutableStateOf(false) }
+    var receiverConnected by remember { mutableStateOf(false) }
+    var receiverError by remember { mutableStateOf<String?>(null) }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -132,6 +145,9 @@ fun ScreenCastView(
                     ScreenCastForegroundService.EXTRA_USE_MICROPHONE,
                     audioEnabled && audioSource == CastAudioSource.MICROPHONE,
                 )
+                putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
+                putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
+                putExtra(ScreenCastForegroundService.EXTRA_PORT, DEFAULT_CAST_PORT)
             }
             try {
                 ContextCompat.startForegroundService(context, serviceIntent)
@@ -207,6 +223,56 @@ fun ScreenCastView(
     }
 
     val activeTab = CastTab.entries[selectedTab.coerceIn(CastTab.entries.indices)]
+
+    DisposableEffect(connected, isSender, activeTab, receiverSurface, mobileAddress, mobilePort) {
+        val surface = receiverSurface
+        val host = mobileAddress.trim()
+        val port = mobilePort.toIntOrNull() ?: DEFAULT_CAST_PORT
+        if (connected && !isSender && activeTab == CastTab.MOBILE && surface != null && surface.isValid && host.isNotBlank()) {
+            var disposed = false
+            receiverConnecting = true
+            receiverError = null
+            val receiver = ScreenCastReceiver(
+                host = host,
+                port = port,
+                surface = surface,
+                listener = object : ScreenCastReceiver.Listener {
+                    override fun onConnecting() {
+                        if (disposed) return
+                        receiverConnecting = true
+                        receiverConnected = false
+                    }
+
+                    override fun onStreamStarted(width: Int, height: Int) {
+                        if (disposed) return
+                        receiverConnecting = false
+                        receiverConnected = true
+                        receiverError = null
+                    }
+
+                    override fun onStopped(error: CastReceiverError?) {
+                        if (disposed) return
+                        receiverConnecting = false
+                        receiverConnected = false
+                        if (error != null) {
+                            connected = false
+                            receiverError = receiverErrorMessage(context, error)
+                        }
+                    }
+                },
+            )
+            receiver.start()
+            onDispose {
+                disposed = true
+                receiver.stop()
+                receiverConnecting = false
+                receiverConnected = false
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
     val pageBackground = Color(0xFF101116)
     Scaffold(
         modifier = Modifier.fillMaxSize().testTag("screen_cast_view"),
@@ -281,8 +347,10 @@ fun ScreenCastView(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             PreviewPanel(
-                connected = connected,
+                connected = if (activeTab == CastTab.MOBILE && isSender) runtime.hasCastClient else connected,
                 portraitMode = activeTab == CastTab.MOBILE && portraitPhone,
+                showVideo = activeTab == CastTab.MOBILE && !isSender && connected,
+                onSurfaceAvailable = { receiverSurface = it },
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -317,6 +385,7 @@ fun ScreenCastView(
             }
             runtime.errorMessage?.let { ErrorBanner(it) }
             localError?.let { ErrorBanner(it) }
+            receiverError?.let { ErrorBanner(it) }
 
             when (activeTab) {
                 CastTab.COMPUTER -> ComputerCastPage(
@@ -360,7 +429,14 @@ fun ScreenCastView(
                 )
                 CastTab.MOBILE -> MobileCastPage(
                     isSender = isSender,
-                    onSenderChange = { isSender = it },
+                    onSenderChange = {
+                        isSender = it
+                        connected = false
+                        receiverConnecting = false
+                        receiverConnected = false
+                        receiverError = null
+                        localError = null
+                    },
                     portraitPhone = portraitPhone,
                     onPortraitChange = { portraitPhone = it },
                     address = mobileAddress,
@@ -373,20 +449,27 @@ fun ScreenCastView(
                     onQualityChange = { quality = it },
                     frameRate = frameRate,
                     onFrameRateChange = { frameRate = it },
-                    connected = connected,
+                    connected = if (isSender) runtime.hasCastClient else connected,
+                    receiverConnecting = receiverConnecting,
+                    receiverConnected = receiverConnected,
+                    senderListening = runtime.isSenderListening,
                     onConnect = {
-                        if (!isSender || isValidEndpoint(mobileAddress, mobilePort)) {
+                        if (isValidEndpoint(mobileAddress, mobilePort)) {
                             connected = true
+                            receiverError = null
                             localError = null
                         } else {
                             localError = context.getString(R.string.screen_cast_invalid_address)
                         }
                     },
-                    onDisconnect = { connected = false },
+                    onDisconnect = {
+                        connected = false
+                        receiverConnecting = false
+                        receiverConnected = false
+                        receiverError = null
+                    },
                     onStartCasting = {
-                        if (!isSender) {
-                            connected = true
-                        } else if (runtime.isProjectionActive) {
+                        if (runtime.isProjectionActive) {
                             requestProjectionStop(context)
                         } else {
                             permissionStep = ProjectionPermissionStep.CHECK_MICROPHONE
@@ -403,14 +486,42 @@ fun ScreenCastView(
 }
 
 @Composable
-private fun PreviewPanel(connected: Boolean, portraitMode: Boolean) {
+private fun PreviewPanel(
+    connected: Boolean,
+    portraitMode: Boolean,
+    showVideo: Boolean = false,
+    onSurfaceAvailable: (Surface?) -> Unit = {},
+) {
     val context = LocalContext.current
+    val currentOnSurfaceAvailable = rememberUpdatedState(onSurfaceAvailable)
     Card(
         modifier = Modifier.fillMaxWidth().height(190.dp).testTag("screen_cast_preview"),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF050609)),
         shape = RoundedCornerShape(22.dp),
     ) {
         Box(Modifier.fillMaxSize()) {
+            if (showVideo) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { viewContext ->
+                        SurfaceView(viewContext).apply {
+                            holder.addCallback(object : SurfaceHolder.Callback {
+                                override fun surfaceCreated(holder: SurfaceHolder) {
+                                    currentOnSurfaceAvailable.value(holder.surface)
+                                }
+
+                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                                    currentOnSurfaceAvailable.value(holder.surface)
+                                }
+
+                                override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                    currentOnSurfaceAvailable.value(null)
+                                }
+                            })
+                        }
+                    },
+                )
+            } else {
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -429,6 +540,7 @@ private fun PreviewPanel(connected: Boolean, portraitMode: Boolean) {
                     fontSize = 14.sp,
                 )
                 Spacer(Modifier.weight(1f))
+            }
             }
             Surface(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
@@ -626,6 +738,9 @@ private fun MobileCastPage(
     frameRate: Int,
     onFrameRateChange: (Int) -> Unit,
     connected: Boolean,
+    receiverConnecting: Boolean,
+    receiverConnected: Boolean,
+    senderListening: Boolean,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onStartCasting: () -> Unit,
@@ -655,15 +770,15 @@ private fun MobileCastPage(
                 checked = portraitPhone,
                 onCheckedChange = onPortraitChange,
             )
-            val receiverAddress = "http://${localIpv4Address()}:$DEFAULT_CAST_PORT"
-            Text(context.getString(R.string.screen_cast_receiver_address), color = Color(0xFFB7BAC5))
+            val localAddress = "${localIpv4Address()}:$DEFAULT_CAST_PORT"
+            Text(context.getString(R.string.screen_cast_local_address), color = Color(0xFFB7BAC5))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(receiverAddress, color = Color.White, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = { onCopy(receiverAddress) }) {
+                Text(localAddress, color = Color.White, fontWeight = FontWeight.SemiBold)
+                IconButton(onClick = { onCopy(localAddress) }) {
                     Icon(Icons.Default.ContentCopy, context.getString(R.string.screen_cast_copy_address), tint = Color(0xFFB7C7FF))
                 }
             }
@@ -705,12 +820,24 @@ private fun MobileCastPage(
         }
         SectionCard(title = context.getString(R.string.screen_cast_connection), icon = Icons.Default.Devices) {
             if (isSender) {
-                EndpointFields(address, onAddressChange, port, onPortChange)
-                Button(
-                    onClick = if (connected) onDisconnect else onConnect,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(context.getString(if (connected) R.string.ui_disconnect else R.string.ui_connect))
+                val statusText = when {
+                    projectionActive && connected -> context.getString(R.string.screen_cast_sender_connected)
+                    projectionActive && senderListening -> context.getString(R.string.screen_cast_sender_waiting, DEFAULT_CAST_PORT)
+                    projectionActive -> context.getString(R.string.screen_cast_sender_starting)
+                    else -> context.getString(R.string.screen_cast_sender_not_casting)
+                }
+                Text(
+                    statusText,
+                    color = if (connected) Color(0xFF8BE0B0) else Color(0xFFB7BAC5),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedButton(onClick = onStartCasting, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        context.getString(
+                            if (projectionActive) R.string.screen_cast_stop_casting
+                            else R.string.screen_cast_start_casting,
+                        ),
+                    )
                 }
             } else {
                 Text(
@@ -718,18 +845,31 @@ private fun MobileCastPage(
                     color = Color(0xFFB7BAC5),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-            }
-            OutlinedButton(onClick = onStartCasting, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    context.getString(
-                        if (projectionActive) R.string.screen_cast_stop_casting
-                        else R.string.screen_cast_start_casting,
-                    ),
-                )
+                EndpointFields(address, onAddressChange, port, onPortChange)
+                Button(
+                    onClick = if (connected) onDisconnect else onConnect,
+                    enabled = !receiverConnecting || connected,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(context.getString(if (connected) R.string.ui_disconnect else R.string.ui_connect))
+                }
+                if (receiverConnecting) {
+                    Text(
+                        context.getString(R.string.screen_cast_receiver_connecting, address, port),
+                        color = Color(0xFFB7BAC5),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else if (receiverConnected) {
+                    Text(
+                        context.getString(R.string.screen_cast_receiver_connected),
+                        color = Color(0xFF8BE0B0),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
             Text(
                 context.getString(R.string.screen_cast_connection_placeholder),
-                color = Color(0xFFFFC46B),
+                color = Color(0xFFB7BAC5),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -947,5 +1087,14 @@ private fun localIpv4Address(): String {
     }
 }
 
-private const val DEFAULT_CAST_PORT = 7890
+private fun receiverErrorMessage(context: Context, error: CastReceiverError): String? = when (error) {
+    CastReceiverError.CONNECT_TIMEOUT -> context.getString(R.string.screen_cast_connect_timeout)
+    CastReceiverError.CONNECT_FAILED -> context.getString(R.string.screen_cast_connect_failed)
+    CastReceiverError.STREAM_TIMEOUT -> context.getString(R.string.screen_cast_stream_timeout)
+    CastReceiverError.DISCONNECTED -> context.getString(R.string.screen_cast_stream_ended)
+    CastReceiverError.DECODER_ERROR -> context.getString(R.string.screen_cast_decoder_error)
+    CastReceiverError.INVALID_STREAM -> context.getString(R.string.screen_cast_invalid_stream)
+}
+
+private const val DEFAULT_CAST_PORT = CastProtocol.DEFAULT_PORT
 private const val PROJECT_URL = "https://github.com/HenryNotlandlord/Bluke/releases"
