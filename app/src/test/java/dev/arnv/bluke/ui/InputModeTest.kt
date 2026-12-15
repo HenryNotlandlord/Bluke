@@ -81,4 +81,30 @@ class InputModeTest {
             normalizeInputModeKeys(withoutPhoneKeyboard, upgradeLegacyDefaults = false),
         )
     }
+
+    @Test
+    fun keyboardAndTouchpadModeDisplayButtonsToggleDirectlyBetweenThem() {
+        assertEquals(
+            InputMode.TOUCHPAD.id,
+            keyboardTouchpadModeTarget(InputMode.KEYBOARD.id),
+        )
+        assertEquals(
+            InputMode.KEYBOARD.id,
+            keyboardTouchpadModeTarget(InputMode.TOUCHPAD.id),
+        )
+    }
+
+    @Test
+    fun otherModeDisplayButtonsDoNothing() {
+        assertEquals(null, keyboardTouchpadModeTarget(InputMode.MEDIA_PRESENTATION.id))
+        assertEquals(null, keyboardTouchpadModeTarget(InputMode.PHONE_KEYBOARD.id))
+    }
+
+    @Test
+    fun modeSelectorCyclesOnlyEnabledModes() {
+        val enabled = listOf(InputMode.KEYBOARD, InputMode.MEDIA_PRESENTATION)
+
+        assertEquals(InputMode.MEDIA_PRESENTATION.id, nextEnabledInputModeId(InputMode.KEYBOARD.id, enabled))
+        assertEquals(InputMode.KEYBOARD.id, nextEnabledInputModeId(InputMode.MEDIA_PRESENTATION.id, enabled))
+    }
 }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -236,9 +238,7 @@ internal fun MediaPresentationView(
         triggerVibration(15)
     }
     val cycleMode = {
-        val enabled = sharedPrefs.enabledInputModes()
-        val index = enabled.indexOfFirst { it.id == launchMode }.coerceAtLeast(0)
-        onModeChange(enabled[(index + 1) % enabled.size].id)
+        onModeChange(nextEnabledInputModeId(launchMode, sharedPrefs.enabledInputModes()))
     }
     val toggleVibration = {
         isVibrationEnabled = !isVibrationEnabled
@@ -280,7 +280,8 @@ internal fun MediaPresentationView(
             MultimediaUprightBar(
                 btManager = btManager,
                 onClose = onClose,
-                onModeChange = cycleMode,
+                onModeSelect = cycleMode,
+                onModeDisplayClick = { keyboardTouchpadModeTarget(launchMode)?.let(onModeChange) },
                 isConnected = isConnected,
                 sensitivity = sensitivity,
                 onSensitivityChange = cycleSensitivity,
@@ -764,7 +765,8 @@ private val portraitHeldMediaRows = listOf(
 private fun MultimediaUprightBar(
     btManager: BluetoothKeyboardManager,
     onClose: () -> Unit,
-    onModeChange: () -> Unit,
+    onModeSelect: () -> Unit,
+    onModeDisplayClick: () -> Unit,
     isConnected: Boolean,
     sensitivity: Float,
     onSensitivityChange: () -> Unit,
@@ -788,7 +790,10 @@ private fun MultimediaUprightBar(
         UprightToolbarButton("Close Multimedia", onClose) {
             Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(13.dp))
         }
-        UprightToolbarButton("Switch input mode", onModeChange) {
+        UprightToolbarButton("Next input mode", onModeSelect) {
+            Icon(Icons.Default.MoreVert, null, tint = Color.White, modifier = Modifier.size(13.dp))
+        }
+        UprightToolbarButton("Multimedia mode", onModeDisplayClick) {
             Icon(Icons.Default.Mouse, null, tint = Color.White, modifier = Modifier.size(13.dp))
         }
         Box(
@@ -901,15 +906,20 @@ private fun MultimediaTopBar(
             }
             ToolbarPill(
                 onClick = {
-                    val enabled = sharedPrefs.enabledInputModes()
-                    val index = enabled.indexOfFirst { it.id == launchMode }.coerceAtLeast(0)
-                    onModeChange(enabled[(index + 1) % enabled.size].id)
+                    onModeChange(nextEnabledInputModeId(launchMode, sharedPrefs.enabledInputModes()))
                 },
                 onLongClick = {
                     context.startActivity(Intent(context, QuickCycleActivity::class.java))
                 },
+                modifier = Modifier.testTag("media_mode_select_btn"),
             ) {
-                Icon(Icons.Default.Mouse, "Switch mode", tint = Color.White, modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.MoreVert, "Next input mode", tint = Color.White, modifier = Modifier.size(14.dp))
+            }
+            ToolbarPill(
+                onClick = { keyboardTouchpadModeTarget(launchMode)?.let(onModeChange) },
+                modifier = Modifier.testTag("media_mode_display_btn"),
+            ) {
+                Icon(Icons.Default.Mouse, "Multimedia mode", tint = Color.White, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Multimedia", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
@@ -922,7 +932,15 @@ private fun MultimediaTopBar(
                         contentDescription = hostStatusDescription
                     },
             )
-            Text(hostLabel, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(
+                hostLabel,
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 100.dp),
+            )
             ReconnectHostButton(btManager, iconOnly = true)
             if (!isConnected) {
                 Text("[offline]", color = Color.White.copy(alpha = 0.45f), fontSize = 9.sp)

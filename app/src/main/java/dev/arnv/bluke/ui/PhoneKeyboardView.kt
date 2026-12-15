@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Icon
@@ -283,14 +284,24 @@ fun PhoneKeyboardView(
             }
             ToolbarPill(
                 onClick = {
-                    val enabled = sharedPrefs.enabledInputModes()
-                    val index = enabled.indexOfFirst { it.id == launchMode }.coerceAtLeast(0)
                     inputView.hideKeyboard()
-                    onModeChange(enabled[(index + 1) % enabled.size].id)
+                    onModeChange(nextEnabledInputModeId(launchMode, sharedPrefs.enabledInputModes()))
                 },
                 onLongClick = {
                     context.startActivity(Intent(context, QuickCycleActivity::class.java))
                 },
+                modifier = Modifier.testTag("phone_keyboard_mode_select_btn"),
+            ) {
+                Icon(Icons.Default.MoreVert, resourceContext.getString(R.string.ui_next_input_mode), tint = Color.White, modifier = Modifier.size(14.dp))
+            }
+            ToolbarPill(
+                onClick = {
+                    keyboardTouchpadModeTarget(launchMode)?.let { target ->
+                        inputView.hideKeyboard()
+                        onModeChange(target)
+                    }
+                },
+                modifier = Modifier.testTag("phone_keyboard_mode_display_btn"),
             ) {
                 Icon(Icons.Default.PhoneAndroid, resourceContext.getString(R.string.ui_switch_mode_action), tint = Color.White, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(4.dp))

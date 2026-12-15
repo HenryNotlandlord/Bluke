@@ -649,7 +649,7 @@ fun HomeScreen(
                             // Left Section: Exit, Connection status and Reconnect Button
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 // Exit Button (Pill style to match other buttons)
                                 Row(
@@ -677,21 +677,19 @@ fun HomeScreen(
                                     )
                                 }
 
-                                // Rotating Mode Switcher
+                                // Compact selector keeps access to every enabled mode.
                                 Row(
                                     modifier = Modifier
-                                        .height(28.dp)
+                                        .size(28.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color.White.copy(alpha = 0.15f))
                                         .combinedClickable(
                                             onClickLabel = resourceContext.getString(R.string.ui_next_input_mode),
                                             onLongClickLabel = resourceContext.getString(R.string.ui_configure_input_mode_cycle),
                                             onClick = {
-                                                val enabledModes = sharedPrefs.enabledInputModes().map(InputMode::id)
-                                                val currentIndexInEnabled = enabledModes.indexOf(launchMode)
-                                                val nextIndex = (currentIndexInEnabled + 1) % enabledModes.size
-                                                val nextMode = enabledModes[nextIndex]
-                                                switchInputMode(nextMode)
+                                                switchInputMode(
+                                                    nextEnabledInputModeId(launchMode, sharedPrefs.enabledInputModes())
+                                                )
                                                 if (isHapticsEnabled) {
                                                     view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                                                 }
@@ -700,8 +698,29 @@ fun HomeScreen(
                                                 context.startActivity(Intent(context, QuickCycleActivity::class.java))
                                             },
                                         )
+                                        .testTag("keyboard_mode_select_btn"),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = resourceContext.getString(R.string.ui_next_input_mode),
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+
+                                // The mode-name button only toggles between keyboard and touchpad.
+                                Row(
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color.White.copy(alpha = 0.15f))
+                                        .clickable {
+                                            keyboardTouchpadModeTarget(launchMode)?.let(switchInputMode)
+                                        }
                                         .padding(horizontal = 8.dp)
-                                        .testTag("keyboard_mode_cycle_btn"),
+                                        .testTag("keyboard_mode_display_btn"),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -737,7 +756,10 @@ fun HomeScreen(
                                     color = Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.SansSerif
+                                    fontFamily = FontFamily.SansSerif,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 96.dp),
                                 )
                                 
                                 // Reconnect Button

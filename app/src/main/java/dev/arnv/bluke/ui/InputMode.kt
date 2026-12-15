@@ -27,6 +27,18 @@ enum class InputMode(
     }
 }
 
+internal fun nextEnabledInputModeId(currentId: Int, enabledModes: List<InputMode>): Int {
+    if (enabledModes.isEmpty()) return currentId
+    val currentIndex = enabledModes.indexOfFirst { it.id == currentId }
+    return enabledModes[(currentIndex + 1).mod(enabledModes.size)].id
+}
+
+internal fun keyboardTouchpadModeTarget(currentId: Int): Int? = when (currentId) {
+    InputMode.KEYBOARD.id -> InputMode.TOUCHPAD.id
+    InputMode.TOUCHPAD.id -> InputMode.KEYBOARD.id
+    else -> null
+}
+
 // Earlier full defaults: users who never changed them get the modes added since.
 private val legacyDefaultModeKeySets = setOf(
     setOf("keyboard", "touchpad", "gamepad"),

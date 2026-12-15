@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -145,7 +146,7 @@ fun TouchpadView(
                 // Left side actions: close and switch modes
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Exit Button
                     Row(
@@ -173,29 +174,46 @@ fun TouchpadView(
                         )
                     }
 
-                    // Rotating Mode Switcher (cycles active connection modes)
+                    // Compact selector cycles all enabled modes.
                     Row(
                         modifier = Modifier
-                            .height(28.dp)
+                            .size(28.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color.White.copy(alpha = 0.15f))
                             .combinedClickable(
                                 onClickLabel = resourceContext.getString(R.string.ui_next_input_mode),
                                 onLongClickLabel = resourceContext.getString(R.string.ui_configure_input_mode_cycle),
                                 onClick = {
-                                    val enabledModes = sharedPrefs.enabledInputModes().map(InputMode::id)
-                                    val currentIndexInEnabled = enabledModes.indexOf(launchMode)
-                                    val nextIndex = (currentIndexInEnabled + 1) % enabledModes.size
-                                    val nextMode = enabledModes[nextIndex]
-                                    onModeChange(nextMode)
+                                    onModeChange(nextEnabledInputModeId(launchMode, sharedPrefs.enabledInputModes()))
                                     triggerVibration(25)
                                 },
                                 onLongClick = {
                                     context.startActivity(Intent(context, QuickCycleActivity::class.java))
                                 },
                             )
+                            .testTag("touchpad_mode_select_btn"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = resourceContext.getString(R.string.ui_next_input_mode),
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+
+                    // The mode-name button returns directly to keyboard mode.
+                    Row(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.15f))
+                            .clickable {
+                                keyboardTouchpadModeTarget(launchMode)?.let(onModeChange)
+                            }
                             .padding(horizontal = 8.dp)
-                            .testTag("touchpad_mode_cycle_btn"),
+                            .testTag("touchpad_mode_display_btn"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -229,7 +247,10 @@ fun TouchpadView(
                         color = Color.White,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.SansSerif
+                        fontFamily = FontFamily.SansSerif,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 88.dp),
                     )
                 }
 
