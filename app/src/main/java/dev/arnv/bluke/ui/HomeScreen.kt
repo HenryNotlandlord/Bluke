@@ -717,7 +717,9 @@ fun HomeScreen(
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color.White.copy(alpha = 0.15f))
                                         .clickable {
-                                            keyboardTouchpadModeTarget(launchMode)?.let(switchInputMode)
+                                            keyboardTouchpadModeTarget(launchMode)?.let { mode ->
+                                                switchInputMode(mode)
+                                            }
                                         }
                                         .padding(horizontal = 8.dp)
                                         .testTag("keyboard_mode_display_btn"),
