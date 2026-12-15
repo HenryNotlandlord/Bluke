@@ -102,6 +102,8 @@
     <string name="screen_cast_audio_source">音訊來源</string>
     <string name="screen_cast_system_audio">系統音效</string>
     <string name="screen_cast_microphone">麥克風</string>
+    <string name="screen_cast_audio_capture_hint">部分影片或音樂應用程式以及 DRM 內容禁止擷取系統音效，可能無聲或只能使用麥克風。</string>
+    <string name="screen_cast_audio_unavailable">無法擷取音訊。請檢查錄音權限或音訊來源。</string>
     <string name="screen_cast_quality">畫質</string>
     <string name="screen_cast_quality_fluent">流暢</string>
     <string name="screen_cast_quality_standard">標準</string>
@@ -112,11 +114,11 @@
     <string name="screen_cast_mobile_step_one">選擇此裝置用於傳送或接收投影。</string>
     <string name="screen_cast_mobile_step_two">接收時輸入投影裝置的位址；傳送時選擇畫質與影格率。</string>
     <string name="screen_cast_mobile_step_three">在傳送端開始投影，然後在接收端點擊連線並允許螢幕擷取。</string>
-    <string name="screen_cast_placeholder_notice">投影裝置在 TCP 7890 連接埠監聽並傳送 H.264 影片。暫不傳輸音訊。</string>
+    <string name="screen_cast_placeholder_notice">投影裝置在 TCP 7890 連接埠監聽並傳送 H.264 影片和可選的 PCM 音訊。</string>
     <string name="screen_cast_capture_denied">未取得螢幕擷取權限。</string>
     <string name="screen_cast_service_permission_error">Android 不允許啟動投影前景服務。請檢查所需權限後重試。</string>
     <string name="screen_cast_projection_unavailable">無法啟動螢幕投影，請重試。</string>
-    <string name="screen_cast_microphone_permission_required">使用麥克風音訊需要麥克風權限。</string>
+    <string name="screen_cast_microphone_permission_required">擷取投影音訊需要錄音權限。</string>
     <string name="screen_cast_overlay_permission_required">使用懸浮預覽需要允許應用程式顯示於其他應用程式上層。</string>
     <string name="screen_cast_overlay_preview">懸浮預覽\n點擊移除</string>
     <string name="screen_cast_clipboard_unavailable">剪貼簿無法使用。</string>

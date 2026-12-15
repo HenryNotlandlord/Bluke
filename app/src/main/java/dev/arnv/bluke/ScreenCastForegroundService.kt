@@ -64,6 +64,8 @@ class ScreenCastForegroundService : Service() {
     private var overlayReceiverToken: Any? = null
     private var overlayHost: String? = null
     private var overlayPort: Int = ScreenCastProtocol.DEFAULT_PORT
+    @Volatile
+    private var overlayAudioEnabled: Boolean = true
     private var overlayBaseWidthPx: Int = 0
     private var overlayBaseHeightPx: Int = 0
     private var sender: ScreenCastSender? = null
@@ -83,6 +85,7 @@ class ScreenCastForegroundService : Service() {
                 stopProjection()
                 if (overlayView == null) stopSelf(startId)
             }
+            ACTION_UPDATE_AUDIO -> updateAudio(intent)
             ACTION_SHOW_OVERLAY -> showOverlay(intent)
             ACTION_HIDE_OVERLAY -> {
                 removeOverlay()
@@ -117,18 +120,14 @@ class ScreenCastForegroundService : Service() {
         }
 
         val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
-        val foregroundTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
-                if (useMicrophone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                } else {
-                    0
-                }
-        } else {
-            0
-        }
+        val audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false)
         try {
-            ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(), foregroundTypes)
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(),
+                foregroundTypes(includeMicrophone = useMicrophone || audioEnabled),
+            )
         } catch (error: SecurityException) {
             Log.e(TAG, "Unable to start the screen-casting foreground service", error)
             ScreenCastRuntime.update {
@@ -199,6 +198,8 @@ class ScreenCastForegroundService : Service() {
         val quality = intent.getIntExtra(EXTRA_QUALITY, 1)
         val frameRate = intent.getIntExtra(EXTRA_FRAME_RATE, 1)
         val portrait = intent.getBooleanExtra(EXTRA_PORTRAIT, true)
+        val audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false)
+        val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
         val requestedPort = intent.getIntExtra(EXTRA_PORT, ScreenCastProtocol.DEFAULT_PORT)
         val port = requestedPort.takeIf { it in 1..65535 } ?: ScreenCastProtocol.DEFAULT_PORT
         val activeSender = ScreenCastSender(
@@ -207,6 +208,8 @@ class ScreenCastForegroundService : Service() {
             qualityIndex = quality,
             frameRateIndex = frameRate,
             portrait = portrait,
+            audioEnabled = audioEnabled,
+            useMicrophone = useMicrophone,
             port = port,
             listener = object : ScreenCastSender.Listener {
                 override fun onListening() {
@@ -238,10 +241,47 @@ class ScreenCastForegroundService : Service() {
                         stopProjection()
                     }
                 }
+
+                override fun onAudioError(message: String) {
+                    mainHandler.post {
+                        if (sender == null) return@post
+                        ScreenCastRuntime.update { it.copy(errorMessage = message) }
+                    }
+                }
             },
         )
         sender = activeSender
         activeSender.start()
+    }
+
+    private fun updateAudio(intent: Intent) {
+        val enabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false)
+        val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
+        overlayAudioEnabled = enabled
+        overlayReceiver?.setAudioEnabled(enabled)
+        if (sender == null) return
+        if (enabled) {
+            try {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    buildNotification(),
+                    foregroundTypes(includeMicrophone = true),
+                )
+            } catch (error: SecurityException) {
+                Log.w(TAG, "Unable to update foreground service type for audio", error)
+            }
+        }
+        sender?.updateAudio(enabled, useMicrophone)
+    }
+
+    private fun foregroundTypes(includeMicrophone: Boolean): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        if (includeMicrophone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        }
+        return types
     }
 
     private fun stopProjection() {
@@ -279,6 +319,7 @@ class ScreenCastForegroundService : Service() {
         val requestedPort = intent?.getIntExtra(EXTRA_OVERLAY_PORT, ScreenCastProtocol.DEFAULT_PORT)
             ?: ScreenCastProtocol.DEFAULT_PORT
         overlayPort = requestedPort.takeIf { it in 1..65535 } ?: ScreenCastProtocol.DEFAULT_PORT
+        overlayAudioEnabled = intent?.getBooleanExtra(EXTRA_OVERLAY_AUDIO_ENABLED, true) ?: true
         val startPortrait = intent?.getBooleanExtra(EXTRA_OVERLAY_PORTRAIT, true) ?: true
 
         val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -369,6 +410,7 @@ class ScreenCastForegroundService : Service() {
             host = host,
             port = overlayPort,
             surface = surface,
+            audioEnabled = overlayAudioEnabled,
             listener = object : ScreenCastReceiver.Listener {
                 override fun onConnecting() {
                     if (overlayReceiverToken !== token) return
@@ -513,6 +555,7 @@ class ScreenCastForegroundService : Service() {
     companion object {
         const val ACTION_START_PROJECTION = "dev.arnv.bluke.action.START_SCREEN_PROJECTION"
         const val ACTION_STOP_PROJECTION = "dev.arnv.bluke.action.STOP_SCREEN_PROJECTION"
+        const val ACTION_UPDATE_AUDIO = "dev.arnv.bluke.action.UPDATE_SCREEN_AUDIO"
         const val ACTION_SHOW_OVERLAY = "dev.arnv.bluke.action.SHOW_SCREEN_OVERLAY"
         const val ACTION_HIDE_OVERLAY = "dev.arnv.bluke.action.HIDE_SCREEN_OVERLAY"
         const val EXTRA_RESULT_CODE = "projection_result_code"
@@ -521,10 +564,12 @@ class ScreenCastForegroundService : Service() {
         const val EXTRA_QUALITY = "projection_quality"
         const val EXTRA_FRAME_RATE = "projection_frame_rate"
         const val EXTRA_PORTRAIT = "projection_portrait"
+        const val EXTRA_AUDIO_ENABLED = "projection_audio_enabled"
         const val EXTRA_PORT = "projection_port"
         const val EXTRA_OVERLAY_HOST = "overlay_host"
         const val EXTRA_OVERLAY_PORT = "overlay_port"
         const val EXTRA_OVERLAY_PORTRAIT = "overlay_portrait"
+        const val EXTRA_OVERLAY_AUDIO_ENABLED = "overlay_audio_enabled"
 
         private const val CHANNEL_ID = "screen_cast"
         private const val NOTIFICATION_ID = 42

@@ -3,10 +3,16 @@ package dev.arnv.bluke.screencast
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
+import android.os.Build
 import android.os.Bundle
 import android.util.DisplayMetrics
 import android.util.Log
@@ -31,6 +37,8 @@ class ScreenCastSender(
     private val qualityIndex: Int,
     private val frameRateIndex: Int,
     private val portrait: Boolean,
+    private val audioEnabled: Boolean,
+    private val useMicrophone: Boolean,
     private val port: Int,
     private val listener: Listener,
 ) {
@@ -38,6 +46,7 @@ class ScreenCastSender(
         fun onListening()
         fun onClientConnected(connected: Boolean)
         fun onError(message: String)
+        fun onAudioError(message: String)
     }
 
     @Volatile
@@ -51,6 +60,16 @@ class ScreenCastSender(
     @Volatile
     private var configBytes: ByteArray? = null
     private var handshakeBytes: ByteArray = ByteArray(0)
+    @Volatile
+    private var streamConfig: ScreenCastStreamConfig? = null
+
+    private val audioLock = Any()
+    @Volatile
+    private var isAudioEnabled: Boolean = audioEnabled
+    @Volatile
+    private var preferMicrophone: Boolean = useMicrophone
+    private var audioThread: Thread? = null
+    private var audioRecord: AudioRecord? = null
 
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
@@ -98,14 +117,17 @@ class ScreenCastSender(
             codec.start()
             encoder = codec
             inputSurface = surface
-            handshakeBytes = ScreenCastProtocol.buildHandshake(
-                ScreenCastStreamConfig(
-                    width = config.width,
-                    height = config.height,
-                    fps = config.frameRate,
-                    orientation = orientation,
-                ),
+            val baseConfig = ScreenCastStreamConfig(
+                width = config.width,
+                height = config.height,
+                fps = config.frameRate,
+                orientation = orientation,
+                audioCodec = if (isAudioEnabled) ScreenCastProtocol.AUDIO_CODEC_PCM else ScreenCastProtocol.AUDIO_CODEC_NONE,
+                audioSampleRate = if (isAudioEnabled) AUDIO_SAMPLE_RATE else 0,
+                audioChannels = if (isAudioEnabled) AUDIO_CHANNELS else 0,
             )
+            streamConfig = baseConfig
+            handshakeBytes = ScreenCastProtocol.buildHandshake(baseConfig)
 
             virtualDisplay = projection.createVirtualDisplay(
                 "BlukeScreenCast",
@@ -125,6 +147,7 @@ class ScreenCastSender(
 
             encodeThread = Thread({ drainEncoder(codec) }, "BlukeCastEncoder").apply { start() }
             keepAliveThread = Thread({ keepAliveLoop() }, "BlukeCastKeepAlive").apply { start() }
+            if (isAudioEnabled) startAudioCapture()
         } catch (error: Exception) {
             Log.e(TAG, "Unable to start H.264 screen encoder", error)
             stopInternal()
@@ -409,6 +432,233 @@ class ScreenCastSender(
         }
     }
 
+    /** Starts, stops or changes the audio source while casting is active. */
+    fun updateAudio(enabled: Boolean, useMicrophone: Boolean) {
+        val sourceChanged = synchronized(audioLock) {
+            val changed = preferMicrophone != useMicrophone
+            preferMicrophone = useMicrophone
+            isAudioEnabled = enabled
+            changed
+        }
+        synchronized(writeLock) {
+            val baseConfig = streamConfig
+            if (baseConfig != null) {
+                handshakeBytes = ScreenCastProtocol.buildHandshake(
+                    baseConfig.copy(
+                        audioCodec = if (enabled) ScreenCastProtocol.AUDIO_CODEC_PCM else ScreenCastProtocol.AUDIO_CODEC_NONE,
+                        audioSampleRate = if (enabled) AUDIO_SAMPLE_RATE else 0,
+                        audioChannels = if (enabled) AUDIO_CHANNELS else 0,
+                    ),
+                )
+            }
+        }
+        sendAudioControl(
+            if (enabled) ScreenCastProtocol.CONTROL_AUDIO_ON else ScreenCastProtocol.CONTROL_AUDIO_OFF,
+        )
+        if (!enabled || sourceChanged) stopAudioCapture()
+        if (enabled) startAudioCapture()
+    }
+
+    private fun startAudioCapture() {
+        synchronized(audioLock) {
+            if (!running || !isAudioEnabled || audioThread != null) return
+            val thread = Thread({ audioLoop() }, "BlukeCastAudio")
+            audioThread = thread
+            thread.start()
+        }
+    }
+
+    private fun stopAudioCapture() {
+        val thread: Thread?
+        synchronized(audioLock) {
+            thread = audioThread
+            audioThread = null
+        }
+        val record = audioRecord
+        if (record != null) {
+            try {
+                record.stop()
+            } catch (_: Exception) {
+            }
+        }
+        if (thread != null && thread !== Thread.currentThread()) {
+            try {
+                thread.interrupt()
+                thread.join(600)
+            } catch (_: InterruptedException) {
+            }
+        }
+        if (record != null) {
+            try {
+                record.release()
+            } catch (_: Exception) {
+            }
+        }
+        if (audioRecord === record) audioRecord = null
+    }
+
+    private fun audioLoop() {
+        val current = Thread.currentThread()
+        var record: AudioRecord? = null
+        try {
+            var usedSystemCapture = false
+            if (!preferMicrophone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                record = try {
+                    createAudioRecord(usePlaybackCapture = true)
+                } catch (error: Exception) {
+                    Log.w(TAG, "System audio capture is unavailable, falling back to microphone", error)
+                    null
+                }
+                usedSystemCapture = record != null
+            }
+            if (record == null) {
+                record = try {
+                    createAudioRecord(usePlaybackCapture = false)
+                } catch (error: Exception) {
+                    Log.e(TAG, "Unable to create audio record", error)
+                    null
+                }
+            }
+            if (record == null) {
+                if (running && isAudioEnabled) {
+                    listener.onAudioError(context.getString(R.string.screen_cast_audio_unavailable))
+                }
+                return
+            }
+            audioRecord = record
+            try {
+                record.startRecording()
+            } catch (error: Exception) {
+                Log.e(TAG, "Unable to start audio recording", error)
+                if (running && isAudioEnabled) {
+                    listener.onAudioError(context.getString(R.string.screen_cast_audio_unavailable))
+                }
+                return
+            }
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                Log.w(TAG, "Audio record did not enter recording state")
+                if (running && isAudioEnabled) {
+                    listener.onAudioError(context.getString(R.string.screen_cast_audio_unavailable))
+                }
+                return
+            }
+            Log.i(TAG, if (usedSystemCapture) "Capturing system audio" else "Capturing microphone audio")
+            val buffer = ByteArray(AUDIO_CHUNK_BYTES)
+            val format = ScreenCastAudioFormat(AUDIO_SAMPLE_RATE, AUDIO_CHANNELS, AUDIO_BIT_DEPTH)
+            while (running && isAudioEnabled && audioThread === current) {
+                val read = record.read(buffer, 0, buffer.size)
+                if (read > 0) {
+                    sendAudioFrame(format, System.nanoTime() / 1000, buffer, read)
+                } else if (read < 0) {
+                    Log.w(TAG, "Audio record read failed: $read")
+                    if (running && isAudioEnabled) {
+                        listener.onAudioError(context.getString(R.string.screen_cast_audio_unavailable))
+                    }
+                    break
+                }
+            }
+        } catch (error: Exception) {
+            if (running && isAudioEnabled) {
+                Log.e(TAG, "Audio capture loop failed", error)
+                listener.onAudioError(context.getString(R.string.screen_cast_audio_unavailable))
+            }
+        } finally {
+            if (record != null) {
+                try {
+                    record.stop()
+                } catch (_: Exception) {
+                }
+                try {
+                    record.release()
+                } catch (_: Exception) {
+                }
+            }
+            if (audioRecord === record) audioRecord = null
+            synchronized(audioLock) {
+                if (audioThread === current) audioThread = null
+            }
+        }
+    }
+
+    private fun createAudioRecord(usePlaybackCapture: Boolean): AudioRecord? {
+        val minBuffer = AudioRecord.getMinBufferSize(
+            AUDIO_SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        val bufferBytes = maxOf(minBuffer, AUDIO_CHUNK_BYTES * 4)
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(AUDIO_SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .build()
+        val builder = AudioRecord.Builder()
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(bufferBytes)
+        if (usePlaybackCapture && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+            builder.setAudioPlaybackCaptureConfig(captureConfig)
+        } else {
+            builder.setAudioSource(MediaRecorder.AudioSource.MIC)
+        }
+        val record = builder.build()
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            return null
+        }
+        return record
+    }
+
+    private fun sendAudioFrame(
+        format: ScreenCastAudioFormat,
+        timestampUs: Long,
+        data: ByteArray,
+        length: Int,
+    ) {
+        if (length <= 0) return
+        var lostConnection = false
+        synchronized(writeLock) {
+            val out = clientOutput ?: return
+            if (!clientConfigSent) return
+            try {
+                ScreenCastProtocol.writeAudioFrame(out, format, timestampUs, data, 0, length)
+                out.flush()
+            } catch (error: IOException) {
+                Log.w(TAG, "Unable to send audio frame", error)
+                closeClientLocked()
+                lostConnection = true
+            }
+        }
+        if (lostConnection) listener.onClientConnected(false)
+    }
+
+    private fun sendAudioControl(command: Int) {
+        var lostConnection = false
+        synchronized(writeLock) {
+            val out = clientOutput ?: return
+            if (!clientConfigSent) return
+            try {
+                ScreenCastProtocol.writePacket(
+                    out,
+                    ScreenCastProtocol.FRAME_CONTROL,
+                    0,
+                    System.nanoTime() / 1000,
+                    ScreenCastProtocol.buildAudioControl(command),
+                )
+                out.flush()
+            } catch (error: IOException) {
+                Log.w(TAG, "Unable to send audio control", error)
+                closeClientLocked()
+                lostConnection = true
+            }
+        }
+        if (lostConnection) listener.onClientConnected(false)
+    }
+
     fun stop() {
         val wasRunning = running
         stopInternal()
@@ -417,6 +667,8 @@ class ScreenCastSender(
 
     private fun stopInternal() {
         running = false
+        isAudioEnabled = false
+        stopAudioCapture()
         val server = serverSocket
         serverSocket = null
         if (server != null) {
@@ -481,12 +733,18 @@ class ScreenCastSender(
             }
         }
         configBytes = null
+        streamConfig = null
     }
 
     companion object {
         private const val MIME_TYPE = MediaFormat.MIMETYPE_VIDEO_AVC
         private const val DEQUEUE_TIMEOUT_US = 10_000L
         private const val KEEP_ALIVE_INTERVAL_MS = 4_000L
+        private const val AUDIO_SAMPLE_RATE = 48_000
+        private const val AUDIO_CHANNELS = 1
+        private const val AUDIO_BIT_DEPTH = 16
+        // 20 ms of 48 kHz mono 16-bit PCM.
+        private const val AUDIO_CHUNK_BYTES = (AUDIO_SAMPLE_RATE / 50) * 2 * AUDIO_CHANNELS
         private const val TAG = "ScreenCastSender"
     }
 }

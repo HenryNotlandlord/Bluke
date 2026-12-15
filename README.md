@@ -24,7 +24,7 @@ Bluke turns your Android phone into a Bluetooth keyboard, touchpad, and multimed
 - Multiple keyboard geometries (60%, 65%, 75%) and custom themes with case, plate, and keycap styling
 - Multimedia remote with presentation controls, touchpad, and phone volume button forwarding
 - Phone Keyboard mode: type with your own keyboard app, with a configurable bar of Ctrl, Alt, Esc, arrows, F-keys and host shortcuts
-- Phone/tablet screen casting: the sender captures with MediaProjection, encodes H.264 with MediaCodec and listens on TCP port 7890. The receiver connects to port 7890 and renders the decoded video on a SurfaceView. Quality and frame-rate settings map to encoder settings. Audio transport is not implemented yet.
+- Phone/tablet screen casting: the sender captures with MediaProjection, encodes H.264 with MediaCodec and listens on TCP port 7890. The receiver connects to port 7890 and renders the decoded video on a SurfaceView. Quality and frame-rate settings map to encoder settings. Optional audio sends PCM 16-bit 48 kHz mono through the same connection and plays on the receiver with AudioTrack.
 - Built for peak UX with haptic feedback, OLED black mode, and Material You dynamic theming
 
 
@@ -41,9 +41,11 @@ Select **Floating Screen Cast** with the home screen's mode button or the in-mod
 
 On the sender, choose quality (Smooth, Standard, High, Original), frame rate (15, 30 or 60 fps) and the phone portrait / tablet landscape switch, then start casting and approve the Android screen-capture prompt. Bluke captures the screen with MediaProjection, encodes H.264 with MediaCodec (key frame about every second) and listens on TCP port 7890. The top overlay switch can show the stream in a floating window.
 
-The shared TCP protocol is defined in `ScreenCastProtocol`: a 32-byte handshake/config packet (resolution, frame rate, orientation, video codec and reserved audio fields), then packets with length prefix, frame type, flags, timestamp and H.264 data. Audio, control and heartbeat frame types are reserved; the sender sends a heartbeat every 4 seconds.
+The shared TCP protocol is defined in `ScreenCastProtocol`: a 32-byte handshake/config packet (resolution, frame rate, orientation, video codec and audio info), then packets with length prefix, frame type, flags, timestamp and H.264 data. Audio frames carry a header with sample rate, channel count, bit depth, timestamp and data length, followed by 20 ms of PCM data. Control frames toggle remote audio; heartbeat frames are sent every 4 seconds.
 
-On the receiver, enter the sender IP address and connect. Bluke connects to port 7890, decodes H.264 with MediaCodec and renders the video on a SurfaceView that keeps the video aspect ratio. Both devices must be on the same Wi-Fi network. Audio transport is not implemented yet. The computer and web pages remain placeholders.
+On the receiver, enter the sender IP address and connect. Bluke connects to port 7890, decodes H.264 with MediaCodec and renders the video on a SurfaceView that keeps the video aspect ratio. Both devices must be on the same Wi-Fi network. The computer and web pages remain placeholders.
+
+Audio casting is controlled by the **Enable audio** switch and takes effect immediately. On the sender, **System audio** uses `AudioPlaybackCaptureConfiguration` on Android 10 or newer with `USAGE_MEDIA`, `USAGE_GAME` and `USAGE_UNKNOWN`. **Microphone** uses the MIC source. If system capture fails or the version is below Android 10, Bluke falls back to the MIC source. Audio needs the RECORD_AUDIO permission and the microphone foreground-service type on Android 14. Some video or music apps, and DRM content, block system audio capture, so the stream may be silent or only microphone audio works. When audio is off, video still streams normally. On the receiver, AudioTrack uses stream mode with low latency and is released when audio is turned off or the connection ends.
 
 ## Build and Installation
 

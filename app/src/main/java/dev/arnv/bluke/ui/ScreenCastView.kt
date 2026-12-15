@@ -139,9 +139,19 @@ fun ScreenCastView(
     var connected by rememberSaveable { mutableStateOf(false) }
     var webServiceStarted by rememberSaveable { mutableStateOf(false) }
     var isSender by rememberSaveable { mutableStateOf(true) }
-    var audioEnabled by rememberSaveable { mutableStateOf(false) }
+    var audioEnabled by rememberSaveable {
+        mutableStateOf(sharedPrefs.getBoolean(SCREEN_CAST_AUDIO_ENABLED_KEY, false))
+    }
     var portraitPhone by rememberSaveable { mutableStateOf(true) }
-    var audioSource by rememberSaveable { mutableStateOf(CastAudioSource.SYSTEM) }
+    var audioSource by rememberSaveable {
+        mutableStateOf(
+            if (sharedPrefs.getString(SCREEN_CAST_AUDIO_SOURCE_KEY, AUDIO_SOURCE_SYSTEM) == AUDIO_SOURCE_MICROPHONE) {
+                CastAudioSource.MICROPHONE
+            } else {
+                CastAudioSource.SYSTEM
+            },
+        )
+    }
     var quality by rememberSaveable { mutableIntStateOf(1) }
     var frameRate by rememberSaveable { mutableIntStateOf(1) }
     var pcAddress by rememberSaveable { mutableStateOf(localIpv4Address()) }
@@ -156,6 +166,7 @@ fun ScreenCastView(
     var receiverError by remember { mutableStateOf<String?>(null) }
     var receiverVideoWidth by remember { mutableIntStateOf(0) }
     var receiverVideoHeight by remember { mutableIntStateOf(0) }
+    var receiverInstance by remember { mutableStateOf<ScreenCastReceiver?>(null) }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -170,6 +181,7 @@ fun ScreenCastView(
                     ScreenCastForegroundService.EXTRA_USE_MICROPHONE,
                     audioEnabled && audioSource == CastAudioSource.MICROPHONE,
                 )
+                putExtra(ScreenCastForegroundService.EXTRA_AUDIO_ENABLED, audioEnabled)
                 putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
                 putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
                 putExtra(ScreenCastForegroundService.EXTRA_PORTRAIT, portraitPhone)
@@ -202,13 +214,30 @@ fun ScreenCastView(
             localError = context.getString(R.string.screen_cast_microphone_permission_required)
         }
     }
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            localError = null
+            if (runtime.isProjectionActive || runtime.isOverlayVisible) {
+                sendAudioUpdate(context, enabled = true, useMicrophone = audioSource == CastAudioSource.MICROPHONE)
+            }
+        } else {
+            audioEnabled = false
+            sharedPrefs.edit().putBoolean(SCREEN_CAST_AUDIO_ENABLED_KEY, false).apply()
+            localError = context.getString(R.string.screen_cast_microphone_permission_required)
+            if (runtime.isProjectionActive || runtime.isOverlayVisible) {
+                sendAudioUpdate(context, enabled = false, useMicrophone = audioSource == CastAudioSource.MICROPHONE)
+            }
+        }
+    }
 
     LaunchedEffect(permissionStep) {
         when (permissionStep) {
             ProjectionPermissionStep.IDLE,
             ProjectionPermissionStep.WAIT_NOTIFICATIONS -> Unit
             ProjectionPermissionStep.CHECK_MICROPHONE -> {
-                if (!audioEnabled || audioSource != CastAudioSource.MICROPHONE ||
+                if (!audioEnabled ||
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
                 ) {
                     permissionStep = ProjectionPermissionStep.CHECK_NOTIFICATIONS
@@ -248,6 +277,7 @@ fun ScreenCastView(
                 host = if (selectedTab == CastTab.MOBILE.ordinal && !isSender && connected) mobileAddress.trim() else null,
                 port = mobilePort.toIntOrNull() ?: DEFAULT_CAST_PORT,
                 portrait = portraitPhone,
+                audioEnabled = audioEnabled,
             )
         } else {
             localError = context.getString(R.string.screen_cast_overlay_permission_required)
@@ -290,6 +320,7 @@ fun ScreenCastView(
                 host = host,
                 port = port,
                 surface = surface,
+                audioEnabled = audioEnabled,
                 listener = object : ScreenCastReceiver.Listener {
                     override fun onConnecting() {
                         if (disposed) return
@@ -319,9 +350,11 @@ fun ScreenCastView(
                     }
                 },
             )
+            receiverInstance = receiver
             receiver.start()
             onDispose {
                 disposed = true
+                if (receiverInstance === receiver) receiverInstance = null
                 receiver.stop()
                 receiverConnecting = false
                 receiverConnected = false
@@ -329,6 +362,10 @@ fun ScreenCastView(
         } else {
             onDispose {}
         }
+    }
+
+    LaunchedEffect(audioEnabled) {
+        receiverInstance?.setAudioEnabled(audioEnabled)
     }
 
     val pageBackground = Color(0xFF101116)
@@ -524,7 +561,17 @@ fun ScreenCastView(
                     icon = Icons.Default.Mic,
                     checked = audioEnabled,
                     modifier = Modifier.weight(1f),
-                    onCheckedChange = { audioEnabled = it },
+                    onCheckedChange = { enabled ->
+                        audioEnabled = enabled
+                        sharedPrefs.edit().putBoolean(SCREEN_CAST_AUDIO_ENABLED_KEY, enabled).apply()
+                        localError = null
+                        val useMicrophone = audioSource == CastAudioSource.MICROPHONE
+                        if (enabled && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        } else if (runtime.isProjectionActive || runtime.isOverlayVisible) {
+                            sendAudioUpdate(context, enabled, useMicrophone)
+                        }
+                    },
                 )
                 ToggleCard(
                     title = context.getString(R.string.screen_cast_floating_mode),
@@ -541,6 +588,7 @@ fun ScreenCastView(
                                 host = if (!isSender && activeTab == CastTab.MOBILE && connected) mobileAddress.trim() else null,
                                 port = mobilePort.toIntOrNull() ?: DEFAULT_CAST_PORT,
                                 portrait = portraitPhone,
+                                audioEnabled = audioEnabled,
                             )
                         } else {
                             val intent = Intent(
@@ -615,7 +663,20 @@ fun ScreenCastView(
                     port = mobilePort,
                     onPortChange = { mobilePort = it },
                     audioSource = audioSource,
-                    onAudioSourceChange = { audioSource = it },
+                    onAudioSourceChange = { source ->
+                        audioSource = source
+                        sharedPrefs.edit().putString(
+                            SCREEN_CAST_AUDIO_SOURCE_KEY,
+                            if (source == CastAudioSource.MICROPHONE) AUDIO_SOURCE_MICROPHONE else AUDIO_SOURCE_SYSTEM,
+                        ).apply()
+                        if (audioEnabled) {
+                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else if (runtime.isProjectionActive || runtime.isOverlayVisible) {
+                                sendAudioUpdate(context, enabled = true, useMicrophone = source == CastAudioSource.MICROPHONE)
+                            }
+                        }
+                    },
                     quality = quality,
                     onQualityChange = { quality = it },
                     frameRate = frameRate,
@@ -993,6 +1054,11 @@ private fun MobileCastPage(
                     modifier = Modifier.weight(1f),
                 )
             }
+            Text(
+                context.getString(R.string.screen_cast_audio_capture_hint),
+                color = Color(0xFF9CA1AE),
+                style = MaterialTheme.typography.bodySmall,
+            )
             Text(context.getString(R.string.screen_cast_quality), color = Color(0xFFB7BAC5))
             ChoiceRow(
                 options = listOf(
@@ -1241,6 +1307,7 @@ private fun requestOverlay(
     host: String? = null,
     port: Int = DEFAULT_CAST_PORT,
     portrait: Boolean = true,
+    audioEnabled: Boolean = true,
 ) {
     context.startService(
         Intent(context, ScreenCastForegroundService::class.java).apply {
@@ -1250,9 +1317,24 @@ private fun requestOverlay(
                 putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_HOST, host)
                 putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PORT, port)
                 putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PORTRAIT, portrait)
+                putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_AUDIO_ENABLED, audioEnabled)
             }
         },
     )
+}
+
+private fun sendAudioUpdate(context: Context, enabled: Boolean, useMicrophone: Boolean) {
+    try {
+        context.startService(
+            Intent(context, ScreenCastForegroundService::class.java).apply {
+                action = ScreenCastForegroundService.ACTION_UPDATE_AUDIO
+                putExtra(ScreenCastForegroundService.EXTRA_AUDIO_ENABLED, enabled)
+                putExtra(ScreenCastForegroundService.EXTRA_USE_MICROPHONE, useMicrophone)
+            },
+        )
+    } catch (error: Exception) {
+        Log.w("ScreenCastView", "Unable to update casting audio", error)
+    }
 }
 
 private fun copyToClipboard(context: Context, value: String) {
@@ -1318,4 +1400,8 @@ private fun receiverErrorMessage(context: Context, error: CastReceiverError): St
 }
 
 private const val DEFAULT_CAST_PORT = ScreenCastProtocol.DEFAULT_PORT
+private const val SCREEN_CAST_AUDIO_ENABLED_KEY = "screen_cast_audio_enabled"
+private const val SCREEN_CAST_AUDIO_SOURCE_KEY = "screen_cast_audio_source"
+private const val AUDIO_SOURCE_SYSTEM = "system"
+private const val AUDIO_SOURCE_MICROPHONE = "microphone"
 private const val PROJECT_URL = "https://github.com/HenryNotlandlord/Bluke/releases"

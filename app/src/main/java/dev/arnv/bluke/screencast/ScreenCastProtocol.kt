@@ -31,6 +31,18 @@ data class ScreenCastPacket(
     val data: ByteArray,
 )
 
+data class ScreenCastAudioFormat(
+    val sampleRate: Int,
+    val channelCount: Int,
+    val bitDepth: Int,
+)
+
+data class ScreenCastAudioFrame(
+    val format: ScreenCastAudioFormat,
+    val timestampUs: Long,
+    val data: ByteArray,
+)
+
 /**
  * TCP casting protocol shared by the sender and receiver.
  *
@@ -58,9 +70,10 @@ object ScreenCastProtocol {
     const val ORIENTATION_PORTRAIT = 0
     const val ORIENTATION_LANDSCAPE = 1
 
-    // Audio codec identifiers. Audio transport is reserved for a later phase.
+    // Audio codec identifiers.
     const val AUDIO_CODEC_NONE = 0
     const val AUDIO_CODEC_AAC = 1
+    const val AUDIO_CODEC_PCM = 2
 
     // Frame types.
     const val FRAME_VIDEO = 1
@@ -73,6 +86,13 @@ object ScreenCastProtocol {
     const val FLAG_KEY_FRAME = 1
     const val FLAG_CODEC_CONFIG = 2
     const val FLAG_END_OF_STREAM = 4
+
+    // Control frame commands.
+    const val CONTROL_AUDIO_ON = 1
+    const val CONTROL_AUDIO_OFF = 2
+
+    // Audio frame payload header: sample rate, channels, bit depth, timestamp, data length.
+    const val AUDIO_FRAME_HEADER_SIZE = 24
 
     private val MAGIC = byteArrayOf('B'.code.toByte(), 'L'.code.toByte(), 'K'.code.toByte(), '2'.code.toByte())
 
@@ -165,6 +185,63 @@ object ScreenCastProtocol {
         val data = ByteArray(bodyLength - 10)
         input.readFully(data)
         return ScreenCastPacket(type, flags, timestampUs, data)
+    }
+
+    /**
+     * Writes an audio packet. The payload starts with the audio frame header:
+     * sample rate (4), channels (4), bit depth (4), timestamp (8), data length (4),
+     * then [length] bytes of PCM data.
+     */
+    @Throws(IOException::class)
+    fun writeAudioFrame(
+        output: OutputStream,
+        format: ScreenCastAudioFormat,
+        timestampUs: Long,
+        data: ByteArray,
+        offset: Int = 0,
+        length: Int = data.size - offset,
+    ) {
+        if (length < 0 || AUDIO_FRAME_HEADER_SIZE + length > MAX_PACKET_SIZE) {
+            throw IOException("Audio packet too large")
+        }
+        val payload = ByteBuffer.allocate(AUDIO_FRAME_HEADER_SIZE + length)
+            .order(ByteOrder.BIG_ENDIAN)
+            .putInt(format.sampleRate)
+            .putInt(format.channelCount)
+            .putInt(format.bitDepth)
+            .putLong(timestampUs)
+            .putInt(length)
+            .array()
+        System.arraycopy(data, offset, payload, AUDIO_FRAME_HEADER_SIZE, length)
+        writePacket(output, FRAME_AUDIO, 0, timestampUs, payload)
+    }
+
+    /** Parses an audio frame packet. Returns null when the header or data is invalid. */
+    fun parseAudioFrame(packet: ScreenCastPacket): ScreenCastAudioFrame? {
+        if (packet.type != FRAME_AUDIO || packet.data.size < AUDIO_FRAME_HEADER_SIZE) return null
+        val buffer = ByteBuffer.wrap(packet.data).order(ByteOrder.BIG_ENDIAN)
+        val sampleRate = buffer.int
+        val channelCount = buffer.int
+        val bitDepth = buffer.int
+        val timestampUs = buffer.long
+        val dataLength = buffer.int
+        if (sampleRate <= 0 || sampleRate > 192_000) return null
+        if (channelCount <= 0 || channelCount > 8) return null
+        if (bitDepth <= 0 || bitDepth > 64) return null
+        if (dataLength < 0 || AUDIO_FRAME_HEADER_SIZE + dataLength > packet.data.size) return null
+        val data = packet.data.copyOfRange(AUDIO_FRAME_HEADER_SIZE, AUDIO_FRAME_HEADER_SIZE + dataLength)
+        return ScreenCastAudioFrame(
+            format = ScreenCastAudioFormat(sampleRate, channelCount, bitDepth),
+            timestampUs = if (timestampUs > 0) timestampUs else packet.timestampUs,
+            data = data,
+        )
+    }
+
+    fun buildAudioControl(command: Int): ByteArray = byteArrayOf(command.toByte())
+
+    fun parseAudioControl(packet: ScreenCastPacket): Int? {
+        if (packet.type != FRAME_CONTROL || packet.data.isEmpty()) return null
+        return packet.data[0].toInt() and 0xff
     }
 
     fun ensureAnnexB(data: ByteArray): ByteArray {

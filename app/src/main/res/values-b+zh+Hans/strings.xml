@@ -102,6 +102,8 @@
     <string name="screen_cast_audio_source">声音来源</string>
     <string name="screen_cast_system_audio">系统声音</string>
     <string name="screen_cast_microphone">麦克风</string>
+    <string name="screen_cast_audio_capture_hint">部分视频或音乐应用以及 DRM 内容禁止系统声音捕获，可能无声或只能使用麦克风。</string>
+    <string name="screen_cast_audio_unavailable">无法采集音频。请检查录音权限或声音来源。</string>
     <string name="screen_cast_quality">画质</string>
     <string name="screen_cast_quality_fluent">流畅</string>
     <string name="screen_cast_quality_standard">标清</string>
@@ -112,11 +114,11 @@
     <string name="screen_cast_mobile_step_one">选择此设备用于发送还是接收投屏。</string>
     <string name="screen_cast_mobile_step_two">接收时输入投屏设备的地址；发送时选择画质和帧率。</string>
     <string name="screen_cast_mobile_step_three">在发送端开始投屏，然后在接收端点按连接并允许屏幕捕获。</string>
-    <string name="screen_cast_placeholder_notice">投屏设备在 TCP 7890 端口监听并发送 H.264 视频。暂不传输音频。</string>
+    <string name="screen_cast_placeholder_notice">投屏设备在 TCP 7890 端口监听并发送 H.264 视频和可选的 PCM 音频。</string>
     <string name="screen_cast_capture_denied">未获得屏幕捕获权限。</string>
     <string name="screen_cast_service_permission_error">Android 未允许启动投屏前台服务。请检查所需权限后重试。</string>
     <string name="screen_cast_projection_unavailable">无法启动屏幕投影，请重试。</string>
-    <string name="screen_cast_microphone_permission_required">使用麦克风音频需要麦克风权限。</string>
+    <string name="screen_cast_microphone_permission_required">采集投屏声音需要录音权限。</string>
     <string name="screen_cast_overlay_permission_required">使用悬浮预览需要允许应用显示在其他应用上层。</string>
     <string name="screen_cast_overlay_preview">悬浮预览\n点击移除</string>
     <string name="screen_cast_clipboard_unavailable">剪贴板不可用。</string>

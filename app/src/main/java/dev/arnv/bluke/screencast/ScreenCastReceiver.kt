@@ -1,7 +1,11 @@
 package dev.arnv.bluke.screencast
 
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -15,6 +19,8 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.ByteBuffer
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 enum class CastReceiverError {
     CONNECT_TIMEOUT,
@@ -30,6 +36,7 @@ class ScreenCastReceiver(
     private val host: String,
     private val port: Int,
     private val surface: Surface,
+    audioEnabled: Boolean = true,
     private val listener: Listener,
 ) {
     interface Listener {
@@ -46,12 +53,32 @@ class ScreenCastReceiver(
     private var socket: Socket? = null
     private var decoder: MediaCodec? = null
 
+    @Volatile
+    private var localAudioEnabled = audioEnabled
+    @Volatile
+    private var remoteAudioOn = true
+    private val audioQueue = ArrayBlockingQueue<ScreenCastAudioFrame>(AUDIO_QUEUE_CAPACITY)
+    @Volatile
+    private var audioRunning = false
+    private var audioThread: Thread? = null
+    private var audioTrack: AudioTrack? = null
+    private var audioTrackFormat: ScreenCastAudioFormat? = null
+
     fun start() {
         if (running) return
         running = true
+        startAudioPlayer()
         listener.onConnecting()
         thread = Thread({ runLoop() }, "BlukeCastReceiver").apply { start() }
     }
+
+    /** Enables or disables local audio playback without restarting the video connection. */
+    fun setAudioEnabled(enabled: Boolean) {
+        localAudioEnabled = enabled
+        if (!enabled) audioQueue.clear()
+    }
+
+    private fun isAudioPlaybackEnabled(): Boolean = localAudioEnabled && remoteAudioOn
 
     private fun runLoop() {
         var error: CastReceiverError? = null
@@ -86,10 +113,27 @@ class ScreenCastReceiver(
                     break
                 }
                 when (packet.type) {
-                    ScreenCastProtocol.FRAME_HEARTBEAT,
-                    ScreenCastProtocol.FRAME_AUDIO,
-                    ScreenCastProtocol.FRAME_CONTROL,
-                    -> continue
+                    ScreenCastProtocol.FRAME_HEARTBEAT -> continue
+                    ScreenCastProtocol.FRAME_AUDIO -> {
+                        if (!isAudioPlaybackEnabled()) continue
+                        val audioFrame = ScreenCastProtocol.parseAudioFrame(packet) ?: continue
+                        if (audioFrame.data.isEmpty()) continue
+                        if (audioQueue.remainingCapacity() == 0) audioQueue.poll()
+                        audioQueue.offer(audioFrame)
+                        continue
+                    }
+                    ScreenCastProtocol.FRAME_CONTROL -> {
+                        when (ScreenCastProtocol.parseAudioControl(packet)) {
+                            ScreenCastProtocol.CONTROL_AUDIO_ON -> {
+                                remoteAudioOn = true
+                            }
+                            ScreenCastProtocol.CONTROL_AUDIO_OFF -> {
+                                remoteAudioOn = false
+                                audioQueue.clear()
+                            }
+                        }
+                        continue
+                    }
                     ScreenCastProtocol.FRAME_CONFIG -> {
                         val parameterSets = ScreenCastProtocol.parseParameterSets(packet.data)
                         if (parameterSets == null) {
@@ -199,6 +243,153 @@ class ScreenCastReceiver(
         }
     }
 
+    private fun startAudioPlayer() {
+        if (audioRunning) return
+        audioRunning = true
+        audioThread = Thread({ audioLoop() }, "BlukeCastAudioPlayer").apply { start() }
+    }
+
+    private fun audioLoop() {
+        try {
+            while (audioRunning) {
+                if (!isAudioPlaybackEnabled()) {
+                    releaseAudioTrack()
+                    audioQueue.clear()
+                    try {
+                        Thread.sleep(30)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    continue
+                }
+                val frame = try {
+                    audioQueue.poll(80, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (frame == null) {
+                    if (!isAudioPlaybackEnabled()) {
+                        releaseAudioTrack()
+                        audioQueue.clear()
+                    }
+                    continue
+                }
+                if (!isAudioPlaybackEnabled()) {
+                    audioQueue.clear()
+                    releaseAudioTrack()
+                    continue
+                }
+                if (frame.data.isEmpty()) continue
+                val track = try {
+                    ensureAudioTrack(frame.format)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Unable to create AudioTrack", error)
+                    null
+                }
+                if (track == null) continue
+                try {
+                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
+                    var offset = 0
+                    while (offset < frame.data.size && audioRunning && isAudioPlaybackEnabled()) {
+                        val written = track.write(frame.data, offset, frame.data.size - offset, AudioTrack.WRITE_BLOCKING)
+                        if (written <= 0) break
+                        offset += written
+                    }
+                } catch (error: Exception) {
+                    Log.w(TAG, "Audio playback failed", error)
+                    releaseAudioTrack()
+                }
+            }
+        } finally {
+            releaseAudioTrack()
+            audioQueue.clear()
+        }
+    }
+
+    private fun ensureAudioTrack(format: ScreenCastAudioFormat): AudioTrack? {
+        val existing = audioTrack
+        if (existing != null && audioTrackFormat == format) return existing
+        releaseAudioTrack()
+        if (format.bitDepth != 16) return null
+        val channelMask = if (format.channelCount >= 2) {
+            AudioFormat.CHANNEL_OUT_STEREO
+        } else {
+            AudioFormat.CHANNEL_OUT_MONO
+        }
+        val minBuffer = AudioTrack.getMinBufferSize(
+            format.sampleRate,
+            channelMask,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        if (minBuffer <= 0) return null
+        val builder = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(format.sampleRate)
+                    .setChannelMask(channelMask)
+                    .build(),
+            )
+            .setBufferSizeInBytes(maxOf(minBuffer * 2, 8_192))
+            .setTransferMode(AudioTrack.MODE_STREAM)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+        }
+        val track = try {
+            builder.build()
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to build AudioTrack", error)
+            return null
+        }
+        if (track.state != AudioTrack.STATE_INITIALIZED) {
+            try {
+                track.release()
+            } catch (_: Exception) {
+            }
+            return null
+        }
+        audioTrack = track
+        audioTrackFormat = format
+        return track
+    }
+
+    private fun releaseAudioTrack() {
+        val track = audioTrack
+        audioTrack = null
+        audioTrackFormat = null
+        if (track != null) {
+            try {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
+            } catch (_: Exception) {
+            }
+            try {
+                track.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun stopAudioPlayer() {
+        audioRunning = false
+        audioQueue.clear()
+        val player = audioThread
+        audioThread = null
+        if (player != null && player !== Thread.currentThread()) {
+            try {
+                player.interrupt()
+                player.join(600)
+            } catch (_: InterruptedException) {
+            }
+        }
+        releaseAudioTrack()
+    }
+
     private fun createDecoder(
         width: Int,
         height: Int,
@@ -262,6 +453,7 @@ class ScreenCastReceiver(
             }
         }
         thread = null
+        stopAudioPlayer()
     }
 
     private fun post(block: () -> Unit) {
@@ -272,6 +464,7 @@ class ScreenCastReceiver(
         private const val CONNECT_TIMEOUT_MS = 6_000
         private const val READ_TIMEOUT_MS = 10_000
         private const val INPUT_TIMEOUT_US = 10_000L
+        private const val AUDIO_QUEUE_CAPACITY = 12
         private const val TAG = "ScreenCastReceiver"
     }
 }

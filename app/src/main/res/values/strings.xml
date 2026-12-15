@@ -101,6 +101,8 @@
     <string name="screen_cast_audio_source">Audio source</string>
     <string name="screen_cast_system_audio">System audio</string>
     <string name="screen_cast_microphone">Microphone</string>
+    <string name="screen_cast_audio_capture_hint">Some video or music apps, and DRM content, block system audio capture. They may be silent or only microphone audio is available.</string>
+    <string name="screen_cast_audio_unavailable">Could not capture audio. Check recording permission or the audio source.</string>
     <string name="screen_cast_quality">Quality</string>
     <string name="screen_cast_quality_fluent">Smooth</string>
     <string name="screen_cast_quality_standard">Standard</string>
@@ -111,11 +113,11 @@
     <string name="screen_cast_mobile_step_one">Choose whether this device sends or receives the cast.</string>
     <string name="screen_cast_mobile_step_two">For receiving, enter the casting device address. For sending, choose quality and frame rate.</string>
     <string name="screen_cast_mobile_step_three">Start casting on the sender, then connect from the receiver and approve screen capture.</string>
-    <string name="screen_cast_placeholder_notice">The casting device listens on TCP port 7890 and sends H.264 video. Audio transport is not included.</string>
+    <string name="screen_cast_placeholder_notice">The casting device listens on TCP port 7890 and sends H.264 video and optional PCM audio.</string>
     <string name="screen_cast_capture_denied">Screen capture permission was not granted.</string>
     <string name="screen_cast_service_permission_error">Android did not allow the screen-casting foreground service to start. Check the required permissions and try again.</string>
     <string name="screen_cast_projection_unavailable">Screen projection could not be started. Please try again.</string>
-    <string name="screen_cast_microphone_permission_required">Microphone permission is required for microphone audio.</string>
+    <string name="screen_cast_microphone_permission_required">Recording permission is required to capture casting audio.</string>
     <string name="screen_cast_overlay_permission_required">Allow display over other apps to use the floating preview.</string>
     <string name="screen_cast_overlay_preview">Floating preview\nTap to remove</string>
     <string name="screen_cast_clipboard_unavailable">Clipboard is unavailable.</string>
