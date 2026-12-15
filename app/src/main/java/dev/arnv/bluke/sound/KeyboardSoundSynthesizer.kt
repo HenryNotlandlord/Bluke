@@ -98,8 +98,9 @@ class KeyboardSoundSynthesizer(private val context: Context) {
     @Suppress("DEPRECATION")
     private fun createSoundPool() {
         soundPool?.release()
+        // Compatibility fix: play on the media stream so device system-sound volume cannot silence keys.
         val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .setFlags(AudioAttributes.FLAG_LOW_LATENCY)
             .build()
@@ -389,7 +390,8 @@ class KeyboardSoundSynthesizer(private val context: Context) {
     }
 
     private fun awaitSuccessfulSamples(sampleIds: Set<Int>): Set<Int> {
-        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        // Compatibility fix: large imported packs can decode many slices on slow devices.
+        val deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
         return sampleIds.filterTo(mutableSetOf()) { id ->
             completedLoadStatuses[id]?.let { status ->
                 completedLoadStatuses.remove(id)

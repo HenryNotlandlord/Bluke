@@ -9,6 +9,7 @@ import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
+import kotlin.math.roundToLong
 
 const val CUSTOM_SOUND_PACK_PREFERENCE = "custom_sound_pack_id"
 
@@ -173,11 +174,220 @@ internal class CustomSoundPackRepository(
 
     private fun preparePack(root: File): CustomSoundPack {
         val (configFile, config) = readConfig(root)
-        // Compatibility fix: tolerate extra spaces or upper case in key_define_type.
-        if (config.optString("key_define_type").trim().lowercase() == "single") {
+        // Compatibility fix: official Mechvibes V2 packs use definitions/config_version/audio_file.
+        if (isMechvibesV2Config(config)) {
+            convertMechvibesV2Pack(root, configFile, config)
+        } else if (config.optString("key_define_type").trim().lowercase() == "single") {
+            // Compatibility fix: tolerate extra spaces or upper case in key_define_type.
             convertAudioSpritePack(root, configFile, config)
         }
         return parsePack(root)
+    }
+
+    private data class V2SliceAssignment(
+        val numericKey: Int,
+        val segment: Int,
+        val slice: AudioSpriteSlice,
+    )
+
+    // Compatibility fix: detect the official Mechvibes 3 (config_version 2) schema.
+    private fun isMechvibesV2Config(config: JSONObject): Boolean =
+        config.has("definitions") || config.has("defs") ||
+            config.has("definition_method") || config.has("audio_file") ||
+            config.has("config_version")
+
+    private fun validateMechvibesV2ConfigVersion(config: JSONObject) {
+        if (!config.has("config_version") || config.isNull("config_version")) return
+        val raw = config.opt("config_version")
+        val version = when (raw) {
+            is Number -> if (raw.toDouble() == raw.toInt().toDouble()) raw.toInt().toString() else raw.toString()
+            else -> raw?.toString()?.trim()
+        }
+        if (version != "2") {
+            throw UnsupportedSoundPackException(
+                "Unsupported sound pack version ($version). Only Mechvibes V2 packs are supported."
+            )
+        }
+    }
+
+    private fun definitionEntry(definitions: JSONObject, rawKey: String): JSONObject? {
+        definitions.optJSONObject(rawKey)?.let { return it }
+        val audioPath = definitions.optString(rawKey).trim()
+        if (audioPath.isNotEmpty()) return JSONObject().put("audio_file", audioPath)
+        return null
+    }
+
+    private fun parseV2Timings(entry: JSONObject): List<Pair<Long, Long>> {
+        val timings = entry.optJSONArray("timing") ?: return emptyList()
+        if (timings.length() > 2) return emptyList()
+        val result = mutableListOf<Pair<Long, Long>>()
+        for (index in 0 until timings.length()) {
+            val pair = timings.optJSONArray(index) ?: continue
+            if (pair.length() < 2) continue
+            val start = (pair.opt(0) as? Number)?.toDouble() ?: continue
+            val end = (pair.opt(1) as? Number)?.toDouble() ?: continue
+            if (!start.isFinite() || !end.isFinite()) continue
+            val startMillis = start.roundToLong()
+            val endMillis = end.roundToLong()
+            if (startMillis < 0 || endMillis <= startMillis) continue
+            result.add(startMillis to endMillis)
+        }
+        return result
+    }
+
+    /**
+     * Compatibility fix: convert official Mechvibes V2 packs (single audio slices or per-key
+     * audio files) into the multi-file layout Bluke already plays.
+     */
+    private fun convertMechvibesV2Pack(root: File, configFile: File, config: JSONObject) {
+        validateMechvibesV2ConfigVersion(config)
+        val definitions = config.optJSONObject("definitions") ?: config.optJSONObject("defs")
+        if (definitions == null || definitions.length() == 0) {
+            throw SoundPackImportException("The sound pack config.json has no definitions.")
+        }
+        val method = config.optString("definition_method").trim().lowercase().ifEmpty {
+            val firstEntry = definitions.keys().asSequence().firstOrNull()
+                ?.let { definitionEntry(definitions, it) }
+            if (firstEntry?.optString("audio_file")?.isNotBlank() == true) "multi" else "single"
+        }
+        if (method != "single" && method != "multi") {
+            throw SoundPackImportException(
+                "Unsupported sound pack format (definition_method=$method). Only Mechvibes V2 single or multi packs are supported."
+            )
+        }
+
+        val sampleDirectory = File(root, ".bluke-v2-samples")
+        sampleDirectory.deleteRecursively()
+        val defines = JSONObject()
+        var firstPressPath: String? = null
+        var firstReleasePath: String? = null
+        val mainPattern = config.optString("audio_file").trim()
+        val mainFiles = resolveAudioPattern(root, mainPattern)
+        val mainFile = mainFiles.singleOrNull()
+
+        if (method == "single") {
+            if (mainFile == null) {
+                throw SoundPackImportException(
+                    if (mainFiles.isEmpty())
+                        "The sound pack is missing playable audio files. Check audio_file in config.json."
+                    else "The sound pack must reference one main audio_file for single playback."
+                )
+            }
+            val assignments = mutableListOf<V2SliceAssignment>()
+            definitions.keys().forEach { rawKey ->
+                val numericKey = mechvibesKeyCodeForEventCode(rawKey) ?: return@forEach
+                val entry = definitionEntry(definitions, rawKey) ?: return@forEach
+                parseV2Timings(entry).forEachIndexed { segment, timing ->
+                    val sliceKey = "${numericKey}_$segment"
+                    if (assignments.none { it.slice.key == sliceKey }) {
+                        assignments.add(V2SliceAssignment(
+                            numericKey = numericKey,
+                            segment = segment,
+                            slice = AudioSpriteSlice(
+                                key = sliceKey,
+                                startMillis = timing.first,
+                                durationMillis = timing.second - timing.first,
+                            ),
+                        ))
+                    }
+                }
+            }
+            if (assignments.isEmpty()) {
+                throw SoundPackImportException(
+                    "The sound pack has no supported key timings. Check definitions in config.json."
+                )
+            }
+            val converted = runCatching {
+                audioSpriteConverter.convert(mainFile, File(sampleDirectory, "single"), assignments.map { it.slice })
+            }.getOrElse { error ->
+                throw SoundPackImportException("Could not convert Mechvibes V2 audio: ${error.message ?: "unknown error"}.")
+            }
+            assignments.forEach { assignment ->
+                val file = converted[assignment.slice.key] ?: return@forEach
+                val relativePath = file.relativeTo(root).invariantSeparatorsPath
+                if (assignment.segment == 0) {
+                    defines.put(assignment.numericKey.toString(), relativePath)
+                    if (firstPressPath == null) firstPressPath = relativePath
+                } else {
+                    defines.put("${assignment.numericKey}-up", relativePath)
+                    if (firstReleasePath == null) firstReleasePath = relativePath
+                }
+            }
+        } else {
+            val groups = LinkedHashMap<File, MutableList<V2SliceAssignment>>()
+            definitions.keys().forEach { rawKey ->
+                val numericKey = mechvibesKeyCodeForEventCode(rawKey) ?: return@forEach
+                val entry = definitionEntry(definitions, rawKey) ?: return@forEach
+                val ownPattern = entry.optString("audio_file").trim()
+                val sourceFiles = resolveAudioPattern(root, ownPattern.ifEmpty { mainPattern })
+                if (sourceFiles.isEmpty()) return@forEach
+                val timings = parseV2Timings(entry)
+                if (timings.isEmpty()) {
+                    val relativePath = sourceFiles.first().relativeTo(root).invariantSeparatorsPath
+                    defines.put(numericKey.toString(), relativePath)
+                    if (firstPressPath == null) firstPressPath = relativePath
+                } else {
+                    val sourceFile = sourceFiles.first()
+                    val list = groups.getOrPut(sourceFile) { mutableListOf() }
+                    timings.forEachIndexed { segment, timing ->
+                        val sliceKey = "${numericKey}_$segment"
+                        if (list.none { it.slice.key == sliceKey }) {
+                            list.add(V2SliceAssignment(
+                                numericKey = numericKey,
+                                segment = segment,
+                                slice = AudioSpriteSlice(
+                                    key = sliceKey,
+                                    startMillis = timing.first,
+                                    durationMillis = timing.second - timing.first,
+                                ),
+                            ))
+                        }
+                    }
+                }
+            }
+            var sourceIndex = 0
+            groups.forEach { (sourceFile, assignments) ->
+                val converted = runCatching {
+                    audioSpriteConverter.convert(
+                        sourceFile,
+                        File(sampleDirectory, "multi_${sourceIndex++}"),
+                        assignments.map { it.slice },
+                    )
+                }.getOrNull() ?: return@forEach
+                assignments.forEach { assignment ->
+                    val file = converted[assignment.slice.key] ?: return@forEach
+                    val relativePath = file.relativeTo(root).invariantSeparatorsPath
+                    if (assignment.segment == 0) {
+                        defines.put(assignment.numericKey.toString(), relativePath)
+                        if (firstPressPath == null) firstPressPath = relativePath
+                    } else {
+                        defines.put("${assignment.numericKey}-up", relativePath)
+                        if (firstReleasePath == null) firstReleasePath = relativePath
+                    }
+                }
+            }
+        }
+
+        val defaultPress = firstPressPath
+        if (defines.length() == 0 || defaultPress == null) {
+            throw SoundPackImportException(
+                "The sound pack is missing playable audio files. Check audio paths in config.json."
+            )
+        }
+        if (!File(root, "config.original.json").exists()) {
+            File(root, "config.original.json").writeText(config.toString(2))
+        }
+        config.put("key_define_type", "multi")
+        config.put("version", 2)
+        config.put("sound", defaultPress)
+        config.put("soundup", firstReleasePath ?: "")
+        config.put("defines", defines)
+        config.remove("definitions")
+        config.remove("defs")
+        config.remove("definition_method")
+        config.remove("audio_file")
+        config.remove("config_version")
+        configFile.writeText(config.toString(2))
     }
 
     private fun convertAudioSpritePack(root: File, configFile: File, config: JSONObject) {
@@ -382,6 +592,63 @@ private class UnsupportedSoundPackException(message: String) : IllegalArgumentEx
 
 // Compatibility fix: dedicated import failure with a clear user-facing reason.
 private class SoundPackImportException(message: String) : IllegalArgumentException(message)
+
+// Compatibility fix: map W3C KeyboardEvent.code names used by Mechvibes V2 to Bluke sound keys.
+internal fun mechvibesKeyCodeForEventCode(eventCode: String): Int? {
+    val code = eventCode.trim()
+    val hidCode: Int? = when {
+        code.length == 4 && code.startsWith("Key") && code[3] in 'A'..'Z' ->
+            0x04 + (code[3] - 'A')
+        code.length == 6 && code.startsWith("Digit") && code[5] in '0'..'9' ->
+            if (code[5] == '0') 0x27 else 0x1E + (code[5] - '1')
+        code.length in 2..3 && code[0] == 'F' && code.substring(1).toIntOrNull() in 1..12 ->
+            0x3A + (code.substring(1).toInt() - 1)
+        else -> when (code) {
+            "Escape" -> 0x29
+            "Minus" -> 0x2D
+            "Equal" -> 0x2E
+            "Backspace" -> 0x2A
+            "Tab" -> 0x2B
+            "Space" -> 0x2C
+            "BracketLeft" -> 0x2F
+            "BracketRight" -> 0x30
+            "Backslash" -> 0x31
+            "IntlBackslash", "NonUSHash" -> 0x32
+            "Semicolon" -> 0x33
+            "Quote" -> 0x34
+            "Backquote" -> 0x35
+            "Comma" -> 0x36
+            "Period" -> 0x37
+            "Slash" -> 0x38
+            "CapsLock" -> 0x39
+            "Enter" -> 0x28
+            "PrintScreen" -> 0x46
+            "ScrollLock" -> 0x47
+            "Pause" -> 0x48
+            "Insert" -> 0x49
+            "Home" -> 0x4A
+            "PageUp" -> 0x4B
+            "Delete" -> 0x4C
+            "End" -> 0x4D
+            "PageDown" -> 0x4E
+            "ArrowRight" -> 0x4F
+            "ArrowLeft" -> 0x50
+            "ArrowDown" -> 0x51
+            "ArrowUp" -> 0x52
+            "NumLock" -> 0x53
+            "ControlLeft" -> 0xE0
+            "ShiftLeft" -> 0xE1
+            "AltLeft" -> 0xE2
+            "MetaLeft", "OSLeft" -> 0xE3
+            "ControlRight" -> 0xE4
+            "ShiftRight" -> 0xE5
+            "AltRight", "AltGraph" -> 0xE6
+            "MetaRight", "OSRight" -> 0xE7
+            else -> null
+        }
+    }
+    return hidCode?.let(::mechvibesKeyCodeForHid)
+}
 
 internal fun mechvibesKeyCodeForHid(hidCode: Int): Int? = when (hidCode) {
     in 0x04..0x1d -> intArrayOf(
