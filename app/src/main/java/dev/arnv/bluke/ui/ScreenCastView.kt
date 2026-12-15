@@ -20,6 +20,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,6 +95,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -113,6 +116,9 @@ import dev.arnv.bluke.ScreenCastRuntime
 import dev.arnv.bluke.screencast.ScreenCastProtocol
 import dev.arnv.bluke.screencast.CastReceiverError
 import dev.arnv.bluke.screencast.ScreenCastReceiver
+import dev.arnv.bluke.screencast.WebCastFrame
+import dev.arnv.bluke.screencast.WebCastFrameBus
+import dev.arnv.bluke.screencast.WebCastProtocol
 import androidx.compose.foundation.layout.ColumnScope
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -134,10 +140,10 @@ fun ScreenCastView(
     val context = LocalContext.current
     val view = LocalView.current
     val runtime by ScreenCastRuntime.state.collectAsState()
+    val webFrame by WebCastFrameBus.frame.collectAsState()
     var modeMenuExpanded by remember { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableIntStateOf(CastTab.COMPUTER.ordinal) }
     var connected by rememberSaveable { mutableStateOf(false) }
-    var webServiceStarted by rememberSaveable { mutableStateOf(false) }
     var isSender by rememberSaveable { mutableStateOf(true) }
     var audioEnabled by rememberSaveable {
         mutableStateOf(sharedPrefs.getBoolean(SCREEN_CAST_AUDIO_ENABLED_KEY, false))
@@ -278,6 +284,7 @@ fun ScreenCastView(
                 port = mobilePort.toIntOrNull() ?: DEFAULT_CAST_PORT,
                 portrait = portraitPhone,
                 audioEnabled = audioEnabled,
+                webCast = selectedTab == CastTab.WEB.ordinal,
             )
         } else {
             localError = context.getString(R.string.screen_cast_overlay_permission_required)
@@ -366,6 +373,18 @@ fun ScreenCastView(
 
     LaunchedEffect(audioEnabled) {
         receiverInstance?.setAudioEnabled(audioEnabled)
+    }
+
+    LaunchedEffect(audioEnabled, quality, frameRate, portraitPhone) {
+        if (ScreenCastRuntime.state.value.isWebServiceRunning) {
+            sendWebConfig(context, audioEnabled, quality, frameRate, portraitPhone)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            requestWebStop(context)
+        }
     }
 
     val pageBackground = Color(0xFF101116)
@@ -536,18 +555,22 @@ fun ScreenCastView(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             PreviewPanel(
-                connected = if (activeTab == CastTab.MOBILE) {
-                    if (isSender) runtime.hasCastClient else receiverConnected
-                } else {
-                    connected
+                connected = when (activeTab) {
+                    CastTab.WEB -> runtime.isWebCasting
+                    CastTab.MOBILE -> if (isSender) runtime.hasCastClient else receiverConnected
+                    else -> connected
                 },
-                connecting = activeTab == CastTab.MOBILE && (
-                    (isSender && runtime.isProjectionActive && !runtime.hasCastClient) ||
+                connecting = when (activeTab) {
+                    CastTab.WEB -> runtime.isWebServiceRunning && !runtime.isWebCasting
+                    CastTab.MOBILE -> (isSender && runtime.isProjectionActive && !runtime.hasCastClient) ||
                         (!isSender && receiverConnecting)
-                    ),
+                    else -> false
+                },
                 disconnected = activeTab == CastTab.MOBILE && receiverError != null,
-                portraitMode = activeTab == CastTab.MOBILE && portraitPhone,
+                portraitMode = (activeTab == CastTab.MOBILE || activeTab == CastTab.WEB) && portraitPhone,
                 showVideo = activeTab == CastTab.MOBILE && !isSender && connected,
+                showWeb = activeTab == CastTab.WEB,
+                webFrame = webFrame,
                 videoWidth = receiverVideoWidth,
                 videoHeight = receiverVideoHeight,
                 onSurfaceAvailable = { receiverSurface = it },
@@ -589,6 +612,7 @@ fun ScreenCastView(
                                 port = mobilePort.toIntOrNull() ?: DEFAULT_CAST_PORT,
                                 portrait = portraitPhone,
                                 audioEnabled = audioEnabled,
+                                webCast = activeTab == CastTab.WEB,
                             )
                         } else {
                             val intent = Intent(
@@ -639,9 +663,15 @@ fun ScreenCastView(
                 )
                 CastTab.WEB -> WebCastPage(
                     address = localIpv4Address(),
-                    port = DEFAULT_CAST_PORT,
-                    serviceStarted = webServiceStarted,
-                    onToggleService = { webServiceStarted = !webServiceStarted },
+                    port = DEFAULT_WEB_CAST_PORT,
+                    serviceStarted = runtime.isWebServiceRunning,
+                    onToggleService = {
+                        if (runtime.isWebServiceRunning) {
+                            requestWebStop(context)
+                        } else {
+                            requestWebStart(context, audioEnabled, quality, frameRate, portraitPhone)
+                        }
+                    },
                     onCopy = { copyToClipboard(context, it) },
                 )
                 CastTab.MOBILE -> MobileCastPage(
@@ -726,6 +756,8 @@ private fun PreviewPanel(
     disconnected: Boolean,
     portraitMode: Boolean,
     showVideo: Boolean = false,
+    showWeb: Boolean = false,
+    webFrame: WebCastFrame? = null,
     videoWidth: Int = 0,
     videoHeight: Int = 0,
     onSurfaceAvailable: (Surface?) -> Unit = {},
@@ -776,6 +808,21 @@ private fun PreviewPanel(
                                 })
                             }
                         },
+                    )
+                }
+            } else if (showWeb && webFrame != null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Image(
+                        bitmap = webFrame.bitmap.asImageBitmap(),
+                        contentDescription = context.getString(R.string.screen_cast_preview),
+                        contentScale = ContentScale.Fit,
+                        modifier = (
+                            if (portraitMode) {
+                                Modifier.fillMaxHeight().aspectRatio(9f / 16f)
+                            } else {
+                                Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                            }
+                        ).padding(4.dp),
                     )
                 }
             } else {
@@ -941,8 +988,14 @@ private fun WebCastPage(
             }
         }
         SectionCard(title = context.getString(R.string.screen_cast_server_address), icon = Icons.Default.Language) {
-            val serviceAddress = "http://$address:$port"
-            Text(serviceAddress, color = Color.White, fontWeight = FontWeight.SemiBold)
+            val displayAddress = if (address.isBlank() || address == "—") "127.0.0.1" else address
+            val serviceAddress = "https://$displayAddress:$port"
+            Text(
+                serviceAddress,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable { onCopy(serviceAddress) },
+            )
             OutlinedButton(onClick = { onCopy(serviceAddress) }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
@@ -971,6 +1024,9 @@ private fun WebCastPage(
                 context.getString(R.string.screen_cast_web_step_one),
                 context.getString(R.string.screen_cast_web_step_two),
                 context.getString(R.string.screen_cast_web_step_three),
+                context.getString(R.string.screen_cast_web_step_four),
+                context.getString(R.string.screen_cast_web_step_five),
+                context.getString(R.string.screen_cast_web_step_six),
             ),
         )
     }
@@ -1308,19 +1364,80 @@ private fun requestOverlay(
     port: Int = DEFAULT_CAST_PORT,
     portrait: Boolean = true,
     audioEnabled: Boolean = true,
+    webCast: Boolean = false,
 ) {
     context.startService(
         Intent(context, ScreenCastForegroundService::class.java).apply {
             action = if (show) ScreenCastForegroundService.ACTION_SHOW_OVERLAY
             else ScreenCastForegroundService.ACTION_HIDE_OVERLAY
-            if (show && !host.isNullOrBlank()) {
-                putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_HOST, host)
-                putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PORT, port)
+            if (show) {
+                if (!host.isNullOrBlank()) {
+                    putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_HOST, host)
+                    putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PORT, port)
+                }
                 putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PORTRAIT, portrait)
                 putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_AUDIO_ENABLED, audioEnabled)
+                putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_WEB, webCast)
             }
         },
     )
+}
+
+private fun requestWebStart(
+    context: Context,
+    audioEnabled: Boolean,
+    quality: Int,
+    frameRate: Int,
+    portrait: Boolean,
+) {
+    try {
+        context.startService(
+            Intent(context, ScreenCastForegroundService::class.java).apply {
+                action = ScreenCastForegroundService.ACTION_START_WEB
+                putExtra(ScreenCastForegroundService.EXTRA_AUDIO_ENABLED, audioEnabled)
+                putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
+                putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
+                putExtra(ScreenCastForegroundService.EXTRA_PORTRAIT, portrait)
+                putExtra(ScreenCastForegroundService.EXTRA_PORT, DEFAULT_WEB_CAST_PORT)
+            },
+        )
+    } catch (error: Exception) {
+        Log.w("ScreenCastView", "Unable to start web cast service", error)
+    }
+}
+
+private fun requestWebStop(context: Context) {
+    try {
+        context.startService(
+            Intent(context, ScreenCastForegroundService::class.java).apply {
+                action = ScreenCastForegroundService.ACTION_STOP_WEB
+            },
+        )
+    } catch (error: Exception) {
+        Log.w("ScreenCastView", "Unable to stop web cast service", error)
+    }
+}
+
+private fun sendWebConfig(
+    context: Context,
+    audioEnabled: Boolean,
+    quality: Int,
+    frameRate: Int,
+    portrait: Boolean,
+) {
+    try {
+        context.startService(
+            Intent(context, ScreenCastForegroundService::class.java).apply {
+                action = ScreenCastForegroundService.ACTION_UPDATE_WEB_CONFIG
+                putExtra(ScreenCastForegroundService.EXTRA_AUDIO_ENABLED, audioEnabled)
+                putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
+                putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
+                putExtra(ScreenCastForegroundService.EXTRA_PORTRAIT, portrait)
+            },
+        )
+    } catch (error: Exception) {
+        Log.w("ScreenCastView", "Unable to update web cast config", error)
+    }
 }
 
 private fun sendAudioUpdate(context: Context, enabled: Boolean, useMicrophone: Boolean) {
@@ -1400,6 +1517,7 @@ private fun receiverErrorMessage(context: Context, error: CastReceiverError): St
 }
 
 private const val DEFAULT_CAST_PORT = ScreenCastProtocol.DEFAULT_PORT
+private const val DEFAULT_WEB_CAST_PORT = WebCastProtocol.DEFAULT_HTTPS_PORT
 private const val SCREEN_CAST_AUDIO_ENABLED_KEY = "screen_cast_audio_enabled"
 private const val SCREEN_CAST_AUDIO_SOURCE_KEY = "screen_cast_audio_source"
 private const val AUDIO_SOURCE_SYSTEM = "system"
