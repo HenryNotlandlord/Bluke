@@ -30,6 +30,7 @@ class ScreenCastSender(
     private val projection: MediaProjection,
     private val qualityIndex: Int,
     private val frameRateIndex: Int,
+    private val portrait: Boolean,
     private val port: Int,
     private val listener: Listener,
 ) {
@@ -49,7 +50,7 @@ class ScreenCastSender(
 
     @Volatile
     private var configBytes: ByteArray? = null
-    private var headerBytes: ByteArray = ByteArray(0)
+    private var handshakeBytes: ByteArray = ByteArray(0)
 
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
@@ -69,8 +70,16 @@ class ScreenCastSender(
             if (display != null) display.getRealMetrics(metrics) else metrics.setTo(context.resources.displayMetrics)
             val sourceWidth = if (metrics.widthPixels > 0) metrics.widthPixels else 1080
             val sourceHeight = if (metrics.heightPixels > 0) metrics.heightPixels else 1920
-            val config = CastEncoderConfig.build(sourceWidth, sourceHeight, qualityIndex, frameRateIndex)
-            val rotation = if (sourceWidth > sourceHeight) 1 else 0
+            // The phone/tablet switch controls the sent resolution orientation.
+            val sourceIsPortrait = sourceWidth <= sourceHeight
+            val targetWidth = if (portrait == sourceIsPortrait) sourceWidth else sourceHeight
+            val targetHeight = if (portrait == sourceIsPortrait) sourceHeight else sourceWidth
+            val config = CastEncoderConfig.build(targetWidth, targetHeight, qualityIndex, frameRateIndex)
+            val orientation = if (config.width <= config.height) {
+                ScreenCastProtocol.ORIENTATION_PORTRAIT
+            } else {
+                ScreenCastProtocol.ORIENTATION_LANDSCAPE
+            }
 
             val format = MediaFormat.createVideoFormat(MIME_TYPE, config.width, config.height).apply {
                 setInteger(
@@ -89,7 +98,14 @@ class ScreenCastSender(
             codec.start()
             encoder = codec
             inputSurface = surface
-            headerBytes = CastProtocol.buildHeader(config.width, config.height, rotation)
+            handshakeBytes = ScreenCastProtocol.buildHandshake(
+                ScreenCastStreamConfig(
+                    width = config.width,
+                    height = config.height,
+                    fps = config.frameRate,
+                    orientation = orientation,
+                ),
+            )
 
             virtualDisplay = projection.createVirtualDisplay(
                 "BlukeScreenCast",
@@ -153,10 +169,16 @@ class ScreenCastSender(
                     clientOutput = out
                     clientConfigSent = false
                     waitingForKeyFrame = true
-                    out.write(headerBytes)
+                    out.write(handshakeBytes)
                     val config = configBytes
                     if (config != null) {
-                        CastProtocol.writePacket(out, CastProtocol.FLAG_CONFIG, config)
+                        ScreenCastProtocol.writePacket(
+                            out,
+                            ScreenCastProtocol.FRAME_CONFIG,
+                            ScreenCastProtocol.FLAG_CODEC_CONFIG,
+                            0L,
+                            config,
+                        )
                         out.flush()
                         clientConfigSent = true
                     }
@@ -211,11 +233,11 @@ class ScreenCastSender(
                                         if (existing == null || !existing.contentEquals(data)) updateConfig(data)
                                     } else {
                                         val flags = if (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0) {
-                                            CastProtocol.FLAG_KEY_FRAME
+                                            ScreenCastProtocol.FLAG_KEY_FRAME
                                         } else {
                                             0
                                         }
-                                        sendFrame(flags, data)
+                                        sendFrame(flags, data, info.presentationTimeUs)
                                     }
                                 }
                             }
@@ -247,7 +269,7 @@ class ScreenCastSender(
             val duplicate = buffer.duplicate()
             val bytes = ByteArray(duplicate.remaining())
             duplicate.get(bytes)
-            if (bytes.isNotEmpty()) out.write(CastProtocol.ensureAnnexB(bytes))
+            if (bytes.isNotEmpty()) out.write(ScreenCastProtocol.ensureAnnexB(bytes))
         }
         append(csd0)
         append(csd1)
@@ -262,7 +284,13 @@ class ScreenCastSender(
             val out = clientOutput
             if (out != null && clientSocket != null) {
                 try {
-                    CastProtocol.writePacket(out, CastProtocol.FLAG_CONFIG, config)
+                    ScreenCastProtocol.writePacket(
+                        out,
+                        ScreenCastProtocol.FRAME_CONFIG,
+                        ScreenCastProtocol.FLAG_CODEC_CONFIG,
+                        0L,
+                        config,
+                    )
                     out.flush()
                     clientConfigSent = true
                 } catch (error: IOException) {
@@ -275,7 +303,7 @@ class ScreenCastSender(
         if (lostConnection) listener.onClientConnected(false)
     }
 
-    private fun sendFrame(flags: Int, data: ByteArray) {
+    private fun sendFrame(flags: Int, data: ByteArray, timestampUs: Long) {
         if (data.isEmpty()) return
         var lostConnection = false
         synchronized(writeLock) {
@@ -283,7 +311,13 @@ class ScreenCastSender(
             if (!clientConfigSent) {
                 val config = configBytes ?: return
                 try {
-                    CastProtocol.writePacket(out, CastProtocol.FLAG_CONFIG, config)
+                    ScreenCastProtocol.writePacket(
+                        out,
+                        ScreenCastProtocol.FRAME_CONFIG,
+                        ScreenCastProtocol.FLAG_CODEC_CONFIG,
+                        0L,
+                        config,
+                    )
                     out.flush()
                     clientConfigSent = true
                 } catch (error: IOException) {
@@ -293,13 +327,19 @@ class ScreenCastSender(
                 }
             }
             if (!lostConnection) {
-                if (waitingForKeyFrame && flags and CastProtocol.FLAG_KEY_FRAME == 0) {
+                if (waitingForKeyFrame && flags and ScreenCastProtocol.FLAG_KEY_FRAME == 0) {
                     return@synchronized
                 }
                 try {
-                    CastProtocol.writePacket(out, flags, data)
+                    ScreenCastProtocol.writePacket(
+                        out,
+                        ScreenCastProtocol.FRAME_VIDEO,
+                        flags,
+                        timestampUs,
+                        data,
+                    )
                     out.flush()
-                    if (flags and CastProtocol.FLAG_KEY_FRAME != 0) waitingForKeyFrame = false
+                    if (flags and ScreenCastProtocol.FLAG_KEY_FRAME != 0) waitingForKeyFrame = false
                 } catch (error: IOException) {
                     Log.w(TAG, "Unable to send video frame", error)
                     closeClientLocked()
@@ -323,7 +363,13 @@ class ScreenCastSender(
             synchronized(writeLock) {
                 val out = clientOutput ?: return@synchronized
                 try {
-                    CastProtocol.writePacket(out, CastProtocol.FLAG_KEEP_ALIVE, empty)
+                    ScreenCastProtocol.writePacket(
+                        out,
+                        ScreenCastProtocol.FRAME_HEARTBEAT,
+                        0,
+                        System.nanoTime() / 1000,
+                        empty,
+                    )
                     out.flush()
                 } catch (error: IOException) {
                     Log.w(TAG, "Unable to send keep-alive", error)

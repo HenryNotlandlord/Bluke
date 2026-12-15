@@ -51,6 +51,14 @@
     <string name="screen_cast_preview_placeholder">Preview placeholder</string>
     <string name="screen_cast_connected">● Connected</string>
     <string name="screen_cast_disconnected">● Disconnected</string>
+    <string name="screen_cast_status_no_signal">No signal</string>
+    <string name="screen_cast_status_connecting">Connecting</string>
+    <string name="screen_cast_status_connected">Connected</string>
+    <string name="screen_cast_status_disconnected">Disconnected</string>
+    <string name="screen_cast_overlay_waiting">Waiting for receiver</string>
+    <string name="screen_cast_overlay_connecting">Connecting…</string>
+    <string name="screen_cast_overlay_connected">Connected</string>
+    <string name="screen_cast_overlay_disconnected">Disconnected</string>
     <string name="screen_cast_audio_enabled">Enable audio</string>
     <string name="screen_cast_floating_mode">Floating mode</string>
     <string name="screen_cast_tab_computer">Computer cast</string>

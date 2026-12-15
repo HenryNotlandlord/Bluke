@@ -34,7 +34,7 @@ class ScreenCastReceiver(
 ) {
     interface Listener {
         fun onConnecting()
-        fun onStreamStarted(width: Int, height: Int)
+        fun onStreamStarted(width: Int, height: Int, orientation: Int)
         fun onStopped(error: CastReceiverError?)
     }
 
@@ -68,79 +68,95 @@ class ScreenCastReceiver(
             connection.soTimeout = READ_TIMEOUT_MS
 
             val input = DataInputStream(BufferedInputStream(connection.getInputStream(), 512 * 1024))
-            val header = CastProtocol.readHeader(input)
+            val streamConfig = ScreenCastProtocol.readHandshake(input)
+            if (streamConfig.videoCodec != ScreenCastProtocol.VIDEO_CODEC_H264) {
+                error = CastReceiverError.INVALID_STREAM
+                return
+            }
             val bufferInfo = MediaCodec.BufferInfo()
             var configured = false
-            var reportedWidth = header.width
-            var reportedHeight = header.height
+            var reportedWidth = streamConfig.width
+            var reportedHeight = streamConfig.height
+            val orientation = streamConfig.orientation
 
             while (running) {
-                val packet = CastProtocol.readPacket(input)
+                val packet = ScreenCastProtocol.readPacket(input)
                 if (packet == null) {
                     error = CastReceiverError.DISCONNECTED
                     break
                 }
-                if (packet.flags and CastProtocol.FLAG_CONFIG != 0) {
-                    val parameterSets = CastProtocol.parseParameterSets(packet.data)
-                    if (parameterSets == null) {
-                        if (!configured) {
-                            error = CastReceiverError.INVALID_STREAM
-                            break
+                when (packet.type) {
+                    ScreenCastProtocol.FRAME_HEARTBEAT,
+                    ScreenCastProtocol.FRAME_AUDIO,
+                    ScreenCastProtocol.FRAME_CONTROL,
+                    -> continue
+                    ScreenCastProtocol.FRAME_CONFIG -> {
+                        val parameterSets = ScreenCastProtocol.parseParameterSets(packet.data)
+                        if (parameterSets == null) {
+                            if (!configured) {
+                                error = CastReceiverError.INVALID_STREAM
+                                break
+                            }
+                            continue
                         }
-                        continue
+                        if (!configured) {
+                            val codec = try {
+                                createDecoder(streamConfig.width, streamConfig.height, parameterSets)
+                            } catch (decodeError: Exception) {
+                                Log.e(TAG, "Unable to create H.264 decoder", decodeError)
+                                error = CastReceiverError.DECODER_ERROR
+                                break
+                            }
+                            activeDecoder = codec
+                            decoder = codec
+                            configured = true
+                            post {
+                                if (running) listener.onStreamStarted(reportedWidth, reportedHeight, orientation)
+                            }
+                        }
                     }
-                    if (!configured) {
-                        val codec = try {
-                            createDecoder(header.width, header.height, parameterSets)
-                        } catch (decodeError: Exception) {
-                            Log.e(TAG, "Unable to create H.264 decoder", decodeError)
+                    ScreenCastProtocol.FRAME_VIDEO -> {
+                        if (!configured) continue
+                        if (packet.data.isEmpty()) continue
+                        val codec = activeDecoder ?: break
+
+                        val inputIndex = try {
+                            codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
+                        } catch (decodeError: IllegalStateException) {
+                            Log.w(TAG, "Decoder input failed", decodeError)
                             error = CastReceiverError.DECODER_ERROR
                             break
                         }
-                        activeDecoder = codec
-                        decoder = codec
-                        configured = true
-                        post { if (running) listener.onStreamStarted(reportedWidth, reportedHeight) }
-                    }
-                    continue
-                }
-                if (!configured) continue
-                if (packet.data.isEmpty()) continue
-                val codec = activeDecoder ?: break
-
-                val inputIndex = try {
-                    codec.dequeueInputBuffer(INPUT_TIMEOUT_US)
-                } catch (decodeError: IllegalStateException) {
-                    Log.w(TAG, "Decoder input failed", decodeError)
-                    error = CastReceiverError.DECODER_ERROR
-                    break
-                }
-                if (inputIndex >= 0) {
-                    val buffer = codec.getInputBuffer(inputIndex)
-                    if (buffer == null || packet.data.size > buffer.capacity()) {
-                        try {
-                            codec.queueInputBuffer(inputIndex, 0, 0, 0, 0)
-                        } catch (_: Exception) {
+                        if (inputIndex >= 0) {
+                            val buffer = codec.getInputBuffer(inputIndex)
+                            if (buffer == null || packet.data.size > buffer.capacity()) {
+                                try {
+                                    codec.queueInputBuffer(inputIndex, 0, 0, 0, 0)
+                                } catch (_: Exception) {
+                                }
+                                error = CastReceiverError.INVALID_STREAM
+                                break
+                            }
+                            buffer.clear()
+                            buffer.put(packet.data)
+                            val flags = if (packet.flags and ScreenCastProtocol.FLAG_KEY_FRAME != 0) {
+                                MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            } else {
+                                0
+                            }
+                            val timestampUs = if (packet.timestampUs > 0) packet.timestampUs else System.nanoTime() / 1000
+                            codec.queueInputBuffer(inputIndex, 0, packet.data.size, timestampUs, flags)
                         }
-                        error = CastReceiverError.INVALID_STREAM
-                        break
-                    }
-                    buffer.clear()
-                    buffer.put(packet.data)
-                    val flags = if (packet.flags and CastProtocol.FLAG_KEY_FRAME != 0) {
-                        MediaCodec.BUFFER_FLAG_KEY_FRAME
-                    } else {
-                        0
-                    }
-                    codec.queueInputBuffer(inputIndex, 0, packet.data.size, System.nanoTime() / 1000, flags)
-                }
 
-                drainOutput(codec, bufferInfo) { width, height ->
-                    if (width > 0 && height > 0 && (width != reportedWidth || height != reportedHeight)) {
-                        reportedWidth = width
-                        reportedHeight = height
-                        post { if (running) listener.onStreamStarted(width, height) }
+                        drainOutput(codec, bufferInfo) { width, height ->
+                            if (width > 0 && height > 0 && (width != reportedWidth || height != reportedHeight)) {
+                                reportedWidth = width
+                                reportedHeight = height
+                                post { if (running) listener.onStreamStarted(width, height, orientation) }
+                            }
+                        }
                     }
+                    else -> continue
                 }
             }
         } catch (_: SocketTimeoutException) {
@@ -186,11 +202,11 @@ class ScreenCastReceiver(
     private fun createDecoder(
         width: Int,
         height: Int,
-        parameterSets: CastParameterSets,
+        parameterSets: ScreenCastParameterSets,
     ): MediaCodec {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setByteBuffer("csd-0", ByteBuffer.wrap(CastProtocol.ensureAnnexB(parameterSets.sps)))
-            setByteBuffer("csd-1", ByteBuffer.wrap(CastProtocol.ensureAnnexB(parameterSets.pps)))
+            setByteBuffer("csd-0", ByteBuffer.wrap(ScreenCastProtocol.ensureAnnexB(parameterSets.sps)))
+            setByteBuffer("csd-1", ByteBuffer.wrap(ScreenCastProtocol.ensureAnnexB(parameterSets.pps)))
         }
         val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         codec.configure(format, surface, null, 0)

@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjection
@@ -18,11 +19,17 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import dev.arnv.bluke.screencast.CastProtocol
+import dev.arnv.bluke.screencast.CastReceiverError
+import dev.arnv.bluke.screencast.ScreenCastProtocol
+import dev.arnv.bluke.screencast.ScreenCastReceiver
 import dev.arnv.bluke.screencast.ScreenCastSender
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -49,7 +56,16 @@ class ScreenCastForegroundService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var projection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
-    private var overlayView: TextView? = null
+    private var overlayView: FrameLayout? = null
+    private var overlaySurfaceView: SurfaceView? = null
+    private var overlayStatus: TextView? = null
+    private var overlaySurfaceCallbacks: SurfaceHolder.Callback? = null
+    private var overlayReceiver: ScreenCastReceiver? = null
+    private var overlayReceiverToken: Any? = null
+    private var overlayHost: String? = null
+    private var overlayPort: Int = ScreenCastProtocol.DEFAULT_PORT
+    private var overlayBaseWidthPx: Int = 0
+    private var overlayBaseHeightPx: Int = 0
     private var sender: ScreenCastSender? = null
 
     override fun onCreate() {
@@ -67,7 +83,7 @@ class ScreenCastForegroundService : Service() {
                 stopProjection()
                 if (overlayView == null) stopSelf(startId)
             }
-            ACTION_SHOW_OVERLAY -> showOverlay()
+            ACTION_SHOW_OVERLAY -> showOverlay(intent)
             ACTION_HIDE_OVERLAY -> {
                 removeOverlay()
                 if (projection == null) stopSelf(startId)
@@ -182,13 +198,15 @@ class ScreenCastForegroundService : Service() {
     private fun startSender(activeProjection: MediaProjection, intent: Intent) {
         val quality = intent.getIntExtra(EXTRA_QUALITY, 1)
         val frameRate = intent.getIntExtra(EXTRA_FRAME_RATE, 1)
-        val requestedPort = intent.getIntExtra(EXTRA_PORT, CastProtocol.DEFAULT_PORT)
-        val port = requestedPort.takeIf { it in 1..65535 } ?: CastProtocol.DEFAULT_PORT
+        val portrait = intent.getBooleanExtra(EXTRA_PORTRAIT, true)
+        val requestedPort = intent.getIntExtra(EXTRA_PORT, ScreenCastProtocol.DEFAULT_PORT)
+        val port = requestedPort.takeIf { it in 1..65535 } ?: ScreenCastProtocol.DEFAULT_PORT
         val activeSender = ScreenCastSender(
             context = applicationContext,
             projection = activeProjection,
             qualityIndex = quality,
             frameRateIndex = frameRate,
+            portrait = portrait,
             port = port,
             listener = object : ScreenCastSender.Listener {
                 override fun onListening() {
@@ -246,7 +264,7 @@ class ScreenCastForegroundService : Service() {
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
-    private fun showOverlay() {
+    private fun showOverlay(intent: Intent?) {
         if (overlayView != null) return
         if (!Settings.canDrawOverlays(this)) {
             ScreenCastRuntime.update {
@@ -256,37 +274,84 @@ class ScreenCastForegroundService : Service() {
             return
         }
 
+        val host = intent?.getStringExtra(EXTRA_OVERLAY_HOST)?.trim().orEmpty()
+        overlayHost = host.ifBlank { null }
+        val requestedPort = intent?.getIntExtra(EXTRA_OVERLAY_PORT, ScreenCastProtocol.DEFAULT_PORT)
+            ?: ScreenCastProtocol.DEFAULT_PORT
+        overlayPort = requestedPort.takeIf { it in 1..65535 } ?: ScreenCastProtocol.DEFAULT_PORT
+        val startPortrait = intent?.getBooleanExtra(EXTRA_OVERLAY_PORTRAIT, true) ?: true
+
         val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val preview = TextView(this).apply {
-            text = getString(R.string.screen_cast_overlay_preview)
-            setTextColor(android.graphics.Color.WHITE)
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setPadding(20, 14, 20, 14)
+        val container = FrameLayout(this).apply {
             background = GradientDrawable().apply {
-                setColor(android.graphics.Color.rgb(35, 38, 48))
-                cornerRadius = 24f
+                setColor(android.graphics.Color.rgb(8, 9, 12))
+                cornerRadius = 28f
                 setStroke(1, android.graphics.Color.rgb(90, 95, 110))
+            }
+            clipToOutline = true
+        }
+        val surfaceView = SurfaceView(this)
+        container.addView(
+            surfaceView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        val status = TextView(this).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(20, 8, 20, 8)
+            background = GradientDrawable().apply {
+                setColor(android.graphics.Color.argb(190, 20, 22, 28))
+                cornerRadius = 20f
             }
             setOnClickListener { removeOverlay() }
         }
-        val layoutParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = 16
-            y = 120
+        container.addView(
+            status,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            ).apply { bottomMargin = dpToPx(8) },
+        )
+
+        overlayBaseWidthPx = dpToPx(if (startPortrait) 170 else 280)
+        overlayBaseHeightPx = dpToPx(if (startPortrait) 290 else 166)
+
+        val callbacks = object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                if (overlayHost != null) {
+                    startOverlayReceiver(holder.surface)
+                } else {
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_waiting))
+                }
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                stopOverlayReceiver()
+            }
         }
+        surfaceView.holder.addCallback(callbacks)
+        overlaySurfaceCallbacks = callbacks
+
+        val layoutParams = buildOverlayLayoutParams(overlayBaseWidthPx, overlayBaseHeightPx)
         try {
-            windowManager.addView(preview, layoutParams)
-            overlayView = preview
+            windowManager.addView(container, layoutParams)
+            overlayView = container
+            overlaySurfaceView = surfaceView
+            overlayStatus = status
+            if (overlayHost == null) {
+                updateOverlayStatus(getString(R.string.screen_cast_overlay_waiting))
+            }
             ScreenCastRuntime.update { it.copy(isOverlayVisible = true, errorMessage = null) }
         } catch (error: SecurityException) {
             Log.e(TAG, "Unable to display the screen-casting overlay", error)
+            surfaceView.holder.removeCallback(callbacks)
             ScreenCastRuntime.update {
                 it.copy(errorMessage = getString(R.string.screen_cast_overlay_permission_required))
             }
@@ -294,11 +359,138 @@ class ScreenCastForegroundService : Service() {
         }
     }
 
+    private fun startOverlayReceiver(surface: Surface) {
+        val host = overlayHost ?: return
+        stopOverlayReceiver()
+        val token = Any()
+        overlayReceiverToken = token
+        updateOverlayStatus(getString(R.string.screen_cast_overlay_connecting))
+        val receiver = ScreenCastReceiver(
+            host = host,
+            port = overlayPort,
+            surface = surface,
+            listener = object : ScreenCastReceiver.Listener {
+                override fun onConnecting() {
+                    if (overlayReceiverToken !== token) return
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_connecting))
+                }
+
+                override fun onStreamStarted(width: Int, height: Int, orientation: Int) {
+                    if (overlayReceiverToken !== token) return
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_connected))
+                    resizeOverlayToAspect(width, height)
+                }
+
+                override fun onStopped(error: CastReceiverError?) {
+                    if (overlayReceiverToken !== token) return
+                    overlayReceiver = null
+                    overlayReceiverToken = null
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_disconnected))
+                }
+            },
+        )
+        overlayReceiver = receiver
+        receiver.start()
+    }
+
+    private fun stopOverlayReceiver() {
+        overlayReceiverToken = null
+        val receiver = overlayReceiver
+        overlayReceiver = null
+        receiver?.stop()
+    }
+
+    private fun updateOverlayStatus(text: String) {
+        overlayStatus?.text = text
+    }
+
+    private fun resizeOverlayToAspect(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        if (height >= width) {
+            overlayBaseHeightPx = dpToPx(300)
+            overlayBaseWidthPx = (overlayBaseHeightPx.toFloat() * width / height).toInt().coerceAtLeast(dpToPx(120))
+        } else {
+            overlayBaseWidthPx = dpToPx(300)
+            overlayBaseHeightPx = (overlayBaseWidthPx.toFloat() * height / width).toInt().coerceAtLeast(dpToPx(120))
+        }
+        val container = overlayView ?: return
+        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        try {
+            windowManager.updateViewLayout(container, buildOverlayLayoutParams(overlayBaseWidthPx, overlayBaseHeightPx))
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to resize overlay", error)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val preview = overlayView ?: return
+        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        try {
+            windowManager.updateViewLayout(preview, buildOverlayLayoutParams(overlayBaseWidthPx, overlayBaseHeightPx))
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to update overlay position", error)
+        }
+    }
+
+    /** Places the floating preview below the status bar and notch, and inside side cutouts. */
+    private fun buildOverlayLayoutParams(width: Int, height: Int): WindowManager.LayoutParams {
+        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val density = resources.displayMetrics.density
+        val margin = (16f * density).toInt().coerceAtLeast(1)
+        var topInset = 0
+        var rightInset = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val windowInsets = windowManager.currentWindowMetrics.windowInsets
+            val safeInsets = windowInsets.getInsetsIgnoringVisibility(
+                android.view.WindowInsets.Type.systemBars() or
+                    android.view.WindowInsets.Type.displayCutout(),
+            )
+            topInset = safeInsets.top
+            rightInset = safeInsets.right
+        } else {
+            val statusBarResId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            topInset = if (statusBarResId > 0) {
+                resources.getDimensionPixelSize(statusBarResId)
+            } else {
+                (24f * density).toInt()
+            }
+        }
+        return WindowManager.LayoutParams(
+            width,
+            height,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = rightInset + margin
+            y = topInset + margin
+        }
+    }
+
+    private fun dpToPx(dp: Int): Int =
+        (dp * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+
     private fun removeOverlay() {
+        stopOverlayReceiver()
         val preview = overlayView ?: return
         overlayView = null
+        overlayStatus = null
+        val surfaceView = overlaySurfaceView
+        overlaySurfaceView = null
+        val callbacks = overlaySurfaceCallbacks
+        overlaySurfaceCallbacks = null
+        if (surfaceView != null && callbacks != null) {
+            surfaceView.holder.removeCallback(callbacks)
+        }
+        overlayHost = null
         val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        windowManager.removeView(preview)
+        try {
+            windowManager.removeView(preview)
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to remove overlay", error)
+        }
         ScreenCastRuntime.update { it.copy(isOverlayVisible = false) }
     }
 
@@ -328,7 +520,11 @@ class ScreenCastForegroundService : Service() {
         const val EXTRA_USE_MICROPHONE = "projection_use_microphone"
         const val EXTRA_QUALITY = "projection_quality"
         const val EXTRA_FRAME_RATE = "projection_frame_rate"
+        const val EXTRA_PORTRAIT = "projection_portrait"
         const val EXTRA_PORT = "projection_port"
+        const val EXTRA_OVERLAY_HOST = "overlay_host"
+        const val EXTRA_OVERLAY_PORT = "overlay_port"
+        const val EXTRA_OVERLAY_PORTRAIT = "overlay_portrait"
 
         private const val CHANNEL_ID = "screen_cast"
         private const val NOTIFICATION_ID = 42

@@ -39,9 +39,11 @@ Bluke turns your Android phone into a Bluetooth keyboard, touchpad, and multimed
 
 Select **Floating Screen Cast** with the home screen's mode button or the in-mode selector. The phone/tablet page has sender and receiver roles.
 
-On the sender, choose quality (Smooth, Standard, High, Original) and frame rate (15, 30 or 60 fps), then start casting and approve the Android screen-capture prompt. Bluke captures the screen with MediaProjection, encodes H.264 with MediaCodec and listens on TCP port 7890.
+On the sender, choose quality (Smooth, Standard, High, Original), frame rate (15, 30 or 60 fps) and the phone portrait / tablet landscape switch, then start casting and approve the Android screen-capture prompt. Bluke captures the screen with MediaProjection, encodes H.264 with MediaCodec (key frame about every second) and listens on TCP port 7890. The top overlay switch can show the stream in a floating window.
 
-On the receiver, enter the sender IP address and connect. Bluke connects to port 7890, decodes H.264 with MediaCodec and renders the video on a SurfaceView. Both devices must be on the same Wi-Fi network. Audio transport is not implemented yet. The computer and web pages remain placeholders.
+The shared TCP protocol is defined in `ScreenCastProtocol`: a 32-byte handshake/config packet (resolution, frame rate, orientation, video codec and reserved audio fields), then packets with length prefix, frame type, flags, timestamp and H.264 data. Audio, control and heartbeat frame types are reserved; the sender sends a heartbeat every 4 seconds.
+
+On the receiver, enter the sender IP address and connect. Bluke connects to port 7890, decodes H.264 with MediaCodec and renders the video on a SurfaceView that keeps the video aspect ratio. Both devices must be on the same Wi-Fi network. Audio transport is not implemented yet. The computer and web pages remain placeholders.
 
 ## Build and Installation
 

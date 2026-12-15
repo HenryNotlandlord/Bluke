@@ -52,6 +52,14 @@
     <string name="screen_cast_preview_placeholder">預覽佔位區域</string>
     <string name="screen_cast_connected">● 已連線</string>
     <string name="screen_cast_disconnected">● 未連線</string>
+    <string name="screen_cast_status_no_signal">無訊號</string>
+    <string name="screen_cast_status_connecting">連線中</string>
+    <string name="screen_cast_status_connected">已連線</string>
+    <string name="screen_cast_status_disconnected">已斷開</string>
+    <string name="screen_cast_overlay_waiting">等待接收端連線</string>
+    <string name="screen_cast_overlay_connecting">連線中…</string>
+    <string name="screen_cast_overlay_connected">已連線</string>
+    <string name="screen_cast_overlay_disconnected">已斷開</string>
     <string name="screen_cast_audio_enabled">開啟聲音</string>
     <string name="screen_cast_floating_mode">懸浮模式</string>
     <string name="screen_cast_tab_computer">電腦投影</string>

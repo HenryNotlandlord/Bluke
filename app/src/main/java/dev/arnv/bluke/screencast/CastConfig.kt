@@ -40,7 +40,7 @@ object CastEncoderConfig {
         return CastEncodingConfig(width, height, bitrate, fps)
     }
 
-    fun iFrameIntervalSeconds(config: CastEncodingConfig): Int = 2
+    fun iFrameIntervalSeconds(config: CastEncodingConfig): Int = 1
 
     private fun even(value: Int): Int = (value / 2 * 2).coerceAtLeast(2)
 }

@@ -19,19 +19,29 @@ import android.view.SurfaceView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,18 +49,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.ScreenShare
+import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,18 +95,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import dev.arnv.bluke.QuickCycleActivity
 import dev.arnv.bluke.R
 import dev.arnv.bluke.ScreenCastForegroundService
 import dev.arnv.bluke.ScreenCastRuntime
-import dev.arnv.bluke.screencast.CastProtocol
+import dev.arnv.bluke.screencast.ScreenCastProtocol
 import dev.arnv.bluke.screencast.CastReceiverError
 import dev.arnv.bluke.screencast.ScreenCastReceiver
 import androidx.compose.foundation.layout.ColumnScope
@@ -103,6 +123,7 @@ private enum class CastTab { COMPUTER, WEB, MOBILE }
 private enum class ProjectionPermissionStep { IDLE, CHECK_MICROPHONE, CHECK_NOTIFICATIONS, WAIT_NOTIFICATIONS, LAUNCH_PROJECTION }
 private enum class CastAudioSource { SYSTEM, MICROPHONE }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ScreenCastView(
     launchMode: Int,
@@ -111,7 +132,9 @@ fun ScreenCastView(
     sharedPrefs: android.content.SharedPreferences,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val runtime by ScreenCastRuntime.state.collectAsState()
+    var modeMenuExpanded by remember { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableIntStateOf(CastTab.COMPUTER.ordinal) }
     var connected by rememberSaveable { mutableStateOf(false) }
     var webServiceStarted by rememberSaveable { mutableStateOf(false) }
@@ -131,6 +154,8 @@ fun ScreenCastView(
     var receiverConnecting by remember { mutableStateOf(false) }
     var receiverConnected by remember { mutableStateOf(false) }
     var receiverError by remember { mutableStateOf<String?>(null) }
+    var receiverVideoWidth by remember { mutableIntStateOf(0) }
+    var receiverVideoHeight by remember { mutableIntStateOf(0) }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -147,6 +172,7 @@ fun ScreenCastView(
                 )
                 putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
                 putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
+                putExtra(ScreenCastForegroundService.EXTRA_PORTRAIT, portraitPhone)
                 putExtra(ScreenCastForegroundService.EXTRA_PORT, DEFAULT_CAST_PORT)
             }
             try {
@@ -216,13 +242,41 @@ fun ScreenCastView(
         ActivityResultContracts.StartActivityForResult(),
     ) {
         if (Settings.canDrawOverlays(context)) {
-            requestOverlay(context, show = true)
+            requestOverlay(
+                context = context,
+                show = true,
+                host = if (selectedTab == CastTab.MOBILE.ordinal && !isSender && connected) mobileAddress.trim() else null,
+                port = mobilePort.toIntOrNull() ?: DEFAULT_CAST_PORT,
+                portrait = portraitPhone,
+            )
         } else {
             localError = context.getString(R.string.screen_cast_overlay_permission_required)
         }
     }
 
     val activeTab = CastTab.entries[selectedTab.coerceIn(CastTab.entries.indices)]
+
+    // This page always uses a dark background, so keep system bar icons light while it is visible.
+    DisposableEffect(context, view) {
+        val window = (context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val previousLightStatusBars = controller?.isAppearanceLightStatusBars
+        val previousLightNavigationBars = controller?.isAppearanceLightNavigationBars
+        if (controller != null) {
+            controller.isAppearanceLightStatusBars = false
+            controller.isAppearanceLightNavigationBars = false
+        }
+        onDispose {
+            if (controller != null) {
+                if (previousLightStatusBars != null) {
+                    controller.isAppearanceLightStatusBars = previousLightStatusBars
+                }
+                if (previousLightNavigationBars != null) {
+                    controller.isAppearanceLightNavigationBars = previousLightNavigationBars
+                }
+            }
+        }
+    }
 
     DisposableEffect(connected, isSender, activeTab, receiverSurface, mobileAddress, mobilePort) {
         val surface = receiverSurface
@@ -243,17 +297,21 @@ fun ScreenCastView(
                         receiverConnected = false
                     }
 
-                    override fun onStreamStarted(width: Int, height: Int) {
+                    override fun onStreamStarted(width: Int, height: Int, orientation: Int) {
                         if (disposed) return
                         receiverConnecting = false
                         receiverConnected = true
                         receiverError = null
+                        receiverVideoWidth = width
+                        receiverVideoHeight = height
                     }
 
                     override fun onStopped(error: CastReceiverError?) {
                         if (disposed) return
                         receiverConnecting = false
                         receiverConnected = false
+                        receiverVideoWidth = 0
+                        receiverVideoHeight = 0
                         if (error != null) {
                             connected = false
                             receiverError = receiverErrorMessage(context, error)
@@ -274,39 +332,128 @@ fun ScreenCastView(
     }
 
     val pageBackground = Color(0xFF101116)
+    val enabledModes = sharedPrefs.enabledInputModes().let { enabled ->
+        if (enabled.any { it.id == launchMode }) enabled else InputMode.entries.filter { it.id == launchMode || it in enabled }
+    }
     Scaffold(
-        modifier = Modifier.fillMaxSize().testTag("screen_cast_view"),
+        modifier = Modifier.fillMaxSize().background(pageBackground).testTag("screen_cast_view"),
         containerColor = pageBackground,
+        contentWindowInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal),
         topBar = {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(pageBackground)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 IconButton(onClick = onClose, modifier = Modifier.testTag("screen_cast_back")) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, context.getString(R.string.ui_back), tint = Color.White)
                 }
-                IconButton(
-                    onClick = {
-                        onModeChange(nextEnabledInputModeId(launchMode, sharedPrefs.enabledInputModes()))
-                    },
-                    modifier = Modifier.testTag("screen_cast_mode_select"),
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.15f))
+                            .combinedClickable(
+                                onClickLabel = context.getString(R.string.ui_switch_input_mode),
+                                onLongClickLabel = context.getString(R.string.ui_configure_input_mode_cycle),
+                                onClick = { modeMenuExpanded = true },
+                                onLongClick = {
+                                    context.startActivity(Intent(context, QuickCycleActivity::class.java))
+                                },
+                            )
+                            .testTag("screen_cast_mode_select_btn"),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            context.getString(R.string.ui_switch_input_mode),
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = modeMenuExpanded,
+                        onDismissRequest = { modeMenuExpanded = false },
+                        containerColor = Color(0xFF20232B),
+                    ) {
+                        enabledModes.forEach { mode ->
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = inputModeLabel(context, mode),
+                                        color = Color.White,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = inputModeIcon(mode),
+                                        contentDescription = null,
+                                        tint = Color(0xFFB7C7FF),
+                                    )
+                                },
+                                trailingIcon = if (mode.id == launchMode) {
+                                    {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            contentDescription = context.getString(R.string.ui_selected),
+                                            tint = Color(0xFFB7C7FF),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                onClick = {
+                                    modeMenuExpanded = false
+                                    if (mode.id != launchMode) {
+                                        if (sharedPrefs.getBoolean("haptics_enabled", true)) {
+                                            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                                        }
+                                        onModeChange(mode.id)
+                                    }
+                                },
+                                modifier = Modifier.testTag("screen_cast_mode_option_${mode.preferenceKey}"),
+                            )
+                        }
+                    }
+                }
+                // Mode-name button follows the shared rule: screen cast does not switch to keyboard/touchpad.
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.15f))
+                        .clickable {
+                            keyboardTouchpadModeTarget(launchMode)?.let(onModeChange)
+                        }
+                        .padding(horizontal = 10.dp)
+                        .testTag("screen_cast_mode_display_btn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
-                        Icons.Default.MoreVert,
-                        context.getString(R.string.ui_next_input_mode),
+                        imageVector = Icons.Default.Cast,
+                        contentDescription = context.getString(R.string.ui_switch_mode_action),
                         tint = Color.White,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = context.getString(R.string.screen_cast_title),
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    context.getString(R.string.screen_cast_title),
-                    modifier = Modifier.weight(1f),
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                )
                 Surface(
                     color = Color(0xFF292C35),
                     shape = RoundedCornerShape(50),
@@ -321,7 +468,12 @@ fun ScreenCastView(
             }
         },
         bottomBar = {
-            NavigationBar(containerColor = Color(0xFF191B22)) {
+            NavigationBar(
+                containerColor = Color(0xFF191B22),
+                windowInsets = WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
+                ),
+            ) {
                 CastTab.entries.forEachIndexed { index, tab ->
                     val (label, icon) = when (tab) {
                         CastTab.COMPUTER -> R.string.screen_cast_tab_computer to Icons.Default.Computer
@@ -347,9 +499,20 @@ fun ScreenCastView(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             PreviewPanel(
-                connected = if (activeTab == CastTab.MOBILE && isSender) runtime.hasCastClient else connected,
+                connected = if (activeTab == CastTab.MOBILE) {
+                    if (isSender) runtime.hasCastClient else receiverConnected
+                } else {
+                    connected
+                },
+                connecting = activeTab == CastTab.MOBILE && (
+                    (isSender && runtime.isProjectionActive && !runtime.hasCastClient) ||
+                        (!isSender && receiverConnecting)
+                    ),
+                disconnected = activeTab == CastTab.MOBILE && receiverError != null,
                 portraitMode = activeTab == CastTab.MOBILE && portraitPhone,
                 showVideo = activeTab == CastTab.MOBILE && !isSender && connected,
+                videoWidth = receiverVideoWidth,
+                videoHeight = receiverVideoHeight,
                 onSurfaceAvailable = { receiverSurface = it },
             )
             Row(
@@ -372,7 +535,13 @@ fun ScreenCastView(
                         if (!enabled) {
                             requestOverlay(context, show = false)
                         } else if (Settings.canDrawOverlays(context)) {
-                            requestOverlay(context, show = true)
+                            requestOverlay(
+                                context = context,
+                                show = true,
+                                host = if (!isSender && activeTab == CastTab.MOBILE && connected) mobileAddress.trim() else null,
+                                port = mobilePort.toIntOrNull() ?: DEFAULT_CAST_PORT,
+                                portrait = portraitPhone,
+                            )
                         } else {
                             val intent = Intent(
                                 Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -434,6 +603,8 @@ fun ScreenCastView(
                         connected = false
                         receiverConnecting = false
                         receiverConnected = false
+                        receiverVideoWidth = 0
+                        receiverVideoHeight = 0
                         receiverError = null
                         localError = null
                     },
@@ -466,6 +637,8 @@ fun ScreenCastView(
                         connected = false
                         receiverConnecting = false
                         receiverConnected = false
+                        receiverVideoWidth = 0
+                        receiverVideoHeight = 0
                         receiverError = null
                     },
                     onStartCasting = {
@@ -488,12 +661,24 @@ fun ScreenCastView(
 @Composable
 private fun PreviewPanel(
     connected: Boolean,
+    connecting: Boolean,
+    disconnected: Boolean,
     portraitMode: Boolean,
     showVideo: Boolean = false,
+    videoWidth: Int = 0,
+    videoHeight: Int = 0,
     onSurfaceAvailable: (Surface?) -> Unit = {},
 ) {
     val context = LocalContext.current
     val currentOnSurfaceAvailable = rememberUpdatedState(onSurfaceAvailable)
+    val statusLabel = context.getString(
+        when {
+            connecting -> R.string.screen_cast_status_connecting
+            connected -> R.string.screen_cast_status_connected
+            disconnected -> R.string.screen_cast_status_disconnected
+            else -> R.string.screen_cast_status_no_signal
+        },
+    )
     Card(
         modifier = Modifier.fillMaxWidth().height(190.dp).testTag("screen_cast_preview"),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF050609)),
@@ -501,46 +686,57 @@ private fun PreviewPanel(
     ) {
         Box(Modifier.fillMaxSize()) {
             if (showVideo) {
-                AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { viewContext ->
-                        SurfaceView(viewContext).apply {
-                            holder.addCallback(object : SurfaceHolder.Callback {
-                                override fun surfaceCreated(holder: SurfaceHolder) {
-                                    currentOnSurfaceAvailable.value(holder.surface)
-                                }
+                val ratio = if (videoWidth > 0 && videoHeight > 0) {
+                    videoWidth.toFloat() / videoHeight.toFloat()
+                } else {
+                    if (portraitMode) 9f / 16f else 16f / 9f
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AndroidView(
+                        modifier = if (ratio >= 1f) {
+                            Modifier.fillMaxWidth().aspectRatio(ratio)
+                        } else {
+                            Modifier.fillMaxHeight().aspectRatio(ratio)
+                        },
+                        factory = { viewContext ->
+                            SurfaceView(viewContext).apply {
+                                holder.addCallback(object : SurfaceHolder.Callback {
+                                    override fun surfaceCreated(holder: SurfaceHolder) {
+                                        currentOnSurfaceAvailable.value(holder.surface)
+                                    }
 
-                                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                                    currentOnSurfaceAvailable.value(holder.surface)
-                                }
+                                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                                        currentOnSurfaceAvailable.value(holder.surface)
+                                    }
 
-                                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                    currentOnSurfaceAvailable.value(null)
-                                }
-                            })
-                        }
-                    },
-                )
+                                    override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                        currentOnSurfaceAvailable.value(null)
+                                    }
+                                })
+                            }
+                        },
+                    )
+                }
             } else {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .width(if (portraitMode) 100.dp else 250.dp)
-                    .height(if (portraitMode) 145.dp else 105.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color(0xFF151820)),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Spacer(Modifier.weight(1f))
-                Icon(Icons.Default.Cast, null, tint = Color(0xFF646978), modifier = Modifier.size(30.dp))
-                Text(
-                    context.getString(if (connected) R.string.screen_cast_preview_placeholder else R.string.screen_cast_no_signal),
-                    color = Color(0xFF9297A5),
-                    fontSize = 14.sp,
-                )
-                Spacer(Modifier.weight(1f))
-            }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .width(if (portraitMode) 100.dp else 250.dp)
+                        .height(if (portraitMode) 145.dp else 105.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF151820)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Spacer(Modifier.weight(1f))
+                    Icon(Icons.Default.Cast, null, tint = Color(0xFF646978), modifier = Modifier.size(30.dp))
+                    Text(
+                        statusLabel,
+                        color = Color(0xFF9297A5),
+                        fontSize = 14.sp,
+                    )
+                    Spacer(Modifier.weight(1f))
+                }
             }
             Surface(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
@@ -548,9 +744,7 @@ private fun PreviewPanel(
                 shape = RoundedCornerShape(50),
             ) {
                 Text(
-                    text = context.getString(
-                        if (connected) R.string.screen_cast_connected else R.string.screen_cast_disconnected,
-                    ),
+                    text = statusLabel,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     color = Color.White,
                     fontSize = 11.sp,
@@ -1041,11 +1235,22 @@ private fun requestProjectionStop(context: Context) {
     )
 }
 
-private fun requestOverlay(context: Context, show: Boolean) {
+private fun requestOverlay(
+    context: Context,
+    show: Boolean,
+    host: String? = null,
+    port: Int = DEFAULT_CAST_PORT,
+    portrait: Boolean = true,
+) {
     context.startService(
         Intent(context, ScreenCastForegroundService::class.java).apply {
             action = if (show) ScreenCastForegroundService.ACTION_SHOW_OVERLAY
             else ScreenCastForegroundService.ACTION_HIDE_OVERLAY
+            if (show && !host.isNullOrBlank()) {
+                putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_HOST, host)
+                putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PORT, port)
+                putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PORTRAIT, portrait)
+            }
         },
     )
 }
@@ -1087,6 +1292,22 @@ private fun localIpv4Address(): String {
     }
 }
 
+private fun inputModeLabel(context: Context, mode: InputMode): String = when (mode) {
+    InputMode.KEYBOARD -> context.getString(R.string.ui_keyboard_mode)
+    InputMode.TOUCHPAD -> context.getString(R.string.ui_touchpad_mode)
+    InputMode.MEDIA_PRESENTATION -> context.getString(R.string.ui_multimedia)
+    InputMode.PHONE_KEYBOARD -> context.getString(R.string.ui_phone_keyboard)
+    InputMode.SCREEN_CAST -> context.getString(R.string.screen_cast_mode)
+}
+
+private fun inputModeIcon(mode: InputMode): androidx.compose.ui.graphics.vector.ImageVector = when (mode) {
+    InputMode.KEYBOARD -> Icons.Default.Keyboard
+    InputMode.TOUCHPAD -> Icons.Default.Mouse
+    InputMode.MEDIA_PRESENTATION -> Icons.Default.SmartDisplay
+    InputMode.PHONE_KEYBOARD -> Icons.Default.PhoneAndroid
+    InputMode.SCREEN_CAST -> Icons.Default.Cast
+}
+
 private fun receiverErrorMessage(context: Context, error: CastReceiverError): String? = when (error) {
     CastReceiverError.CONNECT_TIMEOUT -> context.getString(R.string.screen_cast_connect_timeout)
     CastReceiverError.CONNECT_FAILED -> context.getString(R.string.screen_cast_connect_failed)
@@ -1096,5 +1317,5 @@ private fun receiverErrorMessage(context: Context, error: CastReceiverError): St
     CastReceiverError.INVALID_STREAM -> context.getString(R.string.screen_cast_invalid_stream)
 }
 
-private const val DEFAULT_CAST_PORT = CastProtocol.DEFAULT_PORT
+private const val DEFAULT_CAST_PORT = ScreenCastProtocol.DEFAULT_PORT
 private const val PROJECT_URL = "https://github.com/HenryNotlandlord/Bluke/releases"
