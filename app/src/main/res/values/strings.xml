@@ -59,6 +59,11 @@
     <string name="screen_cast_overlay_connecting">Connecting…</string>
     <string name="screen_cast_overlay_connected">Connected</string>
     <string name="screen_cast_overlay_disconnected">Disconnected</string>
+    <string name="screen_cast_overlay_back">Back</string>
+    <string name="screen_cast_overlay_close">Close</string>
+    <string name="screen_cast_overlay_resize">Drag to resize</string>
+    <string name="screen_cast_network_unavailable">No Wi-Fi or network connection. Connect both devices to the same Wi-Fi or hotspot and try again.</string>
+    <string name="screen_cast_projection_stopped">Screen capture ended or was revoked by the system.</string>
     <string name="screen_cast_audio_enabled">Enable audio</string>
     <string name="screen_cast_floating_mode">Floating mode</string>
     <string name="screen_cast_tab_computer">Computer cast</string>

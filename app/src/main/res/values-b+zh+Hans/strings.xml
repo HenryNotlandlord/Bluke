@@ -60,6 +60,11 @@
     <string name="screen_cast_overlay_connecting">连接中…</string>
     <string name="screen_cast_overlay_connected">已连接</string>
     <string name="screen_cast_overlay_disconnected">已断开</string>
+    <string name="screen_cast_overlay_back">返回</string>
+    <string name="screen_cast_overlay_close">关闭</string>
+    <string name="screen_cast_overlay_resize">拖动调整大小</string>
+    <string name="screen_cast_network_unavailable">未连接 Wi-Fi 或网络。请让两台设备连接到同一个 Wi-Fi 或热点后重试。</string>
+    <string name="screen_cast_projection_stopped">屏幕捕获已结束或被系统回收。</string>
     <string name="screen_cast_audio_enabled">开启声音</string>
     <string name="screen_cast_floating_mode">悬浮模式</string>
     <string name="screen_cast_tab_computer">电脑投屏</string>

@@ -1,14 +1,18 @@
 package dev.arnv.bluke
 
+import android.Manifest
 import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -19,15 +23,18 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import dev.arnv.bluke.screencast.CastReceiverError
 import dev.arnv.bluke.screencast.PcCastFrameBus
 import dev.arnv.bluke.screencast.ScreenCastProtocol
@@ -49,6 +56,7 @@ import kotlinx.coroutines.launch
 data class ScreenCastRuntimeState(
     val isProjectionActive: Boolean = false,
     val isOverlayVisible: Boolean = false,
+    val overlayMode: String? = null,
     val isSenderListening: Boolean = false,
     val hasCastClient: Boolean = false,
     val isWebServiceRunning: Boolean = false,
@@ -66,31 +74,44 @@ object ScreenCastRuntime {
     }
 }
 
-/** Owns the authorized projection token and the optional placeholder overlay window. */
+/**
+ * Owns the authorized projection token, the web server and the floating overlay window.
+ * When the floating overlay is visible the service stays in the foreground so casting and audio
+ * continue while the activity is in the background.
+ */
 class ScreenCastForegroundService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var projection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
+    private var projectionStopping = false
+    private var sender: ScreenCastSender? = null
+    private var webServer: WebCastServer? = null
+    private var audioMicRequested = false
+
     private var overlayView: FrameLayout? = null
+    private var overlayLayoutParams: WindowManager.LayoutParams? = null
     private var overlaySurfaceView: SurfaceView? = null
     private var overlayStatus: TextView? = null
     private var overlaySurfaceCallbacks: SurfaceHolder.Callback? = null
-    private var overlayReceiver: ScreenCastReceiver? = null
-    private var overlayReceiverToken: Any? = null
+    private var overlayImageView: ImageView? = null
+    private var overlayMode: String? = null
     private var overlayHost: String? = null
     private var overlayPort: Int = ScreenCastProtocol.DEFAULT_PORT
     @Volatile
     private var overlayAudioEnabled: Boolean = true
+    private var overlayPreferredPortrait = true
+    private var overlayAspectRatio = 0f
+    private var overlayControlJson: String? = null
     private var overlayBaseWidthPx: Int = 0
     private var overlayBaseHeightPx: Int = 0
-    private var overlayWebMode = false
-    private var overlayPcMode = false
-    private var overlayPortrait = true
-    private var overlayWebImageView: ImageView? = null
-    private var overlayWebScope: CoroutineScope? = null
-    private var overlayWebFrameId: Long = 0
-    private var sender: ScreenCastSender? = null
-    private var webServer: WebCastServer? = null
+    private var overlayImageScope: CoroutineScope? = null
+    private var overlayImageFrameId: Long = 0
+    private var overlayReceiver: ScreenCastReceiver? = null
+    private var overlayReceiverToken: Any? = null
+    private var overlayReceiverRetries = 0
+    private var overlayPcReceiver: ScreenCastReceiver? = null
+    private var overlayPcReceiverToken: Any? = null
+    private var overlayPcReceiverRetries = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -104,22 +125,21 @@ class ScreenCastForegroundService : Service() {
         when (intent?.action) {
             ACTION_START_PROJECTION -> startProjection(intent)
             ACTION_STOP_PROJECTION -> {
+                val waitingOverlay = overlayMode == OVERLAY_MODE_MOBILE && overlayHost == null
                 stopProjection()
-                if (overlayView == null && webServer == null) stopSelf(startId)
+                if (waitingOverlay) removeOverlay()
+                cleanupIfIdle()
             }
-            ACTION_START_WEB -> startWebServer(intent)
-            ACTION_STOP_WEB -> {
-                stopWebServer()
-                if (projection == null && overlayView == null) stopSelf(startId)
-            }
+            ACTION_START_WEB -> startWebServerFromIntent(intent)
+            ACTION_STOP_WEB -> stopWebServer()
             ACTION_UPDATE_WEB_CONFIG -> updateWebConfig(intent)
             ACTION_UPDATE_AUDIO -> updateAudio(intent)
+            ACTION_UPDATE_PROJECTION_CONFIG -> updateProjectionConfig(intent)
             ACTION_SHOW_OVERLAY -> showOverlay(intent)
-            ACTION_HIDE_OVERLAY -> {
-                removeOverlay()
-                if (projection == null && webServer == null) stopSelf(startId)
+            ACTION_HIDE_OVERLAY -> closeOverlayAndStopAll()
+            else -> {
+                if (projection == null && webServer == null && overlayView == null) stopSelf(startId)
             }
-            else -> stopSelf(startId)
         }
         return START_NOT_STICKY
     }
@@ -127,11 +147,101 @@ class ScreenCastForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        stopProjection()
-        stopWebServer()
+        stopProjection(cleanup = false)
+        stopWebServer(removeWebOverlay = false, cleanup = false)
         removeOverlay()
+        ScreenCastRuntime.update {
+            it.copy(
+                isProjectionActive = false,
+                isSenderListening = false,
+                hasCastClient = false,
+                isWebServiceRunning = false,
+                hasWebClient = false,
+                isWebCasting = false,
+                isOverlayVisible = false,
+                overlayMode = null,
+            )
+        }
         super.onDestroy()
     }
+
+    // ---------------------------------------------------------------------------------------------
+    // Foreground service and permissions
+    // ---------------------------------------------------------------------------------------------
+
+    private fun foregroundTypes(
+        includeProjection: Boolean,
+        includeMicrophone: Boolean,
+        forceDataSync: Boolean = false,
+    ): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        var types = if (includeProjection) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        } else if (forceDataSync) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        }
+        if (
+            includeProjection &&
+            includeMicrophone &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        }
+        return types
+    }
+
+    private fun ensureForeground(
+        includeProjection: Boolean = projection != null,
+        includeMicrophone: Boolean = audioMicRequested,
+    ): Boolean {
+        val notification = buildNotification()
+        return try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                foregroundTypes(includeProjection, includeMicrophone),
+            )
+            true
+        } catch (firstError: RuntimeException) {
+            if (!includeProjection) {
+                try {
+                    ServiceCompat.startForeground(
+                        this,
+                        NOTIFICATION_ID,
+                        notification,
+                        foregroundTypes(includeProjection = false, includeMicrophone = false, forceDataSync = true),
+                    )
+                    return true
+                } catch (secondError: RuntimeException) {
+                    Log.e(TAG, "Unable to start data-sync foreground service", secondError)
+                }
+            }
+            Log.e(TAG, "Unable to start screen-casting foreground service", firstError)
+            ScreenCastRuntime.update {
+                it.copy(errorMessage = getString(R.string.screen_cast_service_permission_error))
+            }
+            false
+        }
+    }
+
+    private fun cleanupIfIdle() {
+        if (projection == null && webServer == null && overlayView == null) {
+            try {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } catch (_: Exception) {
+            }
+            stopSelf()
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Phone/tablet sender (MediaProjection)
+    // ---------------------------------------------------------------------------------------------
 
     private fun startProjection(intent: Intent) {
         if (projection != null) return
@@ -144,83 +254,97 @@ class ScreenCastForegroundService : Service() {
         }
         if (resultCode != Activity.RESULT_OK || resultData == null) {
             ScreenCastRuntime.update { it.copy(errorMessage = getString(R.string.screen_cast_capture_denied)) }
-            stopSelf()
+            cleanupIfIdle()
+            if (projection == null && webServer == null && overlayView == null) stopSelf()
             return
         }
 
         val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
         val audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false)
-        try {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                buildNotification(),
-                foregroundTypes(includeMicrophone = useMicrophone || audioEnabled),
-            )
-        } catch (error: SecurityException) {
-            Log.e(TAG, "Unable to start the screen-casting foreground service", error)
-            ScreenCastRuntime.update {
-                it.copy(errorMessage = getString(R.string.screen_cast_service_permission_error))
-            }
+        audioMicRequested = useMicrophone || audioEnabled
+        if (!ensureForeground(includeProjection = true, includeMicrophone = audioMicRequested)) {
             stopSelf()
             return
         }
 
         val manager = getSystemService(MediaProjectionManager::class.java)
         if (manager == null) {
-            ScreenCastRuntime.update { it.copy(errorMessage = getString(R.string.screen_cast_projection_unavailable)) }
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            failProjectionStart(getString(R.string.screen_cast_projection_unavailable))
             return
         }
-        try {
-            val activeProjection = manager.getMediaProjection(resultCode, resultData)
-            if (activeProjection == null) {
-                ScreenCastRuntime.update {
-                    it.copy(errorMessage = getString(R.string.screen_cast_projection_unavailable))
-                }
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
-                return
-            }
-            val callback = object : MediaProjection.Callback() {
-                override fun onStop() {
-                    val activeSender = sender
-                    sender = null
-                    activeSender?.stop()
-                    projection = null
-                    projectionCallback = null
-                    ScreenCastRuntime.update {
-                        it.copy(
-                            isProjectionActive = false,
-                            isSenderListening = false,
-                            hasCastClient = false,
-                        )
-                    }
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    if (overlayView == null && webServer == null) stopSelf()
-                }
-            }
-            activeProjection.registerCallback(callback, mainHandler)
-            projection = activeProjection
-            projectionCallback = callback
-            ScreenCastRuntime.update {
-                it.copy(
-                    isProjectionActive = true,
-                    isSenderListening = false,
-                    hasCastClient = false,
-                    errorMessage = null,
-                )
-            }
-            startSender(activeProjection, intent)
-        } catch (error: SecurityException) {
+        val activeProjection = try {
+            manager.getMediaProjection(resultCode, resultData)
+        } catch (error: RuntimeException) {
             Log.e(TAG, "MediaProjection authorization was rejected", error)
-            ScreenCastRuntime.update {
-                it.copy(errorMessage = getString(R.string.screen_cast_projection_unavailable))
-            }
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            null
         }
+        if (activeProjection == null) {
+            failProjectionStart(getString(R.string.screen_cast_projection_unavailable))
+            return
+        }
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (projection !== activeProjection) return
+                val activeSender = sender
+                sender = null
+                activeSender?.stop()
+                projection = null
+                projectionCallback = null
+                val projectedStoppedByUs = projectionStopping
+                projectionStopping = false
+                audioMicRequested = false
+                ScreenCastRuntime.update {
+                    it.copy(
+                        isProjectionActive = false,
+                        isSenderListening = false,
+                        hasCastClient = false,
+                        errorMessage = if (projectedStoppedByUs) it.errorMessage
+                        else getString(R.string.screen_cast_projection_stopped),
+                    )
+                }
+                if (!projectedStoppedByUs && overlayMode == OVERLAY_MODE_MOBILE && overlayHost == null) {
+                    removeOverlay()
+                }
+                cleanupIfIdle()
+            }
+        }
+        try {
+            activeProjection.registerCallback(callback, mainHandler)
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Unable to register MediaProjection callback", error)
+            try {
+                activeProjection.stop()
+            } catch (_: Exception) {
+            }
+            failProjectionStart(getString(R.string.screen_cast_projection_unavailable))
+            return
+        }
+        projection = activeProjection
+        projectionCallback = callback
+        projectionStopping = false
+        ScreenCastRuntime.update {
+            it.copy(
+                isProjectionActive = true,
+                isSenderListening = false,
+                hasCastClient = false,
+                errorMessage = null,
+            )
+        }
+        startSender(activeProjection, intent)
+    }
+
+    private fun failProjectionStart(message: String) {
+        audioMicRequested = false
+        ScreenCastRuntime.update {
+            it.copy(
+                isProjectionActive = false,
+                isSenderListening = false,
+                hasCastClient = false,
+                errorMessage = message,
+            )
+        }
+        cleanupIfIdle()
+        if (projection == null && webServer == null && overlayView == null) stopSelf()
     }
 
     private fun startSender(activeProjection: MediaProjection, intent: Intent) {
@@ -243,23 +367,34 @@ class ScreenCastForegroundService : Service() {
             listener = object : ScreenCastSender.Listener {
                 override fun onListening() {
                     mainHandler.post {
-                        if (sender == null) return@post
+                        if (sender === null || projection !== activeProjection) return@post
                         ScreenCastRuntime.update {
                             it.copy(isSenderListening = true, errorMessage = null)
+                        }
+                        if (overlayMode == OVERLAY_MODE_MOBILE && overlayHost == null) {
+                            updateOverlayStatus(getString(R.string.screen_cast_overlay_waiting))
                         }
                     }
                 }
 
                 override fun onClientConnected(connected: Boolean) {
                     mainHandler.post {
-                        if (sender == null) return@post
+                        if (sender === null || projection !== activeProjection) return@post
                         ScreenCastRuntime.update { it.copy(hasCastClient = connected) }
+                        if (overlayMode == OVERLAY_MODE_MOBILE && overlayHost == null) {
+                            updateOverlayStatus(
+                                getString(
+                                    if (connected) R.string.screen_cast_overlay_connected
+                                    else R.string.screen_cast_overlay_waiting,
+                                ),
+                            )
+                        }
                     }
                 }
 
                 override fun onError(message: String) {
                     mainHandler.post {
-                        if (sender == null) return@post
+                        if (sender === null || projection !== activeProjection) return@post
                         ScreenCastRuntime.update {
                             it.copy(
                                 errorMessage = message,
@@ -268,12 +403,14 @@ class ScreenCastForegroundService : Service() {
                             )
                         }
                         stopProjection()
+                        if (overlayMode == OVERLAY_MODE_MOBILE && overlayHost == null) removeOverlay()
+                        cleanupIfIdle()
                     }
                 }
 
                 override fun onAudioError(message: String) {
                     mainHandler.post {
-                        if (sender == null) return@post
+                        if (sender === null || projection !== activeProjection) return@post
                         ScreenCastRuntime.update { it.copy(errorMessage = message) }
                     }
                 }
@@ -283,46 +420,49 @@ class ScreenCastForegroundService : Service() {
         activeSender.start()
     }
 
+    private fun updateProjectionConfig(intent: Intent) {
+        val activeProjection = projection ?: return
+        val activeSender = sender
+        sender = null
+        activeSender?.stop()
+        ScreenCastRuntime.update { it.copy(isSenderListening = false, hasCastClient = false) }
+        startSender(activeProjection, intent)
+    }
+
     private fun updateAudio(intent: Intent) {
         val enabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false)
         val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
         overlayAudioEnabled = enabled
         overlayReceiver?.setAudioEnabled(enabled)
+        overlayPcReceiver?.setAudioEnabled(enabled)
         if (sender == null) return
+        audioMicRequested = enabled
         if (enabled) {
-            try {
-                ServiceCompat.startForeground(
-                    this,
-                    NOTIFICATION_ID,
-                    buildNotification(),
-                    foregroundTypes(includeMicrophone = true),
-                )
-            } catch (error: SecurityException) {
-                Log.w(TAG, "Unable to update foreground service type for audio", error)
-            }
+            ensureForeground(includeProjection = true, includeMicrophone = true)
         }
         sender?.updateAudio(enabled, useMicrophone)
     }
 
-    private fun foregroundTypes(includeMicrophone: Boolean): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
-        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        if (includeMicrophone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-        }
-        return types
-    }
-
-    private fun stopProjection() {
+    private fun stopProjection(cleanup: Boolean = true) {
         val activeSender = sender
         sender = null
         activeSender?.stop()
-        val activeProjection = projection ?: return
+        val activeProjection = projection
         val callback = projectionCallback
         projection = null
         projectionCallback = null
-        if (callback != null) activeProjection.unregisterCallback(callback)
-        activeProjection.stop()
+        if (activeProjection != null) {
+            projectionStopping = true
+            try {
+                if (callback != null) activeProjection.unregisterCallback(callback)
+                activeProjection.stop()
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Unable to stop MediaProjection", error)
+            } finally {
+                projectionStopping = false
+            }
+        }
+        audioMicRequested = false
         ScreenCastRuntime.update {
             it.copy(
                 isProjectionActive = false,
@@ -330,11 +470,14 @@ class ScreenCastForegroundService : Service() {
                 hasCastClient = false,
             )
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (cleanup) cleanupIfIdle()
     }
 
-    private fun startWebServer(intent: Intent) {
-        if (webServer != null) return
+    // ---------------------------------------------------------------------------------------------
+    // Web casting service
+    // ---------------------------------------------------------------------------------------------
+
+    private fun startWebServerFromIntent(intent: Intent) {
         val config = WebCastConfig(
             audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false),
             qualityIndex = intent.getIntExtra(EXTRA_QUALITY, 1),
@@ -343,6 +486,15 @@ class ScreenCastForegroundService : Service() {
         )
         val requestedPort = intent.getIntExtra(EXTRA_PORT, WebCastProtocol.DEFAULT_HTTPS_PORT)
         val port = requestedPort.takeIf { it in 1..65535 } ?: WebCastProtocol.DEFAULT_HTTPS_PORT
+        startWebServer(config, port)
+    }
+
+    private fun startWebServer(config: WebCastConfig, port: Int): Boolean {
+        if (webServer != null) return true
+        if (!ensureForeground(includeProjection = projection != null, includeMicrophone = audioMicRequested)) {
+            if (overlayView == null) stopSelf()
+            return false
+        }
         val server = WebCastServer(
             context = applicationContext,
             port = port,
@@ -395,55 +547,58 @@ class ScreenCastForegroundService : Service() {
                             )
                         }
                         stopWebServer()
-                        if (projection == null && overlayView == null) stopSelf()
+                        cleanupIfIdle()
                     }
                 }
             },
         )
         webServer = server
         server.start()
+        return true
     }
 
     private fun updateWebConfig(intent: Intent) {
-        val portrait = intent.getBooleanExtra(EXTRA_PORTRAIT, overlayPortrait)
+        val portrait = intent.getBooleanExtra(EXTRA_PORTRAIT, overlayPreferredPortrait)
+        val audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false)
         val config = WebCastConfig(
-            audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false),
+            audioEnabled = audioEnabled,
             qualityIndex = intent.getIntExtra(EXTRA_QUALITY, 1),
             frameRateIndex = intent.getIntExtra(EXTRA_FRAME_RATE, 1),
             portrait = portrait,
         )
         webServer?.updateConfig(config)
-        if (overlayWebMode && overlayPortrait != portrait) {
-            overlayPortrait = portrait
-            overlayBaseWidthPx = dpToPx(if (portrait) 170 else 280)
-            overlayBaseHeightPx = dpToPx(if (portrait) 290 else 166)
-            val container = overlayView
-            if (container != null) {
-                val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-                try {
-                    windowManager.updateViewLayout(
-                        container,
-                        buildOverlayLayoutParams(overlayBaseWidthPx, overlayBaseHeightPx),
-                    )
-                } catch (error: Exception) {
-                    Log.w(TAG, "Unable to resize web overlay", error)
-                }
+        if (intent.hasExtra(EXTRA_AUDIO_ENABLED)) {
+            overlayAudioEnabled = audioEnabled
+            overlayReceiver?.setAudioEnabled(audioEnabled)
+            overlayPcReceiver?.setAudioEnabled(audioEnabled)
+        }
+        val controlJson = intent.getStringExtra(EXTRA_OVERLAY_CONTROL_JSON)
+        if (!controlJson.isNullOrBlank()) {
+            overlayControlJson = controlJson
+            overlayPcReceiver?.sendControl(controlJson)
+        }
+        if (overlayMode != null && overlayPreferredPortrait != portrait) {
+            overlayPreferredPortrait = portrait
+            if (overlayMode == OVERLAY_MODE_WEB || overlayMode == OVERLAY_MODE_PC) {
+                overlayAspectRatio = 0f
+                applyOverlayPreferredSize(portrait)
             }
         }
     }
 
-    private fun stopWebServer() {
+    private fun stopWebServer(removeWebOverlay: Boolean = true, cleanup: Boolean = true) {
         val server = webServer
         webServer = null
         server?.stop()
-        if (overlayWebMode) removeOverlay()
+        if (removeWebOverlay && overlayMode == OVERLAY_MODE_WEB) removeOverlay()
         ScreenCastRuntime.update {
             it.copy(isWebServiceRunning = false, hasWebClient = false, isWebCasting = false)
         }
+        if (cleanup) cleanupIfIdle()
     }
 
     private fun refreshWebOverlayStatus() {
-        if (!overlayWebMode || overlayPcMode) return
+        if (overlayMode != OVERLAY_MODE_WEB) return
         val state = ScreenCastRuntime.state.value
         val text = when {
             state.isWebCasting -> getString(R.string.screen_cast_overlay_connected)
@@ -453,31 +608,9 @@ class ScreenCastForegroundService : Service() {
         updateOverlayStatus(text)
     }
 
-    private fun startImageOverlayCollector() {
-        overlayWebScope?.cancel()
-        overlayWebFrameId = 0
-        val bus = if (overlayPcMode) PcCastFrameBus else WebCastFrameBus
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-        overlayWebScope = scope
-        scope.launch {
-            bus.frame.collect { frame ->
-                if ((!overlayWebMode && !overlayPcMode) || overlayView == null) return@collect
-                if (frame == null) {
-                    if (overlayWebFrameId != 0L) {
-                        overlayWebFrameId = 0
-                        overlayWebImageView?.setImageBitmap(null)
-                        updateOverlayStatus(getString(R.string.screen_cast_overlay_disconnected))
-                    }
-                    return@collect
-                }
-                if (frame.id != overlayWebFrameId) {
-                    overlayWebFrameId = frame.id
-                    overlayWebImageView?.setImageBitmap(frame.bitmap)
-                    updateOverlayStatus(getString(R.string.screen_cast_overlay_connected))
-                }
-            }
-        }
-    }
+    // ---------------------------------------------------------------------------------------------
+    // Floating overlay
+    // ---------------------------------------------------------------------------------------------
 
     private fun showOverlay(intent: Intent?) {
         if (overlayView != null) return
@@ -485,7 +618,8 @@ class ScreenCastForegroundService : Service() {
             ScreenCastRuntime.update {
                 it.copy(errorMessage = getString(R.string.screen_cast_overlay_permission_required))
             }
-            stopSelf()
+            cleanupIfIdle()
+            if (projection == null && webServer == null) stopSelf()
             return
         }
 
@@ -495,26 +629,55 @@ class ScreenCastForegroundService : Service() {
             ?: ScreenCastProtocol.DEFAULT_PORT
         overlayPort = requestedPort.takeIf { it in 1..65535 } ?: ScreenCastProtocol.DEFAULT_PORT
         overlayAudioEnabled = intent?.getBooleanExtra(EXTRA_OVERLAY_AUDIO_ENABLED, true) ?: true
-        val startPortrait = intent?.getBooleanExtra(EXTRA_OVERLAY_PORTRAIT, true) ?: true
+        overlayPreferredPortrait = intent?.getBooleanExtra(EXTRA_OVERLAY_PORTRAIT, true) ?: true
+        overlayControlJson = intent?.getStringExtra(EXTRA_OVERLAY_CONTROL_JSON)
         val webMode = intent?.getBooleanExtra(EXTRA_OVERLAY_WEB, false) ?: false
         val pcMode = intent?.getBooleanExtra(EXTRA_OVERLAY_PC, false) ?: false
-        overlayWebMode = webMode
-        overlayPcMode = pcMode
-        overlayPortrait = startPortrait
+        overlayMode = when {
+            webMode -> OVERLAY_MODE_WEB
+            pcMode -> OVERLAY_MODE_PC
+            else -> OVERLAY_MODE_MOBILE
+        }
+        overlayAspectRatio = 0f
+        overlayReceiverRetries = 0
+        overlayPcReceiverRetries = 0
 
-        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        if (webMode && webServer == null) {
+            val config = WebCastConfig(
+                audioEnabled = overlayAudioEnabled,
+                qualityIndex = intent?.getIntExtra(EXTRA_QUALITY, 1) ?: 1,
+                frameRateIndex = intent?.getIntExtra(EXTRA_FRAME_RATE, 1) ?: 1,
+                portrait = overlayPreferredPortrait,
+            )
+            if (!startWebServer(config, WebCastProtocol.DEFAULT_HTTPS_PORT)) {
+                overlayMode = null
+                return
+            }
+        }
+        if (!ensureForeground(
+                includeProjection = projection != null,
+                includeMicrophone = projection != null && audioMicRequested,
+            )
+        ) {
+            overlayMode = null
+            if (webMode) stopWebServer(removeWebOverlay = false, cleanup = false)
+            cleanupIfIdle()
+            if (projection == null && webServer == null) stopSelf()
+            return
+        }
+
         val container = FrameLayout(this).apply {
             background = GradientDrawable().apply {
-                setColor(android.graphics.Color.rgb(8, 9, 12))
+                setColor(Color.rgb(8, 9, 12))
                 cornerRadius = 28f
-                setStroke(1, android.graphics.Color.rgb(90, 95, 110))
+                setStroke(1, Color.rgb(90, 95, 110))
             }
             clipToOutline = true
         }
         if (webMode || pcMode) {
             val image = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
-                setBackgroundColor(android.graphics.Color.BLACK)
+                setBackgroundColor(Color.BLACK)
             }
             container.addView(
                 image,
@@ -523,7 +686,7 @@ class ScreenCastForegroundService : Service() {
                     FrameLayout.LayoutParams.MATCH_PARENT,
                 ),
             )
-            overlayWebImageView = image
+            overlayImageView = image
             overlaySurfaceView = null
             overlaySurfaceCallbacks = null
         } else {
@@ -538,6 +701,7 @@ class ScreenCastForegroundService : Service() {
             val callbacks = object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
                     if (overlayHost != null) {
+                        overlayReceiverRetries = 0
                         startOverlayReceiver(holder.surface)
                     } else {
                         updateOverlayStatus(getString(R.string.screen_cast_overlay_waiting))
@@ -554,59 +718,299 @@ class ScreenCastForegroundService : Service() {
             overlaySurfaceView = view
             overlaySurfaceCallbacks = callbacks
         }
+
+        val controls = FrameLayout(this)
+        container.addView(
+            controls,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP,
+            ),
+        )
+        val backButton = createOverlayButton(getString(R.string.screen_cast_overlay_back)) {
+            bringAppToFront()
+        }
+        controls.addView(
+            backButton,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.START,
+            ).apply {
+                topMargin = dpToPx(6)
+                leftMargin = dpToPx(6)
+            },
+        )
+        val closeButton = createOverlayButton(getString(R.string.screen_cast_overlay_close)) {
+            closeOverlayAndStopAll()
+        }
+        controls.addView(
+            closeButton,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.END,
+            ).apply {
+                topMargin = dpToPx(6)
+                rightMargin = dpToPx(6)
+            },
+        )
+
         val status = TextView(this).apply {
-            setTextColor(android.graphics.Color.WHITE)
+            setTextColor(Color.WHITE)
             textSize = 12f
             gravity = Gravity.CENTER
             setPadding(20, 8, 20, 8)
             background = GradientDrawable().apply {
-                setColor(android.graphics.Color.argb(190, 20, 22, 28))
+                setColor(Color.argb(190, 20, 22, 28))
                 cornerRadius = 20f
             }
-            setOnClickListener { removeOverlay() }
         }
         container.addView(
             status,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-            ).apply { bottomMargin = dpToPx(8) },
+                Gravity.BOTTOM or Gravity.START,
+            ).apply {
+                bottomMargin = dpToPx(8)
+                leftMargin = dpToPx(8)
+            },
         )
 
-        overlayBaseWidthPx = dpToPx(if (startPortrait) 170 else 280)
-        overlayBaseHeightPx = dpToPx(if (startPortrait) 290 else 166)
+        val resizeHandle = TextView(this).apply {
+            text = "⤡"
+            contentDescription = getString(R.string.screen_cast_overlay_resize)
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setPadding(dpToPx(8), dpToPx(4), dpToPx(8), dpToPx(4))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(170, 20, 22, 28))
+                cornerRadius = 14f
+            }
+            setOnTouchListener(createOverlayResizeListener())
+        }
+        container.addView(
+            resizeHandle,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.END,
+            ).apply {
+                bottomMargin = dpToPx(6)
+                rightMargin = dpToPx(6)
+            },
+        )
 
-        val layoutParams = buildOverlayLayoutParams(overlayBaseWidthPx, overlayBaseHeightPx)
+        container.setOnTouchListener(createOverlayDragListener())
+
+        overlayBaseWidthPx = if (overlayPreferredPortrait) dpToPx(162) else dpToPx(280)
+        overlayBaseHeightPx = if (overlayPreferredPortrait) dpToPx(288) else dpToPx(158)
+        fitOverlaySizeToScreen()
+        val layoutParams = buildInitialOverlayLayoutParams(overlayBaseWidthPx, overlayBaseHeightPx)
+        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         try {
             windowManager.addView(container, layoutParams)
             overlayView = container
+            overlayLayoutParams = layoutParams
             overlayStatus = status
             if (webMode || pcMode) {
                 if (webMode) {
                     refreshWebOverlayStatus()
+                } else if (overlayHost != null) {
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_connecting))
+                    startOverlayPcReceiver()
                 } else {
-                    updateOverlayStatus(getString(R.string.screen_cast_status_connecting))
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_waiting))
                 }
                 startImageOverlayCollector()
-            } else if (overlayHost == null) {
+            } else if (overlayHost != null) {
+                updateOverlayStatus(getString(R.string.screen_cast_overlay_connecting))
+            } else {
                 updateOverlayStatus(getString(R.string.screen_cast_overlay_waiting))
             }
-            ScreenCastRuntime.update { it.copy(isOverlayVisible = true, errorMessage = null) }
-        } catch (error: SecurityException) {
-            Log.e(TAG, "Unable to display the screen-casting overlay", error)
-            val callbacks = overlaySurfaceCallbacks
-            val surface = overlaySurfaceView
-            if (surface != null && callbacks != null) surface.holder.removeCallback(callbacks)
-            overlaySurfaceView = null
-            overlaySurfaceCallbacks = null
-            overlayWebImageView = null
-            overlayWebMode = false
-            overlayPcMode = false
             ScreenCastRuntime.update {
-                it.copy(errorMessage = getString(R.string.screen_cast_overlay_permission_required))
+                it.copy(isOverlayVisible = true, overlayMode = overlayMode, errorMessage = null)
             }
-            stopSelf()
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Unable to display the screen-casting overlay", error)
+            cleanupOverlayViews()
+            overlayMode = null
+            if (webMode) stopWebServer(removeWebOverlay = false, cleanup = false)
+            ScreenCastRuntime.update {
+                it.copy(
+                    isOverlayVisible = false,
+                    overlayMode = null,
+                    errorMessage = getString(R.string.screen_cast_overlay_permission_required),
+                )
+            }
+            cleanupIfIdle()
+            if (projection == null && webServer == null) stopSelf()
+        }
+    }
+
+    private fun createOverlayButton(label: String, onClick: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setPadding(dpToPx(10), dpToPx(6), dpToPx(10), dpToPx(6))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(190, 20, 22, 28))
+                cornerRadius = 16f
+            }
+            isClickable = true
+            isFocusable = false
+            setOnClickListener { onClick() }
+        }
+
+    private fun createOverlayDragListener(): View.OnTouchListener {
+        var startRawX = 0f
+        var startRawY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+        return View.OnTouchListener { _, event ->
+            val params = overlayLayoutParams
+            if (params == null || overlayView == null) {
+                return@OnTouchListener false
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawX = event.rawX
+                    startRawY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    dragging = true
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (dragging) {
+                        updateOverlayPosition(
+                            startX + (event.rawX - startRawX).toInt(),
+                            startY + (event.rawY - startRawY).toInt(),
+                        )
+                    }
+                    dragging
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    dragging = false
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun createOverlayResizeListener(): View.OnTouchListener {
+        var startRawX = 0f
+        var startRawY = 0f
+        var startWidth = 0
+        var startHeight = 0
+        var resizing = false
+        return View.OnTouchListener { _, event ->
+            if (overlayView == null) return@OnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startRawX = event.rawX
+                    startRawY = event.rawY
+                    startWidth = overlayBaseWidthPx
+                    startHeight = overlayBaseHeightPx
+                    resizing = true
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (resizing) {
+                        val delta = ((event.rawX - startRawX) + (event.rawY - startRawY)) / 2f
+                        val ratio = if (overlayAspectRatio > 0f) {
+                            overlayAspectRatio
+                        } else {
+                            startWidth.toFloat() / startHeight.coerceAtLeast(1)
+                        }
+                        val minWidth = dpToPx(96)
+                        var newWidth = (startWidth + delta).toInt().coerceAtLeast(minWidth)
+                        var newHeight = (newWidth / ratio).toInt().coerceAtLeast(dpToPx(80))
+                        val bounds = screenBounds()
+                        val margin = dpToPx(8)
+                        val maxWidth = (bounds.width() - margin * 2).coerceAtLeast(minWidth)
+                        val maxHeight = (bounds.height() - margin * 2).coerceAtLeast(dpToPx(80))
+                        if (newWidth > maxWidth) {
+                            newWidth = maxWidth
+                            newHeight = (newWidth / ratio).toInt().coerceAtLeast(dpToPx(80))
+                        }
+                        if (newHeight > maxHeight) {
+                            newHeight = maxHeight
+                            newWidth = (newHeight * ratio).toInt().coerceAtLeast(minWidth)
+                        }
+                        overlayAspectRatio = ratio
+                        overlayBaseWidthPx = newWidth
+                        overlayBaseHeightPx = newHeight
+                        updateOverlayLayout()
+                    }
+                    resizing
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    resizing = false
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun bringAppToFront() {
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                ),
+            )
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to bring the app to the front", error)
+        }
+    }
+
+    private fun closeOverlayAndStopAll() {
+        stopOverlayReceiver()
+        stopOverlayPcReceiver()
+        val wasPcOverlay = overlayMode == OVERLAY_MODE_PC
+        removeOverlay()
+        if (wasPcOverlay) PcCastFrameBus.clear()
+        stopProjection(cleanup = false)
+        stopWebServer(removeWebOverlay = false, cleanup = false)
+        cleanupIfIdle()
+        if (projection == null && webServer == null && overlayView == null) stopSelf()
+    }
+
+    private fun startImageOverlayCollector() {
+        overlayImageScope?.cancel()
+        overlayImageFrameId = 0
+        val bus = if (overlayMode == OVERLAY_MODE_PC) PcCastFrameBus else WebCastFrameBus
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        overlayImageScope = scope
+        scope.launch {
+            bus.frame.collect { frame ->
+                if (overlayMode != OVERLAY_MODE_WEB && overlayMode != OVERLAY_MODE_PC) return@collect
+                if (overlayView == null) return@collect
+                if (frame == null) {
+                    if (overlayImageFrameId != 0L) {
+                        overlayImageFrameId = 0
+                        overlayImageView?.setImageBitmap(null)
+                        updateOverlayStatus(getString(R.string.screen_cast_overlay_disconnected))
+                    }
+                    return@collect
+                }
+                if (frame.id != overlayImageFrameId) {
+                    overlayImageFrameId = frame.id
+                    overlayImageView?.setImageBitmap(frame.bitmap)
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_connected))
+                }
+            }
         }
     }
 
@@ -629,8 +1033,9 @@ class ScreenCastForegroundService : Service() {
 
                 override fun onStreamStarted(width: Int, height: Int, orientation: Int) {
                     if (overlayReceiverToken !== token) return
+                    overlayReceiverRetries = 0
                     updateOverlayStatus(getString(R.string.screen_cast_overlay_connected))
-                    resizeOverlayToAspect(width, height)
+                    resizeOverlayToVideoAspect(width, height)
                 }
 
                 override fun onStopped(error: CastReceiverError?) {
@@ -638,6 +1043,30 @@ class ScreenCastForegroundService : Service() {
                     overlayReceiver = null
                     overlayReceiverToken = null
                     updateOverlayStatus(getString(R.string.screen_cast_overlay_disconnected))
+                    if (
+                        (error == CastReceiverError.STREAM_TIMEOUT || error == CastReceiverError.DISCONNECTED) &&
+                        overlayReceiverRetries < MAX_OVERLAY_RECONNECT &&
+                        overlayMode == OVERLAY_MODE_MOBILE &&
+                        overlayView != null
+                    ) {
+                        overlayReceiverRetries += 1
+                        val retryToken = Any()
+                        overlayReceiverToken = retryToken
+                        mainHandler.postDelayed({
+                            if (
+                                overlayReceiverToken !== retryToken ||
+                                overlayMode != OVERLAY_MODE_MOBILE ||
+                                overlayView == null
+                            ) return@postDelayed
+                            overlayReceiverToken = null
+                            val retrySurface = overlaySurfaceView?.holder?.surface
+                            if (retrySurface != null && retrySurface.isValid) {
+                                startOverlayReceiver(retrySurface)
+                            } else {
+                                updateOverlayStatus(getString(R.string.screen_cast_overlay_disconnected))
+                            }
+                        }, OVERLAY_RECONNECT_DELAY_MS)
+                    }
                 }
             },
         )
@@ -652,44 +1081,177 @@ class ScreenCastForegroundService : Service() {
         receiver?.stop()
     }
 
+    private fun startOverlayPcReceiver() {
+        val host = overlayHost ?: return
+        stopOverlayPcReceiver()
+        val token = Any()
+        overlayPcReceiverToken = token
+        updateOverlayStatus(getString(R.string.screen_cast_overlay_connecting))
+        val receiver = ScreenCastReceiver(
+            host = host,
+            port = overlayPort,
+            surface = null,
+            audioEnabled = overlayAudioEnabled,
+            imageFrameBus = PcCastFrameBus,
+            initialControlJson = overlayControlJson,
+            listener = object : ScreenCastReceiver.Listener {
+                override fun onConnecting() {
+                    if (overlayPcReceiverToken !== token) return
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_connecting))
+                }
+
+                override fun onStreamStarted(width: Int, height: Int, orientation: Int) {
+                    if (overlayPcReceiverToken !== token) return
+                    overlayPcReceiverRetries = 0
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_connected))
+                }
+
+                override fun onStopped(error: CastReceiverError?) {
+                    if (overlayPcReceiverToken !== token) return
+                    overlayPcReceiver = null
+                    overlayPcReceiverToken = null
+                    PcCastFrameBus.clear()
+                    updateOverlayStatus(getString(R.string.screen_cast_overlay_disconnected))
+                    if (
+                        (error == CastReceiverError.STREAM_TIMEOUT || error == CastReceiverError.DISCONNECTED) &&
+                        overlayPcReceiverRetries < MAX_OVERLAY_RECONNECT &&
+                        overlayMode == OVERLAY_MODE_PC &&
+                        overlayView != null
+                    ) {
+                        overlayPcReceiverRetries += 1
+                        val retryToken = Any()
+                        overlayPcReceiverToken = retryToken
+                        mainHandler.postDelayed({
+                            if (
+                                overlayPcReceiverToken !== retryToken ||
+                                overlayMode != OVERLAY_MODE_PC ||
+                                overlayView == null
+                            ) return@postDelayed
+                            overlayPcReceiverToken = null
+                            startOverlayPcReceiver()
+                        }, OVERLAY_RECONNECT_DELAY_MS)
+                    }
+                }
+            },
+        )
+        overlayPcReceiver = receiver
+        receiver.start()
+    }
+
+    private fun stopOverlayPcReceiver() {
+        overlayPcReceiverToken = null
+        val receiver = overlayPcReceiver
+        overlayPcReceiver = null
+        receiver?.stop()
+    }
+
     private fun updateOverlayStatus(text: String) {
         overlayStatus?.text = text
     }
 
-    private fun resizeOverlayToAspect(width: Int, height: Int) {
+    private fun resizeOverlayToVideoAspect(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
-        if (height >= width) {
-            overlayBaseHeightPx = dpToPx(300)
-            overlayBaseWidthPx = (overlayBaseHeightPx.toFloat() * width / height).toInt().coerceAtLeast(dpToPx(120))
-        } else {
-            overlayBaseWidthPx = dpToPx(300)
-            overlayBaseHeightPx = (overlayBaseWidthPx.toFloat() * height / width).toInt().coerceAtLeast(dpToPx(120))
+        overlayAspectRatio = width.toFloat() / height.toFloat()
+        val longEdge = dpToPx(300)
+        val isPortrait = height >= width
+        val targetWidth = if (isPortrait) (longEdge * width / height).toInt() else longEdge
+        val targetHeight = if (isPortrait) longEdge else (longEdge * height / width).toInt()
+        overlayBaseWidthPx = targetWidth.coerceAtLeast(dpToPx(96))
+        overlayBaseHeightPx = targetHeight.coerceAtLeast(dpToPx(80))
+        fitOverlaySizeToScreen()
+        updateOverlayLayout()
+    }
+
+    private fun applyOverlayPreferredSize(portrait: Boolean) {
+        val longEdge = dpToPx(if (portrait) 288 else 280)
+        val aspect = if (portrait) 9f / 16f else 16f / 9f
+        val targetWidth = if (portrait) (longEdge * aspect).toInt() else longEdge
+        val targetHeight = if (portrait) longEdge else (longEdge / aspect).toInt()
+        overlayBaseWidthPx = targetWidth.coerceAtLeast(dpToPx(96))
+        overlayBaseHeightPx = targetHeight.coerceAtLeast(dpToPx(80))
+        fitOverlaySizeToScreen()
+        updateOverlayLayout()
+    }
+
+    private fun fitOverlaySizeToScreen() {
+        val bounds = screenBounds()
+        val margin = dpToPx(8)
+        val maxWidth = (bounds.width() - margin * 2).coerceAtLeast(dpToPx(96))
+        val maxHeight = (bounds.height() - margin * 2).coerceAtLeast(dpToPx(80))
+        if (overlayBaseWidthPx > maxWidth || overlayBaseHeightPx > maxHeight) {
+            val scale = minOf(
+                maxWidth.toFloat() / overlayBaseWidthPx.coerceAtLeast(1),
+                maxHeight.toFloat() / overlayBaseHeightPx.coerceAtLeast(1),
+            )
+            overlayBaseWidthPx = (overlayBaseWidthPx * scale).toInt().coerceAtLeast(dpToPx(96))
+            overlayBaseHeightPx = (overlayBaseHeightPx * scale).toInt().coerceAtLeast(dpToPx(80))
         }
+    }
+
+    private fun updateOverlayLayout() {
         val container = overlayView ?: return
+        val params = overlayLayoutParams ?: return
+        fitOverlaySizeToScreen()
+        params.width = overlayBaseWidthPx
+        params.height = overlayBaseHeightPx
+        clampOverlayPosition(params)
         val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         try {
-            windowManager.updateViewLayout(container, buildOverlayLayoutParams(overlayBaseWidthPx, overlayBaseHeightPx))
+            windowManager.updateViewLayout(container, params)
         } catch (error: Exception) {
-            Log.w(TAG, "Unable to resize overlay", error)
+            Log.w(TAG, "Unable to update overlay layout", error)
+        }
+    }
+
+    private fun updateOverlayPosition(x: Int, y: Int) {
+        val container = overlayView ?: return
+        val params = overlayLayoutParams ?: return
+        params.x = x
+        params.y = y
+        clampOverlayPosition(params)
+        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        try {
+            windowManager.updateViewLayout(container, params)
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to move overlay", error)
+        }
+    }
+
+    private fun clampOverlayPosition(params: WindowManager.LayoutParams) {
+        val bounds = screenBounds()
+        val maxX = (bounds.width() - params.width).coerceAtLeast(0)
+        val maxY = (bounds.height() - params.height).coerceAtLeast(0)
+        params.x = params.x.coerceIn(0, maxX)
+        params.y = params.y.coerceIn(0, maxY)
+    }
+
+    private fun screenBounds(): Rect {
+        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            windowManager.currentWindowMetrics.bounds
+        } else {
+            val metrics = resources.displayMetrics
+            Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        val preview = overlayView ?: return
-        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        try {
-            windowManager.updateViewLayout(preview, buildOverlayLayoutParams(overlayBaseWidthPx, overlayBaseHeightPx))
-        } catch (error: Exception) {
-            Log.w(TAG, "Unable to update overlay position", error)
+        if (overlayView == null) return
+        if (overlayMode == OVERLAY_MODE_WEB || overlayMode == OVERLAY_MODE_PC) {
+            overlayAspectRatio = 0f
+            applyOverlayPreferredSize(overlayPreferredPortrait)
+        } else {
+            fitOverlaySizeToScreen()
+            updateOverlayLayout()
         }
     }
 
-    /** Places the floating preview below the status bar and notch, and inside side cutouts. */
-    private fun buildOverlayLayoutParams(width: Int, height: Int): WindowManager.LayoutParams {
+    /** Places the floating preview inside the safe screen bounds, below the status bar and notch. */
+    private fun buildInitialOverlayLayoutParams(width: Int, height: Int): WindowManager.LayoutParams {
         val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         val density = resources.displayMetrics.density
-        val margin = (16f * density).toInt().coerceAtLeast(1)
+        val margin = (12f * density).toInt().coerceAtLeast(1)
         var topInset = 0
         var rightInset = 0
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -708,6 +1270,8 @@ class ScreenCastForegroundService : Service() {
                 (24f * density).toInt()
             }
         }
+        val bounds = screenBounds()
+        val initialX = (bounds.width() - width - rightInset - margin).coerceAtLeast(0)
         return WindowManager.LayoutParams(
             width,
             height,
@@ -715,42 +1279,53 @@ class ScreenCastForegroundService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = rightInset + margin
-            y = topInset + margin
+            gravity = Gravity.TOP or Gravity.START
+            x = initialX
+            y = (topInset + margin).coerceAtLeast(0)
         }
     }
 
     private fun dpToPx(dp: Int): Int =
         (dp * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
-    private fun removeOverlay() {
-        stopOverlayReceiver()
-        overlayWebScope?.cancel()
-        overlayWebScope = null
-        overlayWebFrameId = 0
-        val preview = overlayView
-        overlayWebImageView = null
-        overlayWebMode = false
-        overlayPcMode = false
-        if (preview == null) return
-        overlayView = null
-        overlayStatus = null
+    private fun cleanupOverlayViews() {
         val surfaceView = overlaySurfaceView
-        overlaySurfaceView = null
         val callbacks = overlaySurfaceCallbacks
-        overlaySurfaceCallbacks = null
         if (surfaceView != null && callbacks != null) {
             surfaceView.holder.removeCallback(callbacks)
         }
+        overlaySurfaceView = null
+        overlaySurfaceCallbacks = null
+        overlayImageView = null
+    }
+
+    private fun removeOverlay() {
+        val wasPcOverlay = overlayMode == OVERLAY_MODE_PC
+        stopOverlayReceiver()
+        stopOverlayPcReceiver()
+        if (wasPcOverlay) PcCastFrameBus.clear()
+        overlayImageScope?.cancel()
+        overlayImageScope = null
+        overlayImageFrameId = 0
+        val preview = overlayView
+        overlayView = null
+        overlayStatus = null
+        overlayLayoutParams = null
+        overlayMode = null
+        overlayAspectRatio = 0f
+        overlayBaseWidthPx = 0
+        overlayBaseHeightPx = 0
+        cleanupOverlayViews()
         overlayHost = null
-        val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        try {
-            windowManager.removeView(preview)
-        } catch (error: Exception) {
-            Log.w(TAG, "Unable to remove overlay", error)
+        if (preview != null) {
+            val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+            try {
+                windowManager.removeView(preview)
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to remove overlay", error)
+            }
         }
-        ScreenCastRuntime.update { it.copy(isOverlayVisible = false) }
+        ScreenCastRuntime.update { it.copy(isOverlayVisible = false, overlayMode = null) }
     }
 
     private fun buildNotification() = NotificationCompat.Builder(this, CHANNEL_ID)
@@ -776,6 +1351,7 @@ class ScreenCastForegroundService : Service() {
         const val ACTION_STOP_WEB = "dev.arnv.bluke.action.STOP_WEB_CAST"
         const val ACTION_UPDATE_WEB_CONFIG = "dev.arnv.bluke.action.UPDATE_WEB_CAST_CONFIG"
         const val ACTION_UPDATE_AUDIO = "dev.arnv.bluke.action.UPDATE_SCREEN_AUDIO"
+        const val ACTION_UPDATE_PROJECTION_CONFIG = "dev.arnv.bluke.action.UPDATE_SCREEN_PROJECTION_CONFIG"
         const val ACTION_SHOW_OVERLAY = "dev.arnv.bluke.action.SHOW_SCREEN_OVERLAY"
         const val ACTION_HIDE_OVERLAY = "dev.arnv.bluke.action.HIDE_SCREEN_OVERLAY"
         const val EXTRA_RESULT_CODE = "projection_result_code"
@@ -792,9 +1368,16 @@ class ScreenCastForegroundService : Service() {
         const val EXTRA_OVERLAY_AUDIO_ENABLED = "overlay_audio_enabled"
         const val EXTRA_OVERLAY_WEB = "overlay_web"
         const val EXTRA_OVERLAY_PC = "overlay_pc"
+        const val EXTRA_OVERLAY_CONTROL_JSON = "overlay_control_json"
+
+        const val OVERLAY_MODE_MOBILE = "mobile"
+        const val OVERLAY_MODE_WEB = "web"
+        const val OVERLAY_MODE_PC = "pc"
 
         private const val CHANNEL_ID = "screen_cast"
         private const val NOTIFICATION_ID = 42
         private const val TAG = "ScreenCastService"
+        private const val MAX_OVERLAY_RECONNECT = 2
+        private const val OVERLAY_RECONNECT_DELAY_MS = 1_000L
     }
 }
