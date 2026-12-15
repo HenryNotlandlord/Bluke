@@ -177,7 +177,8 @@ internal fun legacyKeyboardCustomizationMigration(legacyNames: Set<String>): Key
     return KeyboardCustomizationMigration(
         selectedGeometry = KeyboardGeometry.COMPACT_75,
         selectedTheme = BuiltinKeyboardTheme.OBLIVION,
-        geometryNames = legacyTypes.mapTo(mutableSetOf()) { KeyboardGeometry.fromLegacy(it).name },
+        geometryNames = legacyTypes.mapTo(mutableSetOf()) { KeyboardGeometry.fromLegacy(it).name } +
+            KeyboardGeometry.FULL_108.name,
         themeIds = legacyTypes.mapTo(mutableSetOf()) { BuiltinKeyboardTheme.fromLegacy(it).id },
     )
 }

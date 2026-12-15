@@ -636,6 +636,22 @@ internal fun mechvibesKeyCodeForEventCode(eventCode: String): Int? {
             "ArrowDown" -> 0x51
             "ArrowUp" -> 0x52
             "NumLock" -> 0x53
+            "NumpadDivide" -> 0x54
+            "NumpadMultiply" -> 0x55
+            "NumpadSubtract" -> 0x56
+            "NumpadAdd" -> 0x57
+            "NumpadEnter" -> 0x58
+            "Numpad1" -> 0x59
+            "Numpad2" -> 0x5A
+            "Numpad3" -> 0x5B
+            "Numpad4" -> 0x5C
+            "Numpad5" -> 0x5D
+            "Numpad6" -> 0x5E
+            "Numpad7" -> 0x5F
+            "Numpad8" -> 0x60
+            "Numpad9" -> 0x61
+            "Numpad0" -> 0x62
+            "NumpadDecimal" -> 0x63
             "ControlLeft" -> 0xE0
             "ShiftLeft" -> 0xE1
             "AltLeft" -> 0xE2
@@ -691,6 +707,22 @@ internal fun mechvibesKeyCodeForHid(hidCode: Int): Int? = when (hidCode) {
     0x51 -> 57424
     0x52 -> 57416
     0x53 -> 69
+    0x54 -> 98
+    0x55 -> 55
+    0x56 -> 74
+    0x57 -> 78
+    0x58 -> 96
+    0x59 -> 79
+    0x5a -> 80
+    0x5b -> 81
+    0x5c -> 75
+    0x5d -> 76
+    0x5e -> 77
+    0x5f -> 71
+    0x60 -> 72
+    0x61 -> 73
+    0x62 -> 82
+    0x63 -> 83
     0xe0 -> 29
     0xe1 -> 42
     0xe2 -> 56

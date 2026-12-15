@@ -23,7 +23,7 @@ enum class KeyboardLayoutType(val displayName: String) {
 
 enum class KeyboardGeometry(
     val displayName: String,
-    internal val legacySource: KeyboardLayoutType,
+    internal val legacySource: KeyboardLayoutType?,
 ) {
     CLASSIC_75("Classic 75%", KeyboardLayoutType.OLIVIA_75),
     STANDARD_65("Standard 65%", KeyboardLayoutType.CAFE_65),
@@ -31,7 +31,8 @@ enum class KeyboardGeometry(
     BALANCED_65("Balanced 65%", KeyboardLayoutType.MIZU_65),
     INLINE_75("Inline 75%", KeyboardLayoutType.LASER_75),
     COMPACT_75("Compact 75%", KeyboardLayoutType.OBLIVION_75),
-    EXTENDED_65("Extended 65%", KeyboardLayoutType.EIGHT_ZERO_ZERO_EIGHT_65);
+    EXTENDED_65("Extended 65%", KeyboardLayoutType.EIGHT_ZERO_ZERO_EIGHT_65),
+    FULL_108("Full 108-Key", null);
 
     companion object {
         fun fromPreference(value: String?): KeyboardGeometry =
@@ -49,6 +50,7 @@ enum class KeyboardGeometry(
             INLINE_75.name, "LASER_75" -> INLINE_75
             COMPACT_75.name, "OBLIVION_75" -> COMPACT_75
             EXTENDED_65.name, "EIGHT_ZERO_ZERO_EIGHT_65" -> EXTENDED_65
+            FULL_108.name -> FULL_108
             else -> null
         }
 
@@ -313,7 +315,8 @@ object KeyboardLayouts {
     fun getLayout(
         geometry: KeyboardGeometry,
         characterLayout: KeyboardCharacterLayout = KeyboardCharacterLayout.US_QWERTY,
-    ): List<List<KeyLayoutInfo>> = getLayout(geometry.legacySource, characterLayout)
+    ): List<List<KeyLayoutInfo>> = geometry.legacySource?.let { getLayout(it, characterLayout) }
+        ?: FullSizeKeyboardLayout.keys(characterLayout)
 
     private fun getKleString(type: KeyboardLayoutType): String {
         return when (type) {

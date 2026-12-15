@@ -287,6 +287,8 @@
     <string name="ui_reset_this_key_to_its_group">将此按键恢复为组设置</string>
     <string name="ui_key_sounds">按键音效</string>
     <string name="ui_mouse_sounds">鼠标音效</string>
+    <string name="ui_missing_key_fallback">缺失按键使用兜底音效</string>
+    <string name="ui_missing_key_fallback_description">当前音效包缺少某个按键的音效时，复用对应的主键盘音效或通用敲击音效。关闭后，缺失按键将保持静音。</string>
     <string name="ui_mouse_sounds_description">导入适用于 Mechvibes 的鼠标音效包（.zip）。Bluke 会在触控板和多媒模式中为点击、按键和滚轮播放这些音效。</string>
     <string name="ui_mouse_sounds_subtitle">导入鼠标音效包，为点击和滚动播放音效</string>
     <string name="ui_mouse_sounds_enabled">播放鼠标音效</string>

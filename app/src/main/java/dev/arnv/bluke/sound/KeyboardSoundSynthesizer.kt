@@ -422,15 +422,30 @@ class KeyboardSoundSynthesizer(private val context: Context) {
         if (isMuted) return
 
         customSoundBank?.let { bank ->
-            val ids = mechvibesKeyCodeForHid(keyCode)?.let(bank.pressIds::get)
-                .orEmpty()
-                .ifEmpty { bank.defaultPressIds }
+            val nativeIds = mechvibesKeyCodeForHid(keyCode)?.let(bank.pressIds::get).orEmpty()
+            val ids = when {
+                nativeIds.isNotEmpty() -> nativeIds
+                isKeySoundFallbackEnabled(preferences) -> {
+                    val mappedIds = fallbackSoundKeyForHid(keyCode)
+                        ?.let(::mechvibesKeyCodeForHid)
+                        ?.let(bank.pressIds::get)
+                        .orEmpty()
+                    mappedIds.ifEmpty {
+                        bank.defaultPressIds.ifEmpty {
+                            bank.pressIds.values.firstOrNull { it.isNotEmpty() }.orEmpty()
+                        }
+                    }
+                }
+                else -> emptyList()
+            }
             ids.randomOrNull()?.let { id -> soundPool?.play(id, 0.8f, 0.8f, 1, 0, 1.0f) }
             return
         }
         val builtInBank = builtInSoundBank
         
-        val key = getSoundKey(keyCode)
+        val key = getSoundKey(
+            if (isKeySoundFallbackEnabled(preferences)) fallbackSoundKeyForHid(keyCode) ?: keyCode else keyCode
+        )
         val soundId = if (key == "GENERIC") {
             val varIdx = Random.nextInt(5)
             firstPlayable(
@@ -469,15 +484,30 @@ class KeyboardSoundSynthesizer(private val context: Context) {
         if (isMuted) return
 
         customSoundBank?.let { bank ->
-            val ids = mechvibesKeyCodeForHid(keyCode)?.let(bank.releaseIds::get)
-                .orEmpty()
-                .ifEmpty { bank.defaultReleaseIds }
+            val nativeIds = mechvibesKeyCodeForHid(keyCode)?.let(bank.releaseIds::get).orEmpty()
+            val ids = when {
+                nativeIds.isNotEmpty() -> nativeIds
+                isKeySoundFallbackEnabled(preferences) -> {
+                    val mappedIds = fallbackSoundKeyForHid(keyCode)
+                        ?.let(::mechvibesKeyCodeForHid)
+                        ?.let(bank.releaseIds::get)
+                        .orEmpty()
+                    mappedIds.ifEmpty {
+                        bank.defaultReleaseIds.ifEmpty {
+                            bank.releaseIds.values.firstOrNull { it.isNotEmpty() }.orEmpty()
+                        }
+                    }
+                }
+                else -> emptyList()
+            }
             ids.randomOrNull()?.let { id -> soundPool?.play(id, 0.8f, 0.8f, 1, 0, 1.0f) }
             return
         }
         val builtInBank = builtInSoundBank
         
-        val key = getSoundKey(keyCode)
+        val key = getSoundKey(
+            if (isKeySoundFallbackEnabled(preferences)) fallbackSoundKeyForHid(keyCode) ?: keyCode else keyCode
+        )
         val soundId = firstPlayable(
             builtInBank.loadedReleaseIds[key],
             builtInBank.loadedReleaseIds["GENERIC"],

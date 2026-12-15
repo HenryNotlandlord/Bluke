@@ -286,6 +286,8 @@
     <string name="ui_reset_this_key_to_its_group">Reset this key to its group</string>
     <string name="ui_key_sounds">Key sounds</string>
     <string name="ui_mouse_sounds">Mouse sounds</string>
+    <string name="ui_missing_key_fallback">Fallback sound for missing keys</string>
+    <string name="ui_missing_key_fallback_description">Reuse a matching or generic click when the current pack has no sound for a key. Turn off to keep missing keys silent.</string>
     <string name="ui_mouse_sounds_description">Import mouse sound packs (.zip) made for Mechvibes. Bluke plays them for clicks, buttons and the scroll wheel in Touchpad and Multimedia modes.</string>
     <string name="ui_mouse_sounds_subtitle">Import a mouse sound pack and play it for clicks and scrolling</string>
     <string name="ui_mouse_sounds_enabled">Play mouse sounds</string>

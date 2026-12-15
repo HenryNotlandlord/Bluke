@@ -447,6 +447,25 @@ fun HomeScreen(
 
     // Process local screen-press inputs
     fun handleLocalKeyPress(keyCode: Int, isPress: Boolean) {
+        // Full-size layout media keys use the existing Consumer Control HID path.
+        fullSizeMediaConsumerControl(keyCode)?.let { mediaControl ->
+            if (isPress) {
+                if (isHapticsEnabled) {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_PRESS)
+                }
+                if (!activePressedKeys.contains(keyCode)) {
+                    activePressedKeys.add(keyCode)
+                    soundSynth.playPress(keyCode)
+                    btManager.sendConsumerControl(mediaControl)
+                }
+            } else {
+                activePressedKeys.remove(keyCode)
+                soundSynth.playRelease(keyCode)
+                btManager.sendConsumerControl(null)
+            }
+            return
+        }
+
         fun applyPendingCharacterLayoutIfReleased() {
             val shiftStillPressed = activePressedKeys.any {
                 it == KeyboardLayouts.MOD_LSHIFT || it == KeyboardLayouts.MOD_RSHIFT
@@ -1100,19 +1119,35 @@ fun HomeScreen(
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            KeyboardView(
-                                geometry = selectedGeometry,
-                                theme = selectedKeyboardTheme,
-                                characterLayout = characterLayout,
-                                activePressedKeys = activePressedKeys,
-                                isConnected = isConnected,
-                                isCapsLockActive = isCapsLockActive,
-                                isNumLockActive = isNumLockActive,
-                                isScrollLockActive = isScrollLockActive,
-                                isFnActive = isFnActive,
-                                keySensitivity = keySensitivity,
-                                onKeyPressChange = { code, press -> handleLocalKeyPress(code, press) }
-                            )
+                            if (selectedGeometry == KeyboardGeometry.FULL_108) {
+                                FullSizeKeyboardView(
+                                    theme = selectedKeyboardTheme,
+                                    characterLayout = characterLayout,
+                                    activePressedKeys = activePressedKeys,
+                                    isConnected = isConnected,
+                                    isCapsLockActive = isCapsLockActive,
+                                    isNumLockActive = isNumLockActive,
+                                    isScrollLockActive = isScrollLockActive,
+                                    isFnActive = isFnActive,
+                                    keySensitivity = keySensitivity,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onKeyPressChange = { code, press -> handleLocalKeyPress(code, press) }
+                                )
+                            } else {
+                                KeyboardView(
+                                    geometry = selectedGeometry,
+                                    theme = selectedKeyboardTheme,
+                                    characterLayout = characterLayout,
+                                    activePressedKeys = activePressedKeys,
+                                    isConnected = isConnected,
+                                    isCapsLockActive = isCapsLockActive,
+                                    isNumLockActive = isNumLockActive,
+                                    isScrollLockActive = isScrollLockActive,
+                                    isFnActive = isFnActive,
+                                    keySensitivity = keySensitivity,
+                                    onKeyPressChange = { code, press -> handleLocalKeyPress(code, press) }
+                                )
+                            }
                             KeyboardLayoutSwitcherOverlay(
                                 visible = showLayoutSwitcher,
                                 selectedLayout = pendingCharacterLayout ?: characterLayout,

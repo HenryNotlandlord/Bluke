@@ -22,7 +22,7 @@ class KeyboardThemeMigrationTest {
 
         assertEquals(KeyboardGeometry.entries.mapTo(mutableSetOf()) { it.name }, migration.geometryNames)
         assertEquals(BuiltinKeyboardTheme.entries.mapTo(mutableSetOf()) { it.id }, migration.themeIds)
-        assertEquals(7, migration.geometryNames.size)
+        assertEquals(8, migration.geometryNames.size)
         assertEquals(KeyboardLayoutType.entries.size, migration.themeIds.size)
         assertEquals(KeyboardGeometry.COMPACT_75, migration.selectedGeometry)
         assertEquals(BuiltinKeyboardTheme.OBLIVION, migration.selectedTheme)

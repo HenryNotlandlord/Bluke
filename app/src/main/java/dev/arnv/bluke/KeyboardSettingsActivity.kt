@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -31,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -40,6 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
@@ -56,6 +59,8 @@ import dev.arnv.bluke.ui.SettingsItemData
 import dev.arnv.bluke.ui.UNICODE_ENTRY_MODE_PREFERENCE
 import dev.arnv.bluke.ui.UnicodeEntry
 import dev.arnv.bluke.ui.theme.MyApplicationTheme
+import dev.arnv.bluke.sound.KEY_SOUND_FALLBACK_PREFERENCE
+import dev.arnv.bluke.sound.isKeySoundFallbackEnabled
 
 class KeyboardSettingsActivity : BlukeActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
@@ -77,6 +82,7 @@ class KeyboardSettingsActivity : BlukeActivity() {
                     mutableStateOf(UnicodeEntry.UnicodeEntryMode.byId(preferences.getString(UNICODE_ENTRY_MODE_PREFERENCE, null)))
                 }
                 var keyBarRows by remember { mutableStateOf(ImeKeyBar.load(preferences)) }
+                var keySoundFallback by remember { mutableStateOf(isKeySoundFallbackEnabled(preferences)) }
                 var dialog by remember { mutableStateOf<KeyboardDialog?>(null) }
                 val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -120,6 +126,31 @@ class KeyboardSettingsActivity : BlukeActivity() {
                                     if (keySensitivity <= 3f) resourceContext.getString(R.string.ui_precise) else if (keySensitivity >= 8f) resourceContext.getString(R.string.ui_broad) else resourceContext.getString(R.string.ui_balanced),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                        SettingsGroup(title = resourceContext.getString(R.string.ui_key_sounds)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        stringResource(R.string.ui_missing_key_fallback),
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        resourceContext.getString(R.string.ui_missing_key_fallback_description),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = keySoundFallback,
+                                    onCheckedChange = { enabled ->
+                                        keySoundFallback = enabled
+                                        preferences.edit { putBoolean(KEY_SOUND_FALLBACK_PREFERENCE, enabled) }
+                                    },
                                 )
                             }
                         }
