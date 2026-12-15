@@ -82,4 +82,28 @@ class SoundPreferencesTest {
 
         assertEquals(setOf("custom:office"), soundCycleSelection(preferences, listOf("office", "other")))
     }
+
+    @Test
+    fun savedSoundProfileOrderSurvivesAndAppendsNewProfiles() {
+        saveSoundProfileOrder(preferences, listOf("custom:b", "built_in:TOPRE", "custom:gone"))
+
+        val ordered = orderedSoundProfiles(
+            preferences,
+            listOf("built_in:CHERRY_MX_BROWN", "built_in:TOPRE", "custom:a", "custom:b"),
+        )
+
+        assertEquals(
+            listOf("custom:b", "built_in:TOPRE", "built_in:CHERRY_MX_BROWN", "custom:a"),
+            ordered,
+        )
+    }
+
+    @Test
+    fun moveSoundProfileReordersWithoutLosingItems() {
+        val ids = listOf("a", "b", "c", "d")
+
+        assertEquals(listOf("b", "c", "a", "d"), moveSoundProfile(ids, 0, 2))
+        assertEquals(ids, moveSoundProfile(ids, 0, 0))
+        assertEquals(ids, moveSoundProfile(ids, 5, 1))
+    }
 }

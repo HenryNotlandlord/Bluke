@@ -7,6 +7,7 @@ private const val SOUND_PREFERENCES_SCHEMA = 1
 private const val SOUND_PREFERENCES_SCHEMA_KEY = "sound_preferences_schema"
 const val KEY_SOUND_ENABLED_PREFERENCE = "key_sound_enabled"
 const val CYCLE_KEY_SOUNDS_PREFERENCE = "cycle_key_sounds"
+const val SOUND_PROFILE_ORDER_PREFERENCE = "sound_profile_order"
 private const val SOUND_CYCLE_SCHEMA_KEY = "sound_cycle_schema"
 private const val LEGACY_SOUND_TOGGLE_PREFERENCE = "sound_toggle"
 
@@ -60,4 +61,31 @@ fun saveSoundCycleSelection(preferences: SharedPreferences, selected: Set<String
         putStringSet(CYCLE_KEY_SOUNDS_PREFERENCE, selected)
         putInt(SOUND_CYCLE_SCHEMA_KEY, 1)
     }
+}
+
+/** Returns the saved sound-profile order, then appends profiles that are not saved yet. */
+fun orderedSoundProfiles(
+    preferences: SharedPreferences,
+    availableIds: List<String>,
+): List<String> {
+    val availableSet = availableIds.toSet()
+    val ordered = LinkedHashSet<String>()
+    preferences.getString(SOUND_PROFILE_ORDER_PREFERENCE, null)
+        ?.split('\n')
+        ?.map { it.trim() }
+        ?.forEach { id -> if (id in availableSet) ordered.add(id) }
+    availableIds.forEach(ordered::add)
+    return ordered.toList()
+}
+
+/** Persists the user's long-press sound-profile order. */
+fun saveSoundProfileOrder(preferences: SharedPreferences, orderedIds: List<String>) {
+    preferences.edit {
+        putString(SOUND_PROFILE_ORDER_PREFERENCE, orderedIds.joinToString("\n"))
+    }
+}
+
+fun moveSoundProfile(ids: List<String>, fromIndex: Int, toIndex: Int): List<String> {
+    if (fromIndex !in ids.indices || toIndex !in ids.indices || fromIndex == toIndex) return ids
+    return ids.toMutableList().apply { add(toIndex, removeAt(fromIndex)) }
 }

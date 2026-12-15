@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,14 +44,23 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.core.content.edit
 import dev.arnv.bluke.sound.CustomSoundPack
 import dev.arnv.bluke.sound.CustomSoundPackRepository
@@ -59,8 +69,11 @@ import dev.arnv.bluke.sound.SoundPackImportResult
 import dev.arnv.bluke.sound.SwitchType
 import dev.arnv.bluke.sound.builtInSoundProfileId
 import dev.arnv.bluke.sound.customSoundProfileId
+import dev.arnv.bluke.sound.moveSoundProfile
+import dev.arnv.bluke.sound.orderedSoundProfiles
 import dev.arnv.bluke.sound.selectedBuiltInSound
 import dev.arnv.bluke.sound.saveSoundCycleSelection
+import dev.arnv.bluke.sound.saveSoundProfileOrder
 import dev.arnv.bluke.sound.soundCycleSelection
 import dev.arnv.bluke.ui.theme.MyApplicationTheme
 import dev.arnv.bluke.ui.normalizedCycleSelection
@@ -84,6 +97,10 @@ class SoundPacksActivity : BlukeActivity() {
                 val initialProfileIds = remember {
                     SwitchType.entries.map(::builtInSoundProfileId) + packs.map { customSoundProfileId(it.id) }
                 }
+                // Persisted long-press order for the list and the keyboard toolbar cycle.
+                var orderedProfileIds by remember {
+                    mutableStateOf(orderedSoundProfiles(preferences, initialProfileIds))
+                }
                 val initialCycleSelection = remember {
                     soundCycleSelection(preferences, packs.map { it.id })
                 }
@@ -99,9 +116,14 @@ class SoundPacksActivity : BlukeActivity() {
                 }
                 var importing by remember { mutableStateOf(false) }
                 var pendingDeletion by remember { mutableStateOf<CustomSoundPack?>(null) }
+                var draggingId by remember { mutableStateOf<String?>(null) }
+                var dragOffset by remember { mutableFloatStateOf(0f) }
+                var itemHeightPx by remember { mutableFloatStateOf(0f) }
                 val context = LocalContext.current
                 val scope = rememberCoroutineScope()
                 val snackbarHostState = remember { SnackbarHostState() }
+                val haptic = LocalHapticFeedback.current
+                val scrollState = rememberScrollState()
 
                 fun selectProfile(profileId: String) {
                     val builtIn = SwitchType.entries.firstOrNull { builtInSoundProfileId(it) == profileId }
@@ -135,6 +157,10 @@ class SoundPacksActivity : BlukeActivity() {
                             when (result) {
                                 is SoundPackImportResult.Success -> {
                                     packs = repository.listPacks()
+                                    val allIds = SwitchType.entries.map(::builtInSoundProfileId) +
+                                        packs.map { customSoundProfileId(it.id) }
+                                    orderedProfileIds = orderedSoundProfiles(preferences, allIds)
+                                    saveSoundProfileOrder(preferences, orderedProfileIds)
                                     selectedProfileId = customSoundProfileId(result.pack.id)
                                     cycleSelection = cycleSelection + customSoundProfileId(result.pack.id)
                                     saveSoundCycleSelection(preferences, cycleSelection)
@@ -168,8 +194,12 @@ class SoundPacksActivity : BlukeActivity() {
                                         if (deleted) {
                                             val updatedPacks = repository.listPacks()
                                             packs = updatedPacks
-                                            val profileIds = SwitchType.entries.map(::builtInSoundProfileId) +
-                                                updatedPacks.map { customSoundProfileId(it.id) }
+                                            val builtInIds = SwitchType.entries.map(::builtInSoundProfileId)
+                                            val updatedPackIds = updatedPacks.map { customSoundProfileId(it.id) }
+                                            val profileIds = (orderedProfileIds - customSoundProfileId(pack.id))
+                                                .filter { it in builtInIds || it in updatedPackIds }
+                                            orderedProfileIds = profileIds
+                                            saveSoundProfileOrder(preferences, profileIds)
                                             val nextCycle = normalizedCycleSelection(
                                                 cycleSelection - customSoundProfileId(pack.id),
                                                 profileIds,
@@ -231,7 +261,7 @@ class SoundPacksActivity : BlukeActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(scrollState, enabled = draggingId == null)
                             .padding(horizontal = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -245,38 +275,86 @@ class SoundPacksActivity : BlukeActivity() {
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        val choices = SwitchType.entries.map { SoundChoice.BuiltIn(it) } +
-                            packs.map { SoundChoice.Imported(it) }
+                        val builtInsById = SwitchType.entries.associateBy { builtInSoundProfileId(it) }
+                        val packsById = packs.associateBy { customSoundProfileId(it.id) }
+                        val choices = orderedProfileIds.mapNotNull { id ->
+                            builtInsById[id]?.let(SoundChoice::BuiltIn)
+                                ?: packsById[id]?.let(SoundChoice::Imported)
+                        }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             choices.forEachIndexed { index, choice ->
-                                SoundProfileChoice(
-                                    title = choice.title,
-                                    subtitle = choice.subtitle,
-                                    selected = selectedProfileId == choice.id,
-                                    includedInCycle = choice.id in cycleSelection,
-                                    canRemoveFromCycle = choice.id !in cycleSelection || cycleSelection.size > 1,
-                                    first = index == 0,
-                                    last = index == choices.lastIndex,
-                                    onDelete = (choice as? SoundChoice.Imported)?.let {
-                                        { pendingDeletion = it.pack }
-                                    },
-                                    onSelect = {
-                                        val nextCycle = cycleSelection + choice.id
-                                        cycleSelection = nextCycle
-                                        saveSoundCycleSelection(preferences, nextCycle)
-                                        selectProfile(choice.id)
-                                    },
-                                    onCycleToggle = {
-                                        if (choice.id !in cycleSelection || cycleSelection.size > 1) {
-                                            val profileIds = choices.map { it.id }
-                                            val nextCycle = toggledCycleSelection(cycleSelection, choice.id)
-                                            val nextSelected = selectedOrFirstEnabled(selectedProfileId, nextCycle, profileIds)!!
+                                key(choice.id) {
+                                    val isDragging = draggingId == choice.id
+                                    SoundProfileChoice(
+                                        title = choice.title,
+                                        subtitle = choice.subtitle,
+                                        selected = selectedProfileId == choice.id,
+                                        includedInCycle = choice.id in cycleSelection,
+                                        canRemoveFromCycle = choice.id !in cycleSelection || cycleSelection.size > 1,
+                                        first = index == 0,
+                                        last = index == choices.lastIndex,
+                                        modifier = Modifier
+                                            .zIndex(if (isDragging) 1f else 0f)
+                                            .graphicsLayer { translationY = if (isDragging) dragOffset else 0f }
+                                            .onSizeChanged { if (it.height > 0) itemHeightPx = it.height.toFloat() }
+                                            .pointerInput(choice.id) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        draggingId = choice.id
+                                                        dragOffset = 0f
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragOffset += dragAmount.y
+                                                        val currentOrder = orderedProfileIds
+                                                        val fromIndex = currentOrder.indexOf(choice.id)
+                                                        if (fromIndex >= 0) {
+                                                            val height = itemHeightPx.coerceAtLeast(1f)
+                                                            val shift = (dragOffset / height).roundToInt()
+                                                            if (shift != 0) {
+                                                                val target = (fromIndex + shift)
+                                                                    .coerceIn(0, currentOrder.lastIndex)
+                                                                if (target != fromIndex) {
+                                                                    val updated = moveSoundProfile(currentOrder, fromIndex, target)
+                                                                    orderedProfileIds = updated
+                                                                    saveSoundProfileOrder(preferences, updated)
+                                                                    dragOffset -= (target - fromIndex) * height
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        draggingId = null
+                                                        dragOffset = 0f
+                                                    },
+                                                    onDragCancel = {
+                                                        draggingId = null
+                                                        dragOffset = 0f
+                                                    },
+                                                )
+                                            },
+                                        onDelete = (choice as? SoundChoice.Imported)?.let {
+                                            { pendingDeletion = it.pack }
+                                        },
+                                        onSelect = {
+                                            val nextCycle = cycleSelection + choice.id
                                             cycleSelection = nextCycle
                                             saveSoundCycleSelection(preferences, nextCycle)
-                                            selectProfile(nextSelected)
-                                        }
-                                    },
-                                )
+                                            selectProfile(choice.id)
+                                        },
+                                        onCycleToggle = {
+                                            if (choice.id !in cycleSelection || cycleSelection.size > 1) {
+                                                val profileIds = choices.map { it.id }
+                                                val nextCycle = toggledCycleSelection(cycleSelection, choice.id)
+                                                val nextSelected = selectedOrFirstEnabled(selectedProfileId, nextCycle, profileIds)!!
+                                                cycleSelection = nextCycle
+                                                saveSoundCycleSelection(preferences, nextCycle)
+                                                selectProfile(nextSelected)
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                         if (packs.isEmpty()) {
@@ -321,6 +399,7 @@ private fun SoundProfileChoice(
     canRemoveFromCycle: Boolean,
     first: Boolean,
     last: Boolean,
+    modifier: Modifier = Modifier,
     onDelete: (() -> Unit)?,
     onSelect: () -> Unit,
     onCycleToggle: () -> Unit,
@@ -328,7 +407,7 @@ private fun SoundProfileChoice(
     val resourceContext = androidx.compose.ui.platform.LocalContext.current
     Surface(
         onClick = onSelect,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(
             topStart = if (first) 28.dp else 4.dp,
             topEnd = if (first) 28.dp else 4.dp,

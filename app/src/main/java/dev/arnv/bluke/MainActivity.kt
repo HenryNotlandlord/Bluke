@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.collect
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.bluetooth.BluetoothState
 import dev.arnv.bluke.sound.KeyboardSoundSynthesizer
+import dev.arnv.bluke.sound.MouseSoundPlayer
 import dev.arnv.bluke.sound.migrateSoundPreferences
 import dev.arnv.bluke.data.migrateKeyboardCustomizationPreferences
 import dev.arnv.bluke.ui.theme.MyApplicationTheme
@@ -28,6 +29,7 @@ interface RemoteVolumeKeyHost {
 class MainActivity : BlukeActivity(), RemoteVolumeKeyHost {
     private lateinit var btManager: BluetoothKeyboardManager
     private lateinit var soundSynth: KeyboardSoundSynthesizer
+    private lateinit var mouseSoundPlayer: MouseSoundPlayer
     private var remoteVolumeKeyHandler: ((keyCode: Int, isPressed: Boolean) -> Unit)? = null
 
     private val permissionLauncher = registerForActivityResult(
@@ -80,6 +82,7 @@ class MainActivity : BlukeActivity(), RemoteVolumeKeyHost {
         )
 
         soundSynth = KeyboardSoundSynthesizer(applicationContext)
+        mouseSoundPlayer = MouseSoundPlayer(applicationContext)
 
         // Request Bluetooth and Location permissions dynamically
         val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -103,7 +106,8 @@ class MainActivity : BlukeActivity(), RemoteVolumeKeyHost {
             MyApplicationTheme {
                 HomeScreen(
                     btManager = btManager,
-                    soundSynth = soundSynth
+                    soundSynth = soundSynth,
+                    mouseSoundPlayer = mouseSoundPlayer
                 )
             }
         }
@@ -154,6 +158,9 @@ class MainActivity : BlukeActivity(), RemoteVolumeKeyHost {
         if (::soundSynth.isInitialized) {
             soundSynth.reloadSelectedSoundPack()
         }
+        if (::mouseSoundPlayer.isInitialized) {
+            mouseSoundPlayer.reloadSelectedPack()
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -191,6 +198,9 @@ class MainActivity : BlukeActivity(), RemoteVolumeKeyHost {
         super.onDestroy()
         if (::soundSynth.isInitialized) {
             soundSynth.release()
+        }
+        if (::mouseSoundPlayer.isInitialized) {
+            mouseSoundPlayer.release()
         }
     }
 }

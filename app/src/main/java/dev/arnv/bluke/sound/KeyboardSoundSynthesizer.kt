@@ -147,10 +147,9 @@ class KeyboardSoundSynthesizer(private val context: Context) {
         customSoundPacks.selectedPack()?.let { customSoundProfileId(it.id) }
             ?: builtInSoundProfileId(currentSwitchType)
 
-    fun cycleSoundProfile(enabledProfileIds: Set<String>) {
-        val profileIds = (SwitchType.entries.map(::builtInSoundProfileId) +
-            customSoundPacks.listPacks().map { customSoundProfileId(it.id) })
-            .filter(enabledProfileIds::contains)
+    // Order comes from the long-press arrangement in Key sounds.
+    fun cycleSoundProfile(orderedProfileIds: List<String>) {
+        val profileIds = orderedProfileIds.distinct()
         if (profileIds.isEmpty()) return
         val currentIndex = profileIds.indexOf(getSelectedSoundProfileId())
         selectSoundProfile(profileIds[(currentIndex + 1) % profileIds.size])

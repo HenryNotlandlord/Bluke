@@ -67,7 +67,11 @@ import dev.arnv.bluke.bluetooth.CURRENT_HID_DESCRIPTOR_REVISION
 import dev.arnv.bluke.bluetooth.HID_DESCRIPTOR_REVISION_PREFERENCE
 import dev.arnv.bluke.bluetooth.requiresHidDescriptorRefresh
 import dev.arnv.bluke.sound.KeyboardSoundSynthesizer
+import dev.arnv.bluke.sound.MouseSoundPlayer
 import dev.arnv.bluke.sound.SwitchType
+import dev.arnv.bluke.sound.builtInSoundProfileId
+import dev.arnv.bluke.sound.customSoundProfileId
+import dev.arnv.bluke.sound.orderedSoundProfiles
 import dev.arnv.bluke.sound.soundCycleSelection
 import dev.arnv.bluke.data.CYCLE_KEYBOARD_GEOMETRIES_PREFERENCE
 import dev.arnv.bluke.data.CYCLE_KEYBOARD_THEMES_PREFERENCE
@@ -80,7 +84,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun HomeScreen(
     btManager: BluetoothKeyboardManager,
-    soundSynth: KeyboardSoundSynthesizer
+    soundSynth: KeyboardSoundSynthesizer,
+    mouseSoundPlayer: MouseSoundPlayer? = null,
 ) {
     val resourceContext = androidx.compose.ui.platform.LocalContext.current
     val context = LocalContext.current
@@ -604,6 +609,7 @@ fun HomeScreen(
                                     },
                                     sharedPrefs = sharedPrefs,
                                     caseBrush = caseBrush,
+                                    mouseSoundPlayer = mouseSoundPlayer,
                                 )
                             }
                             4 -> {
@@ -616,6 +622,7 @@ fun HomeScreen(
                                     },
                                     sharedPrefs = sharedPrefs,
                                     isConnected = isConnected,
+                                    mouseSoundPlayer = mouseSoundPlayer,
                                 )
                             }
                             InputMode.PHONE_KEYBOARD.id -> {
@@ -967,11 +974,13 @@ fun HomeScreen(
                                             onClickLabel = resourceContext.getString(R.string.ui_next_key_sound),
                                             onLongClickLabel = resourceContext.getString(R.string.ui_manage_key_sounds),
                                             onClick = {
-                                                val enabledProfiles = soundCycleSelection(
-                                                    sharedPrefs,
-                                                    dev.arnv.bluke.sound.CustomSoundPackRepository(context).listPacks().map { it.id },
-                                                )
-                                                soundSynth.cycleSoundProfile(enabledProfiles)
+                                                val customPackIds = dev.arnv.bluke.sound.CustomSoundPackRepository(context).listPacks().map { it.id }
+                                                val enabledProfiles = soundCycleSelection(sharedPrefs, customPackIds)
+                                                val allProfileIds = SwitchType.entries.map(::builtInSoundProfileId) +
+                                                    customPackIds.map(::customSoundProfileId)
+                                                val orderedProfiles = orderedSoundProfiles(sharedPrefs, allProfileIds)
+                                                    .filter(enabledProfiles::contains)
+                                                soundSynth.cycleSoundProfile(orderedProfiles)
                                                 currentSwitch = soundSynth.getCurrentSwitch()
                                                 currentSoundProfileName = soundSynth.getSelectedSoundProfileName()
                                                 soundSynth.playPress()

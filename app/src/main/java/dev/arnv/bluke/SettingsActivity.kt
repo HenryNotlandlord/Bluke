@@ -107,6 +107,14 @@ class SettingsActivity : BlukeActivity() {
                                         startActivity(Intent(this@SettingsActivity, KeyboardSettingsActivity::class.java))
                                     }
                                 ),
+                                SettingsItemData(
+                                    title = resourceContext.getString(R.string.ui_mouse_sounds),
+                                    subtitle = resourceContext.getString(R.string.ui_mouse_sounds_subtitle),
+                                    icon = { Icon(Icons.Default.Mouse, null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = {
+                                        startActivity(Intent(this@SettingsActivity, MouseSoundsActivity::class.java))
+                                    }
+                                ),
                             )
                         )
                         SettingsCardGroup(

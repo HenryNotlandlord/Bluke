@@ -80,6 +80,8 @@ import dev.arnv.bluke.R
 import dev.arnv.bluke.RemoteVolumeKeyHost
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.bluetooth.ConsumerControl
+import dev.arnv.bluke.sound.MouseSoundButton
+import dev.arnv.bluke.sound.MouseSoundPlayer
 import kotlin.math.abs
 import kotlin.math.min
 
@@ -155,6 +157,7 @@ internal fun MediaPresentationView(
     sharedPrefs: SharedPreferences,
     isConnected: Boolean,
     postureOverride: MultimediaPosture? = null,
+    mouseSoundPlayer: MouseSoundPlayer? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -273,6 +276,7 @@ internal fun MediaPresentationView(
                 sensitivity = sensitivity,
                 scrollSensitivity = scrollSensitivity,
                 triggerVibration = ::triggerVibration,
+                mouseSoundPlayer = mouseSoundPlayer,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -297,6 +301,7 @@ internal fun MediaPresentationView(
                 sensitivity = sensitivity,
                 scrollSensitivity = scrollSensitivity,
                 triggerVibration = ::triggerVibration,
+                mouseSoundPlayer = mouseSoundPlayer,
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
@@ -310,6 +315,7 @@ private fun MultimediaControlCanvas(
     sensitivity: Float,
     scrollSensitivity: Float,
     triggerVibration: (Long) -> Unit,
+    mouseSoundPlayer: MouseSoundPlayer?,
     modifier: Modifier,
 ) {
     BoxWithConstraints(
@@ -359,6 +365,7 @@ private fun MultimediaControlCanvas(
                 sensitivity = sensitivity,
                 scrollSensitivity = scrollSensitivity,
                 triggerVibration = triggerVibration,
+                mouseSoundPlayer = mouseSoundPlayer,
                 compact = compact,
                 modifier = Modifier
                     .weight(if (posture == MultimediaPosture.LANDSCAPE) 0.975f else 1.08f)
@@ -494,6 +501,7 @@ private fun MultimediaPointerDeck(
     sensitivity: Float,
     scrollSensitivity: Float,
     triggerVibration: (Long) -> Unit,
+    mouseSoundPlayer: MouseSoundPlayer?,
     compact: Boolean,
     modifier: Modifier,
 ) {
@@ -511,9 +519,10 @@ private fun MultimediaPointerDeck(
                     sensitivity,
                     scrollSensitivity,
                     triggerVibration,
+                    mouseSoundPlayer,
                     Modifier.weight(1f).fillMaxWidth(),
                 )
-                MouseButtonRow(btManager, Modifier.fillMaxWidth().height(mouseThickness), gap, triggerVibration)
+                MouseButtonRow(btManager, Modifier.fillMaxWidth().height(mouseThickness), gap, triggerVibration, mouseSoundPlayer)
             }
             SlideNavigationColumn(btManager, Modifier.width(navigationWidth).fillMaxHeight(), gap, triggerVibration)
         }
@@ -529,10 +538,11 @@ private fun MultimediaPointerDeck(
                     sensitivity,
                     scrollSensitivity,
                     triggerVibration,
+                    mouseSoundPlayer,
                     Modifier.weight(1f).fillMaxWidth(),
                 )
             }
-            MouseButtonColumn(btManager, Modifier.width(mouseThickness).fillMaxHeight(), gap, triggerVibration)
+            MouseButtonColumn(btManager, Modifier.width(mouseThickness).fillMaxHeight(), gap, triggerVibration, mouseSoundPlayer)
         }
     }
 }
@@ -543,6 +553,7 @@ private fun MultimediaTouchpad(
     sensitivity: Float,
     scrollSensitivity: Float,
     triggerVibration: (Long) -> Unit,
+    mouseSoundPlayer: MouseSoundPlayer?,
     modifier: Modifier,
 ) {
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -559,11 +570,13 @@ private fun MultimediaTouchpad(
                 buttonMode = TrackpadButtonMode.CLICKPAD,
                 triggerVibration = triggerVibration,
                 showNumpadLed = false,
+                mouseSoundPlayer = mouseSoundPlayer,
             )
         }
         MouseWheelStrip(
             btManager = btManager,
             modifier = Modifier.width(34.dp).fillMaxHeight(),
+            mouseSoundPlayer = mouseSoundPlayer,
         )
     }
 }
@@ -622,12 +635,13 @@ private fun MouseButtonRow(
     modifier: Modifier,
     gap: Dp,
     triggerVibration: (Long) -> Unit,
+    mouseSoundPlayer: MouseSoundPlayer?,
 ) {
     val resourceContext = androidx.compose.ui.platform.LocalContext.current
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(gap)) {
-        MouseHoldButton(resourceContext.getString(R.string.ui_left_mouse_button), 0x01, btManager, Modifier.weight(1f).fillMaxHeight(), triggerVibration)
-        MouseHoldButton(resourceContext.getString(R.string.ui_middle_mouse_button), 0x04, btManager, Modifier.weight(1f).fillMaxHeight(), triggerVibration)
-        MouseHoldButton(resourceContext.getString(R.string.ui_right_mouse_button), 0x02, btManager, Modifier.weight(1f).fillMaxHeight(), triggerVibration)
+        MouseHoldButton(resourceContext.getString(R.string.ui_left_mouse_button), 0x01, btManager, Modifier.weight(1f).fillMaxHeight(), triggerVibration, mouseSoundPlayer)
+        MouseHoldButton(resourceContext.getString(R.string.ui_middle_mouse_button), 0x04, btManager, Modifier.weight(1f).fillMaxHeight(), triggerVibration, mouseSoundPlayer)
+        MouseHoldButton(resourceContext.getString(R.string.ui_right_mouse_button), 0x02, btManager, Modifier.weight(1f).fillMaxHeight(), triggerVibration, mouseSoundPlayer)
     }
 }
 
@@ -637,12 +651,13 @@ private fun MouseButtonColumn(
     modifier: Modifier,
     gap: Dp,
     triggerVibration: (Long) -> Unit,
+    mouseSoundPlayer: MouseSoundPlayer?,
 ) {
     val resourceContext = androidx.compose.ui.platform.LocalContext.current
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
-        MouseHoldButton(resourceContext.getString(R.string.ui_left_mouse_button), 0x01, btManager, Modifier.weight(1f).fillMaxWidth(), triggerVibration)
-        MouseHoldButton(resourceContext.getString(R.string.ui_middle_mouse_button), 0x04, btManager, Modifier.weight(1f).fillMaxWidth(), triggerVibration)
-        MouseHoldButton(resourceContext.getString(R.string.ui_right_mouse_button), 0x02, btManager, Modifier.weight(1f).fillMaxWidth(), triggerVibration)
+        MouseHoldButton(resourceContext.getString(R.string.ui_left_mouse_button), 0x01, btManager, Modifier.weight(1f).fillMaxWidth(), triggerVibration, mouseSoundPlayer)
+        MouseHoldButton(resourceContext.getString(R.string.ui_middle_mouse_button), 0x04, btManager, Modifier.weight(1f).fillMaxWidth(), triggerVibration, mouseSoundPlayer)
+        MouseHoldButton(resourceContext.getString(R.string.ui_right_mouse_button), 0x02, btManager, Modifier.weight(1f).fillMaxWidth(), triggerVibration, mouseSoundPlayer)
     }
 }
 
@@ -653,7 +668,13 @@ private fun MouseHoldButton(
     btManager: BluetoothKeyboardManager,
     modifier: Modifier,
     triggerVibration: (Long) -> Unit,
+    mouseSoundPlayer: MouseSoundPlayer?,
 ) {
+    val soundButton = when (mask) {
+        0x02 -> MouseSoundButton.RIGHT
+        0x04 -> MouseSoundButton.MIDDLE
+        else -> MouseSoundButton.LEFT
+    }
     RemoteHoldButton(
         label = label,
         icon = null,
@@ -667,6 +688,7 @@ private fun MouseHoldButton(
         onPressFeedback = { triggerVibration(15) },
         onPressedChange = { pressed ->
             btManager.sendMouseReport(if (pressed) mask.toByte() else 0, 0, 0, 0)
+            mouseSoundPlayer?.playButton(soundButton, pressed)
         },
     )
 }

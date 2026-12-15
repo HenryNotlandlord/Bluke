@@ -50,6 +50,8 @@ import androidx.core.content.edit
 import dev.arnv.bluke.R
 import dev.arnv.bluke.QuickCycleActivity
 import dev.arnv.bluke.data.KeyboardThemeRepository
+import dev.arnv.bluke.sound.MouseSoundButton
+import dev.arnv.bluke.sound.MouseSoundPlayer
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -69,6 +71,7 @@ fun TouchpadView(
     onModeChange: (Int) -> Unit,
     sharedPrefs: SharedPreferences,
     caseBrush: Brush,
+    mouseSoundPlayer: MouseSoundPlayer? = null,
 ) {
     val resourceContext = androidx.compose.ui.platform.LocalContext.current
     val context = LocalContext.current
@@ -497,6 +500,7 @@ fun TouchpadView(
                         buttonMode = buttonMode,
                         triggerVibration = triggerVibration,
                         showNumpadLed = showNumpadLed,
+                        mouseSoundPlayer = mouseSoundPlayer,
                     )
 
                     // Asus-Style backlit LED number keyboard overlay (absolutely drawn over the trackpad background area)
@@ -519,6 +523,7 @@ fun TouchpadView(
                 MouseWheelStrip(
                     btManager = btManager,
                     modifier = Modifier.width(44.dp).fillMaxHeight(),
+                    mouseSoundPlayer = mouseSoundPlayer,
                 )
 
                 if (modifierPosition == TouchpadModifierPosition.RIGHT) {
@@ -539,6 +544,7 @@ fun TouchpadView(
 internal fun MouseWheelStrip(
     btManager: BluetoothKeyboardManager,
     modifier: Modifier = Modifier,
+    mouseSoundPlayer: MouseSoundPlayer? = null,
 ) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val thresholdPx = with(density) { 16.dp.toPx() }
@@ -563,6 +569,7 @@ internal fun MouseWheelStrip(
                         val steps = scroll.add(dragAmount.y)
                         repeat(kotlin.math.abs(steps)) {
                             btManager.sendMouseReport(0, 0, 0, (if (steps > 0) 1 else -1).toByte())
+                            mouseSoundPlayer?.playWheel(up = steps > 0)
                         }
                     },
                 )
@@ -818,6 +825,7 @@ fun TouchGestureLayer(
     buttonMode: TrackpadButtonMode,
     triggerVibration: (Long) -> Unit,
     showNumpadLed: Boolean,
+    mouseSoundPlayer: MouseSoundPlayer? = null,
 ) {
     // Tracking points and states for reliable swipe gesture translation
     var lastActivePointerId by remember { mutableStateOf<PointerId?>(null) }
@@ -836,10 +844,20 @@ fun TouchGestureLayer(
     var maxPointersInTap by remember { mutableIntStateOf(0) }
     val gestureScope = rememberCoroutineScope()
     val currentVibration by rememberUpdatedState(triggerVibration)
-    val tapDrag = remember(btManager, sensitivity, scrollSensitivity, buttonMode, showNumpadLed) {
+    val tapDrag = remember(btManager, sensitivity, scrollSensitivity, buttonMode, showNumpadLed, mouseSoundPlayer) {
         TouchpadTapDragGesture(gestureScope,
-            sendButton = { btManager.sendMouseReport(it, 0, 0, 0) },
+            sendButton = {
+                btManager.sendMouseReport(it, 0, 0, 0)
+                // tapDrag sends left-button down and up through this callback.
+                if (it.toInt() and 1 != 0) mouseSoundPlayer?.playButton(MouseSoundButton.LEFT, true)
+                else mouseSoundPlayer?.playButton(MouseSoundButton.LEFT, false)
+            },
             vibrate = { currentVibration(it) })
+    }
+    fun buttonForMask(mask: Int): MouseSoundButton = when (mask and 0x07) {
+        0x02 -> MouseSoundButton.RIGHT
+        0x04 -> MouseSoundButton.MIDDLE
+        else -> MouseSoundButton.LEFT
     }
 
     // Rate limiting to prevent Bluetooth L2CAP packet flooding
@@ -970,6 +988,7 @@ fun TouchGestureLayer(
                                     }
                                     activeMouseButton = btnMask.toByte()
                                     btManager.sendMouseReport(btnMask.toByte(), 0, 0, 0)
+                                    mouseSoundPlayer?.playButton(buttonForMask(btnMask), true)
                                 }
                             }
 
@@ -988,6 +1007,9 @@ fun TouchGestureLayer(
                                         val sendScroll = accumulatedScrollY.roundToInt().coerceIn(-127, 127)
                                         if (sendScroll != 0) {
                                             btManager.sendMouseReport(0, 0, 0, sendScroll.toByte())
+                                            repeat(kotlin.math.abs(sendScroll)) {
+                                                mouseSoundPlayer?.playWheel(up = sendScroll > 0)
+                                            }
                                             accumulatedScrollY -= sendScroll
                                             lastReportTime = now
                                         }
@@ -1011,6 +1033,9 @@ fun TouchGestureLayer(
                             val sendScroll = accumulatedScrollY.roundToInt().coerceIn(-127, 127)
                             if (sendScroll != 0) {
                                 btManager.sendMouseReport(0, 0, 0, sendScroll.toByte())
+                                repeat(kotlin.math.abs(sendScroll)) {
+                                    mouseSoundPlayer?.playWheel(up = sendScroll > 0)
+                                }
                             }
                             accumulatedX = 0f
                             accumulatedY = 0f
@@ -1028,6 +1053,7 @@ fun TouchGestureLayer(
                                     val touchYStart = downInfo.second.y
                                     if (touchYStart > height * 0.82f) {
                                         // Started in button partition, release button
+                                        mouseSoundPlayer?.playButton(buttonForMask(activeMouseButton.toInt()), false)
                                         activeMouseButton = 0
                                         btManager.sendMouseReport(0, 0, 0, 0)
                                         triggerVibration(15)
@@ -1055,6 +1081,9 @@ fun TouchGestureLayer(
                                                     // Multi-finger click (Right/Middle click): send immediately
                                                     btManager.sendMouseReport(clickButton.toByte(), 0, 0, 0)
                                                     btManager.sendMouseReport(0, 0, 0, 0)
+                                                    val button = buttonForMask(clickButton)
+                                                    mouseSoundPlayer?.playButton(button, true)
+                                                    mouseSoundPlayer?.playButton(button, false)
                                                 }
                                             }
                                         }
