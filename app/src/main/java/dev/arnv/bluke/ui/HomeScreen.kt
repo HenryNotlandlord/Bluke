@@ -377,12 +377,15 @@ fun HomeScreen(
         }
     }
 
-    // Phone Keyboard mode needs the soft keyboard, which cannot share the screen with the
-    // forced-landscape immersive plate - so it stays portrait with system bars, like the home screen.
-    val immersiveKeyboard = isKeyboardActive && launchMode != InputMode.PHONE_KEYBOARD.id
+    // Phone Keyboard needs the soft keyboard; screen casting also keeps system bars and follows
+    // the device orientation rather than using the immersive landscape keyboard plate.
+    val screenCastActive = isKeyboardActive && launchMode == InputMode.SCREEN_CAST.id
+    val immersiveKeyboard = isKeyboardActive &&
+        launchMode != InputMode.PHONE_KEYBOARD.id &&
+        !screenCastActive
 
     // Toggle orientation and full-screen layout helper automatically
-    LaunchedEffect(immersiveKeyboard) {
+    LaunchedEffect(immersiveKeyboard, screenCastActive) {
         val activity = context as? Activity ?: return@LaunchedEffect
         val window = activity.window ?: return@LaunchedEffect
         if (immersiveKeyboard) {
@@ -413,7 +416,11 @@ fun HomeScreen(
         } else {
             try {
                 @Suppress("SourceLockedOrientationActivity")
-                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                activity.requestedOrientation = if (screenCastActive) {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
             } catch (e: Exception) {
                 Log.e("HomeScreen", "Error setting orientation to portrait: ${e.message}")
             }
@@ -575,7 +582,7 @@ fun HomeScreen(
             }
 
             when (launchMode) {
-                1, 4, InputMode.PHONE_KEYBOARD.id -> {
+                1, 4, InputMode.PHONE_KEYBOARD.id, InputMode.SCREEN_CAST.id -> {
                     val darkScheme = darkColorScheme(
                         primary = MaterialTheme.colorScheme.primary,
                         background = Color(0xFF141218),
@@ -621,6 +628,14 @@ fun HomeScreen(
                                     onClose = { isKeyboardActive = false },
                                     sendKey = btManager::sendKey,
                                     releaseAll = btManager::releaseAllInputs,
+                                )
+                            }
+                            InputMode.SCREEN_CAST.id -> {
+                                ScreenCastView(
+                                    launchMode = launchMode,
+                                    onModeChange = ::switchInputMode,
+                                    onClose = { isKeyboardActive = false },
+                                    sharedPrefs = sharedPrefs,
                                 )
                             }
                         }
@@ -1256,6 +1271,7 @@ fun HomeScreen(
                                     1 -> Icons.Default.Mouse
                                     4 -> Icons.Filled.SmartDisplay
                                     InputMode.PHONE_KEYBOARD.id -> Icons.Default.PhoneAndroid
+                                    InputMode.SCREEN_CAST.id -> Icons.Default.Cast
                                     else -> Icons.Default.Keyboard
                                 }
                                 Icon(
@@ -1282,6 +1298,7 @@ fun HomeScreen(
                                     1 -> resourceContext.getString(R.string.ui_launch_touchpad)
                                     4 -> resourceContext.getString(R.string.ui_launch_multimedia)
                                     InputMode.PHONE_KEYBOARD.id -> resourceContext.getString(R.string.ui_phone_keyboard)
+                                    InputMode.SCREEN_CAST.id -> resourceContext.getString(R.string.screen_cast_mode)
                                     else -> resourceContext.getString(R.string.ui_launch_keyboard)
                                 }
                                 Icon(

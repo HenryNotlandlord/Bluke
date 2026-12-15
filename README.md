@@ -4,7 +4,7 @@
 
 # Bluke
 
-Bluke turns your Android phone into a Bluetooth keyboard, touchpad, gamepad, and multimedia remote without needing any host companion software.
+Bluke turns your Android phone into a Bluetooth keyboard, touchpad, and multimedia remote without needing a host companion app.
 
 [![Android](https://img.shields.io/badge/Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://developer.android.com)
 [![Kotlin](https://img.shields.io/badge/kotlin-%237F52FF.svg?style=for-the-badge&logo=kotlin&logoColor=white)](https://kotlinlang.org)
@@ -18,13 +18,13 @@ Bluke turns your Android phone into a Bluetooth keyboard, touchpad, gamepad, and
 ## Features
 
 - Direct Bluetooth HID connection with no companion apps or server software running on the host
-- Four input modes: Keyboard, Touchpad, Gamepad, and Multimedia remote
+- Input modes: Keyboard, Touchpad, Multimedia remote, Phone Keyboard, and Floating Screen Cast preview
 - 12 mechanical switch sound profiles, plus support for importing custom Mechvibes sound packs
 - Multiple typing layouts (QWERTY, AZERTY, QWERTZ, Dvorak, Colemak, Russian ЙЦУКЕН) with `Shift + Space` cycling
 - Multiple keyboard geometries (60%, 65%, 75%) and custom themes with case, plate, and keycap styling
-- Gamepad controller with live switching between Native, Android, and Web mappings
 - Multimedia remote with presentation controls, touchpad, and phone volume button forwarding
 - Phone Keyboard mode: type with your own keyboard app, with a configurable bar of Ctrl, Alt, Esc, arrows, F-keys and host shortcuts
+- Floating Screen Cast preview with MediaProjection permission flow, a foreground notification, and optional overlay preview. Video/audio transport is not implemented yet.
 - Built for peak UX with haptic feedback, OLED black mode, and Material You dynamic theming
 
 
@@ -33,7 +33,13 @@ Bluke turns your Android phone into a Bluetooth keyboard, touchpad, gamepad, and
 ## Requirements
 
 - **Android 9 (API level 28) or higher** with firmware supporting the Bluetooth HID Device profile. Profile availability depends on device chipset and OEM ROM.
-- A compatible Bluetooth host (Windows, Linux, Android, ChromeOS). Apple and macOS devices are currently unsupported / future scope.
+- A compatible Bluetooth host with support for Bluetooth HID Device. iPadOS can connect as a keyboard and mouse; compatibility depends on the host OS version and Bluetooth implementation.
+
+## Floating Screen Cast preview
+
+Select **Floating Screen Cast** with the home screen's mode button or the in-mode selector. The preview UI has computer, web, and phone/tablet pages, including address/quality controls and Android screen-capture consent. Android may also request microphone or display-over-other-apps access when those options are enabled.
+
+This is an early UI and permission-flow skeleton: it can request MediaProjection authorization, keep its projection service in the foreground, and show/remove a floating placeholder. It does **not** capture a preview, connect to a receiver, run a web server, or transmit audio/video yet. Connection fields and service actions are placeholders.
 
 ## Build and Installation
 

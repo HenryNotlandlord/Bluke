@@ -107,4 +107,18 @@ class InputModeTest {
         assertEquals(InputMode.MEDIA_PRESENTATION.id, nextEnabledInputModeId(InputMode.KEYBOARD.id, enabled))
         assertEquals(InputMode.KEYBOARD.id, nextEnabledInputModeId(InputMode.MEDIA_PRESENTATION.id, enabled))
     }
+
+    @Test
+    fun untouchedPreviousDefaultGainsScreenCastMode() {
+        val previousDefault = setOf("keyboard", "touchpad", "media_presentation", "phone_keyboard")
+
+        assertEquals(defaultInputModeKeys, normalizeInputModeKeys(previousDefault))
+        assertTrue(defaultInputModeKeys.contains(InputMode.SCREEN_CAST.preferenceKey))
+    }
+
+    @Test
+    fun screenCastModeNameDoesNotDirectlySwitchToKeyboardOrTouchpad() {
+        assertEquals(null, keyboardTouchpadModeTarget(InputMode.SCREEN_CAST.id))
+        assertEquals(InputMode.SCREEN_CAST, InputMode.fromId(InputMode.SCREEN_CAST.id))
+    }
 }

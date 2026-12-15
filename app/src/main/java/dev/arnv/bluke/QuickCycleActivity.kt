@@ -68,6 +68,7 @@ class QuickCycleActivity : BlukeActivity() {
                                         InputMode.TOUCHPAD -> R.string.ui_touchpad
                                         InputMode.MEDIA_PRESENTATION -> R.string.ui_multimedia
                                         InputMode.PHONE_KEYBOARD -> R.string.ui_phone_keyboard
+                                        InputMode.SCREEN_CAST -> R.string.screen_cast_mode
                                     }),
                                     icon = { Icon(Icons.Default.Keyboard, null, tint = MaterialTheme.colorScheme.primary) },
                                     action = {
