@@ -1,7 +1,9 @@
 package dev.arnv.bluke.sound
 
 import android.content.Context
+import android.util.Log
 import androidx.core.content.edit
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -83,8 +85,8 @@ internal class CustomSoundPackRepository(
         return try {
             staging.mkdirs()
             extractZip(input, staging)
-            val configFile = staging.walkTopDown()
-                .firstOrNull { it.isFile && it.name.equals("config.json", ignoreCase = true) }
+            // Compatibility fix: prefer root config.json, also detect one wrapper folder, then keep the old recursive search.
+            val configFile = findConfigFile(staging)
                 ?: return SoundPackImportResult.Failure("The archive does not contain a config.json file.")
                     .also { staging.deleteRecursively() }
             val root = configFile.parentFile ?: staging
@@ -101,20 +103,78 @@ internal class CustomSoundPackRepository(
             val installed = parsePack(destination)
             select(installed.id)
             SoundPackImportResult.Success(installed)
+        } catch (error: SoundPackImportException) {
+            staging.deleteRecursively()
+            SoundPackImportResult.Failure(error.message ?: "Unsupported sound pack.")
         } catch (error: UnsupportedSoundPackException) {
             staging.deleteRecursively()
             SoundPackImportResult.Failure(error.message ?: "Unsupported sound pack.")
+        } catch (error: JSONException) {
+            // Compatibility fix: report JSON syntax errors with a clear reason.
+            staging.deleteRecursively()
+            SoundPackImportResult.Failure("Invalid config.json: JSON syntax error (${error.message ?: "malformed JSON"}).")
         } catch (error: Exception) {
             staging.deleteRecursively()
             SoundPackImportResult.Failure(error.message ?: "Could not import this sound pack.")
         }
     }
 
+    // Compatibility fix: find config.json at the folder root without case sensitivity.
+    private fun directConfigFile(root: File): File? = root.listFiles()
+        ?.firstOrNull { it.isFile && it.name.equals("config.json", ignoreCase = true) }
+
+    // Compatibility fix: support root config.json, a single wrapper folder, and old nested layouts.
+    private fun findConfigFile(staging: File): File? {
+        directConfigFile(staging)?.let { return it }
+        val topLevel = staging.listFiles()
+            ?.filterNot { it.name == "__MACOSX" || it.name.startsWith(".") }
+            .orEmpty()
+        if (topLevel.size == 1 && topLevel.single().isDirectory) {
+            directConfigFile(topLevel.single())?.let { return it }
+        }
+        return staging.walkTopDown()
+            .firstOrNull { it.isFile && it.name.equals("config.json", ignoreCase = true) }
+    }
+
+    // Compatibility fix: parse config.json with separate error messages for missing config and bad JSON.
+    private fun readConfig(root: File): Pair<File, JSONObject> {
+        val configFile = directConfigFile(root)
+            ?: File(root, "config.json").takeIf { it.isFile }
+            ?: throw SoundPackImportException("The sound pack config.json is missing at the pack root.")
+        val text = try {
+            configFile.readText()
+        } catch (error: Exception) {
+            throw SoundPackImportException("Could not read config.json: ${error.message ?: "unknown error"}.")
+        }
+        val config = try {
+            JSONObject(text)
+        } catch (error: JSONException) {
+            throw SoundPackImportException(
+                "Invalid config.json: JSON syntax error (${error.message ?: "malformed JSON"})."
+            )
+        }
+        return configFile to config
+    }
+
+    // Compatibility fix: report unsupported config versions clearly while keeping V2 packs working.
+    private fun requireSupportedVersion(config: JSONObject) {
+        if (!config.has("version") || config.isNull("version")) return
+        val raw = config.opt("version")
+        val version = when (raw) {
+            is Number -> raw.toDouble().takeIf { it == it.toInt().toDouble() }?.toInt()?.toString()
+            else -> raw?.toString()?.trim()
+        }
+        if (version != "2") {
+            throw UnsupportedSoundPackException(
+                "Unsupported sound pack version ($version). Only Mechvibes V2 packs are supported."
+            )
+        }
+    }
+
     private fun preparePack(root: File): CustomSoundPack {
-        val configFile = File(root, "config.json")
-        require(configFile.isFile) { "The sound pack config.json must be at the pack root." }
-        val config = JSONObject(configFile.readText())
-        if (config.optString("key_define_type") == "single") {
+        val (configFile, config) = readConfig(root)
+        // Compatibility fix: tolerate extra spaces or upper case in key_define_type.
+        if (config.optString("key_define_type").trim().lowercase() == "single") {
             convertAudioSpritePack(root, configFile, config)
         }
         return parsePack(root)
@@ -192,16 +252,20 @@ internal class CustomSoundPackRepository(
     }
 
     private fun parsePack(root: File): CustomSoundPack {
-        val configFile = File(root, "config.json")
-        require(configFile.isFile) { "The sound pack config.json must be at the pack root." }
-        val config = JSONObject(configFile.readText())
-        val type = config.optString("key_define_type")
+        val (configFile, config) = readConfig(root)
+        val type = config.optString("key_define_type").trim().lowercase()
         if (type == "single") {
             throw UnsupportedSoundPackException(
                 "This audio-sprite pack has not been converted for low-latency playback."
             )
         }
-        require(type == "multi") { "Only Mechvibes V2 multi-file packs are supported." }
+        // Compatibility fix: distinguish version mismatch from missing config or bad JSON.
+        if (type != "multi") {
+            throw UnsupportedSoundPackException(
+                "Unsupported sound pack version/format. Only Mechvibes V2 multi-file packs are supported."
+            )
+        }
+        requireSupportedVersion(config)
 
         val name = config.optString("name").trim().ifEmpty { "Imported sound pack" }
         val configuredId = config.optString("id").trim()
@@ -212,15 +276,24 @@ internal class CustomSoundPackRepository(
         val release = mutableMapOf<Int, List<File>>()
         val definitions = config.optJSONObject("defines") ?: JSONObject()
         definitions.keys().forEach { rawKey ->
-            val isRelease = rawKey.endsWith("-up")
-            val keyCode = rawKey.removeSuffix("-up").toIntOrNull() ?: return@forEach
-            val files = resolveAudioPattern(root, definitions.optString(rawKey))
-            if (files.isNotEmpty()) {
-                if (isRelease) release[keyCode] = files else press[keyCode] = files
+            // Compatibility fix: skip unknown or unparseable keys and keep loading the rest of the pack.
+            try {
+                val isRelease = rawKey.endsWith("-up")
+                val keyCode = rawKey.removeSuffix("-up").trim().toIntOrNull() ?: return@forEach
+                if (!isKnownSoundKeyCode(keyCode)) return@forEach
+                val files = resolveAudioPattern(root, definitions.optString(rawKey))
+                if (files.isNotEmpty()) {
+                    if (isRelease) release[keyCode] = files else press[keyCode] = files
+                }
+            } catch (error: Exception) {
+                Log.w("CustomSoundPack", "Skipping key definition $rawKey: ${error.message}")
             }
         }
-        require(defaultPress.isNotEmpty() || press.isNotEmpty()) {
-            "The pack does not contain any playable key-down audio files."
+        if (defaultPress.isEmpty() && press.isEmpty()) {
+            // Compatibility fix: tell the user that referenced audio files are missing.
+            throw SoundPackImportException(
+                "The sound pack is missing playable audio files. Check the audio paths in config.json."
+            )
         }
         return CustomSoundPack(
             id = id,
@@ -237,13 +310,36 @@ internal class CustomSoundPackRepository(
         if (pattern.isBlank()) return emptyList()
         val candidates = expandNumberRange(pattern)
         return candidates.mapNotNull { relativePath ->
-            val safePath = runCatching { validatedArchivePath(relativePath) }.getOrNull() ?: return@mapNotNull null
-            val file = File(root, safePath)
+            // Compatibility fix: clean extra "./" segments and match paths case-insensitively.
+            val safePath = normalizeAudioPath(relativePath) ?: return@mapNotNull null
+            val file = findAudioFile(root, safePath) ?: return@mapNotNull null
             val rootPath = root.canonicalPath + File.separator
-            val supported = file.extension.lowercase() in AUDIO_EXTENSIONS
-            file.takeIf { supported && it.isFile && it.canonicalPath.startsWith(rootPath) }
+            file.takeIf { it.isFile && it.canonicalPath.startsWith(rootPath) }
         }
     }
+
+    // Compatibility fix: normalize relative audio paths without weakening traversal checks.
+    private fun normalizeAudioPath(rawPath: String): String? {
+        val validated = runCatching { validatedArchivePath(rawPath.trim()) }.getOrNull() ?: return null
+        val cleaned = validated.split('/').filter { it.isNotEmpty() && it != "." }.joinToString("/")
+        return cleaned.ifEmpty { null }
+    }
+
+    // Compatibility fix: exact path first, then case-insensitive relative path lookup inside the pack.
+    private fun findAudioFile(root: File, relativePath: String): File? {
+        if (relativePath.substringAfterLast('.', "").lowercase() !in AUDIO_EXTENSIONS) return null
+        val rootPath = root.canonicalPath + File.separator
+        val direct = File(root, relativePath)
+        if (direct.isFile && direct.canonicalPath.startsWith(rootPath)) return direct
+        val target = relativePath.lowercase()
+        return root.walkTopDown()
+            .filter { it.isFile && it.extension.lowercase() in AUDIO_EXTENSIONS }
+            .firstOrNull { it.relativeTo(root).invariantSeparatorsPath.lowercase() == target }
+            ?.takeIf { it.canonicalPath.startsWith(rootPath) }
+    }
+
+    // Compatibility fix: skip key codes that Bluke cannot map from any HID key.
+    private fun isKnownSoundKeyCode(keyCode: Int): Boolean = keyCode in knownSoundKeyCodes
 
     private fun stableId(name: String, config: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -277,7 +373,15 @@ internal fun expandNumberRange(pattern: String): List<String> {
     return (start..end).map { value -> pattern.replaceRange(match.range, value.toString()) }
 }
 
+// Compatibility fix: key codes reachable from Bluke HID keys.
+private val knownSoundKeyCodes: Set<Int> by lazy {
+    (0..0xFF).mapNotNull(::mechvibesKeyCodeForHid).toSet()
+}
+
 private class UnsupportedSoundPackException(message: String) : IllegalArgumentException(message)
+
+// Compatibility fix: dedicated import failure with a clear user-facing reason.
+private class SoundPackImportException(message: String) : IllegalArgumentException(message)
 
 internal fun mechvibesKeyCodeForHid(hidCode: Int): Int? = when (hidCode) {
     in 0x04..0x1d -> intArrayOf(

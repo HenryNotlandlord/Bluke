@@ -137,6 +137,80 @@ class CustomSoundPackRepositoryTest {
         assertNull(repository.selectedPackId())
     }
 
+    @Test
+    fun importsWrapperFolderPackWithLoosePathsAndUnknownKeys() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = CustomSoundPackRepository(context)
+        val archive = zip(
+            "Wrapped Pack/config.json" to """
+                {
+                  "id": "loose-v2-pack",
+                  "name": "Loose V2",
+                  "version": 2,
+                  "key_define_type": "multi",
+                  "sound": "./Sound/Press_{0-1}.OGG",
+                  "soundup": "./SOUND/Release.mp3",
+                  "defines": {
+                    "30": "./sound/PRESS_0.ogg",
+                    "not_a_key": "missing.ogg",
+                    "999999": "unknown.ogg"
+                  }
+                }
+            """.trimIndent().toByteArray(),
+            "Wrapped Pack/Sound/PRESS_0.OGG" to byteArrayOf(1),
+            "Wrapped Pack/sound/press_1.ogg" to byteArrayOf(2),
+            "Wrapped Pack/SOUND/RELEASE.MP3" to byteArrayOf(3),
+            "Wrapped Pack/sound/press_0.ogg" to byteArrayOf(4),
+        )
+
+        val result = repository.importZip(ByteArrayInputStream(archive))
+
+        assertTrue(result is SoundPackImportResult.Success)
+        val pack = (result as SoundPackImportResult.Success).pack
+        assertEquals("loose-v2-pack", repository.selectedPackId())
+        assertEquals(2, pack.defaultPressFiles.size)
+        assertEquals(1, pack.defaultReleaseFiles.size)
+        assertEquals(1, pack.pressFiles.getValue(30).size)
+        assertTrue(!pack.pressFiles.containsKey(999999))
+    }
+
+    @Test
+    fun reportsDistinctImportFailureMessages() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = CustomSoundPackRepository(context)
+
+        val missingConfig = repository.importZip(ByteArrayInputStream(zip("readme.txt" to byteArrayOf(1))))
+        assertTrue(missingConfig is SoundPackImportResult.Failure)
+        assertTrue((missingConfig as SoundPackImportResult.Failure).message.contains("config.json"))
+
+        val badJson = repository.importZip(
+            ByteArrayInputStream(zip("config.json" to "{ broken".toByteArray()))
+        )
+        assertTrue(badJson is SoundPackImportResult.Failure)
+        assertTrue((badJson as SoundPackImportResult.Failure).message.contains("JSON"))
+
+        val badVersion = repository.importZip(
+            ByteArrayInputStream(zip(
+                "config.json" to """
+                    { "name": "Old", "version": 1, "key_define_type": "multi", "sound": "a.ogg" }
+                """.trimIndent().toByteArray(),
+                "a.ogg" to byteArrayOf(1),
+            ))
+        )
+        assertTrue(badVersion is SoundPackImportResult.Failure)
+        assertTrue((badVersion as SoundPackImportResult.Failure).message.contains("version"))
+
+        val missingAudio = repository.importZip(
+            ByteArrayInputStream(zip(
+                "config.json" to """
+                    { "name": "No Audio", "version": 2, "key_define_type": "multi", "sound": "missing.ogg" }
+                """.trimIndent().toByteArray(),
+            ))
+        )
+        assertTrue(missingAudio is SoundPackImportResult.Failure)
+        assertTrue((missingAudio as SoundPackImportResult.Failure).message.contains("audio"))
+    }
+
     private fun multiFileArchive(id: String, name: String): ByteArray = zip(
         "config.json" to """
             {
