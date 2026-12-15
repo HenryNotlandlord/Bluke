@@ -116,7 +116,8 @@ import dev.arnv.bluke.ScreenCastRuntime
 import dev.arnv.bluke.screencast.ScreenCastProtocol
 import dev.arnv.bluke.screencast.CastReceiverError
 import dev.arnv.bluke.screencast.ScreenCastReceiver
-import dev.arnv.bluke.screencast.WebCastFrame
+import dev.arnv.bluke.screencast.ImageCastFrame
+import dev.arnv.bluke.screencast.PcCastFrameBus
 import dev.arnv.bluke.screencast.WebCastFrameBus
 import dev.arnv.bluke.screencast.WebCastProtocol
 import androidx.compose.foundation.layout.ColumnScope
@@ -141,6 +142,7 @@ fun ScreenCastView(
     val view = LocalView.current
     val runtime by ScreenCastRuntime.state.collectAsState()
     val webFrame by WebCastFrameBus.frame.collectAsState()
+    val pcFrame by PcCastFrameBus.frame.collectAsState()
     var modeMenuExpanded by remember { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableIntStateOf(CastTab.COMPUTER.ordinal) }
     var connected by rememberSaveable { mutableStateOf(false) }
@@ -160,7 +162,7 @@ fun ScreenCastView(
     }
     var quality by rememberSaveable { mutableIntStateOf(1) }
     var frameRate by rememberSaveable { mutableIntStateOf(1) }
-    var pcAddress by rememberSaveable { mutableStateOf(localIpv4Address()) }
+    var pcAddress by rememberSaveable { mutableStateOf("") }
     var mobileAddress by rememberSaveable { mutableStateOf("") }
     var pcPort by rememberSaveable { mutableStateOf(DEFAULT_CAST_PORT.toString()) }
     var mobilePort by rememberSaveable { mutableStateOf(DEFAULT_CAST_PORT.toString()) }
@@ -173,6 +175,12 @@ fun ScreenCastView(
     var receiverVideoWidth by remember { mutableIntStateOf(0) }
     var receiverVideoHeight by remember { mutableIntStateOf(0) }
     var receiverInstance by remember { mutableStateOf<ScreenCastReceiver?>(null) }
+    var pcConnected by remember { mutableStateOf(false) }
+    var pcConnecting by remember { mutableStateOf(false) }
+    var pcCasting by remember { mutableStateOf(false) }
+    var pcError by remember { mutableStateOf<String?>(null) }
+    var pcReconnectToken by remember { mutableIntStateOf(0) }
+    var pcReceiverInstance by remember { mutableStateOf<ScreenCastReceiver?>(null) }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -285,6 +293,7 @@ fun ScreenCastView(
                 portrait = portraitPhone,
                 audioEnabled = audioEnabled,
                 webCast = selectedTab == CastTab.WEB.ordinal,
+                pcCast = selectedTab == CastTab.COMPUTER.ordinal,
             )
         } else {
             localError = context.getString(R.string.screen_cast_overlay_permission_required)
@@ -371,8 +380,72 @@ fun ScreenCastView(
         }
     }
 
+    DisposableEffect(pcConnected, activeTab, pcAddress, pcPort, pcReconnectToken) {
+        val host = pcAddress.trim()
+        val port = pcPort.toIntOrNull() ?: DEFAULT_CAST_PORT
+        if (pcConnected && activeTab == CastTab.COMPUTER && host.isNotBlank()) {
+            var disposed = false
+            pcConnecting = true
+            val receiver = ScreenCastReceiver(
+                host = host,
+                port = port,
+                surface = null,
+                audioEnabled = audioEnabled,
+                imageFrameBus = PcCastFrameBus,
+                initialControlJson = pcControlJson(quality, frameRate, portraitPhone, audioEnabled),
+                listener = object : ScreenCastReceiver.Listener {
+                    override fun onConnecting() {
+                        if (disposed) return
+                        pcConnecting = true
+                        pcCasting = false
+                    }
+
+                    override fun onStreamStarted(width: Int, height: Int, orientation: Int) {
+                        if (disposed) return
+                        pcConnecting = false
+                        pcCasting = true
+                        pcError = null
+                    }
+
+                    override fun onStopped(error: CastReceiverError?) {
+                        if (disposed) return
+                        pcConnecting = false
+                        pcCasting = false
+                        if (error == CastReceiverError.STREAM_TIMEOUT || error == CastReceiverError.DISCONNECTED) {
+                            if (pcReconnectToken < MAX_PC_RECONNECT) {
+                                pcReconnectToken += 1
+                                return
+                            }
+                        }
+                        if (error != null) {
+                            pcConnected = false
+                            pcError = receiverErrorMessage(context, error)
+                            PcCastFrameBus.clear()
+                        }
+                    }
+                },
+            )
+            pcReceiverInstance = receiver
+            receiver.start()
+            onDispose {
+                disposed = true
+                if (pcReceiverInstance === receiver) pcReceiverInstance = null
+                receiver.stop()
+                pcConnecting = false
+                pcCasting = false
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
     LaunchedEffect(audioEnabled) {
         receiverInstance?.setAudioEnabled(audioEnabled)
+        pcReceiverInstance?.setAudioEnabled(audioEnabled)
+    }
+
+    LaunchedEffect(quality, frameRate, portraitPhone, audioEnabled) {
+        pcReceiverInstance?.sendControl(pcControlJson(quality, frameRate, portraitPhone, audioEnabled))
     }
 
     LaunchedEffect(audioEnabled, quality, frameRate, portraitPhone) {
@@ -556,21 +629,26 @@ fun ScreenCastView(
         ) {
             PreviewPanel(
                 connected = when (activeTab) {
+                    CastTab.COMPUTER -> pcConnected && pcCasting
                     CastTab.WEB -> runtime.isWebCasting
                     CastTab.MOBILE -> if (isSender) runtime.hasCastClient else receiverConnected
-                    else -> connected
                 },
                 connecting = when (activeTab) {
+                    CastTab.COMPUTER -> pcConnecting || (pcConnected && !pcCasting)
                     CastTab.WEB -> runtime.isWebServiceRunning && !runtime.isWebCasting
                     CastTab.MOBILE -> (isSender && runtime.isProjectionActive && !runtime.hasCastClient) ||
                         (!isSender && receiverConnecting)
-                    else -> false
                 },
-                disconnected = activeTab == CastTab.MOBILE && receiverError != null,
-                portraitMode = (activeTab == CastTab.MOBILE || activeTab == CastTab.WEB) && portraitPhone,
+                disconnected = (activeTab == CastTab.MOBILE && receiverError != null) ||
+                    (activeTab == CastTab.COMPUTER && pcError != null),
+                portraitMode = portraitPhone,
                 showVideo = activeTab == CastTab.MOBILE && !isSender && connected,
-                showWeb = activeTab == CastTab.WEB,
-                webFrame = webFrame,
+                showImage = activeTab == CastTab.WEB || activeTab == CastTab.COMPUTER,
+                imageFrame = when (activeTab) {
+                    CastTab.WEB -> webFrame
+                    CastTab.COMPUTER -> pcFrame
+                    else -> null
+                },
                 videoWidth = receiverVideoWidth,
                 videoHeight = receiverVideoHeight,
                 onSurfaceAvailable = { receiverSurface = it },
@@ -613,6 +691,7 @@ fun ScreenCastView(
                                 portrait = portraitPhone,
                                 audioEnabled = audioEnabled,
                                 webCast = activeTab == CastTab.WEB,
+                                pcCast = activeTab == CastTab.COMPUTER,
                             )
                         } else {
                             val intent = Intent(
@@ -627,6 +706,7 @@ fun ScreenCastView(
             runtime.errorMessage?.let { ErrorBanner(it) }
             localError?.let { ErrorBanner(it) }
             receiverError?.let { ErrorBanner(it) }
+            pcError?.let { ErrorBanner(it) }
 
             when (activeTab) {
                 CastTab.COMPUTER -> ComputerCastPage(
@@ -634,31 +714,32 @@ fun ScreenCastView(
                     onAddressChange = { pcAddress = it },
                     port = pcPort,
                     onPortChange = { pcPort = it },
-                    connected = connected,
+                    connected = pcConnected,
+                    connecting = pcConnecting,
+                    casting = pcCasting,
+                    quality = quality,
+                    onQualityChange = { quality = it },
+                    frameRate = frameRate,
+                    onFrameRateChange = { frameRate = it },
+                    portraitPhone = portraitPhone,
+                    onPortraitChange = { portraitPhone = it },
                     onConnect = {
                         if (isValidEndpoint(pcAddress, pcPort)) {
-                            connected = true
+                            pcReconnectToken = 0
+                            pcError = null
+                            pcConnected = true
                             localError = null
                         } else {
                             localError = context.getString(R.string.screen_cast_invalid_address)
                         }
                     },
-                    onDisconnect = { connected = false },
-                    onStartCasting = {
-                        if (runtime.isProjectionActive) {
-                            requestProjectionStop(context)
-                        } else {
-                            permissionStep = ProjectionPermissionStep.CHECK_MICROPHONE
-                        }
-                    },
-                    projectionActive = runtime.isProjectionActive,
-                    onOpenDownloads = {
-                        try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL))
-                            context.startActivity(intent)
-                        } catch (error: ActivityNotFoundException) {
-                            localError = context.getString(R.string.screen_cast_link_unavailable)
-                        }
+                    onDisconnect = {
+                        pcConnected = false
+                        pcReconnectToken = 0
+                        pcConnecting = false
+                        pcCasting = false
+                        pcError = null
+                        PcCastFrameBus.clear()
                     },
                 )
                 CastTab.WEB -> WebCastPage(
@@ -756,8 +837,8 @@ private fun PreviewPanel(
     disconnected: Boolean,
     portraitMode: Boolean,
     showVideo: Boolean = false,
-    showWeb: Boolean = false,
-    webFrame: WebCastFrame? = null,
+    showImage: Boolean = false,
+    imageFrame: ImageCastFrame? = null,
     videoWidth: Int = 0,
     videoHeight: Int = 0,
     onSurfaceAvailable: (Surface?) -> Unit = {},
@@ -810,10 +891,10 @@ private fun PreviewPanel(
                         },
                     )
                 }
-            } else if (showWeb && webFrame != null) {
+            } else if (showImage && imageFrame != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Image(
-                        bitmap = webFrame.bitmap.asImageBitmap(),
+                        bitmap = imageFrame.bitmap.asImageBitmap(),
                         contentDescription = context.getString(R.string.screen_cast_preview),
                         contentScale = ContentScale.Fit,
                         modifier = (
@@ -898,11 +979,16 @@ private fun ComputerCastPage(
     port: String,
     onPortChange: (String) -> Unit,
     connected: Boolean,
+    connecting: Boolean,
+    casting: Boolean,
+    quality: Int,
+    onQualityChange: (Int) -> Unit,
+    frameRate: Int,
+    onFrameRateChange: (Int) -> Unit,
+    portraitPhone: Boolean,
+    onPortraitChange: (Boolean) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
-    onStartCasting: () -> Unit,
-    projectionActive: Boolean,
-    onOpenDownloads: () -> Unit,
 ) {
     val context = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -912,8 +998,24 @@ private fun ComputerCastPage(
                 color = Color(0xFFB7BAC5),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
-                Text(context.getString(R.string.screen_cast_view_project))
+            Text(
+                PC_SERVER_DOC_URL,
+                color = Color(0xFF8AB4FF),
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.clickable { copyToClipboard(context, PC_SERVER_DOC_URL) },
+            )
+            Text(
+                context.getString(R.string.screen_cast_computer_script_hint),
+                color = Color(0xFFB7BAC5),
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedButton(
+                onClick = { copyToClipboard(context, PC_SERVER_DOC_URL) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(context.getString(R.string.screen_cast_copy_pc_server_link))
             }
         }
         SectionCard(title = context.getString(R.string.screen_cast_connection), icon = Icons.Default.Devices) {
@@ -923,29 +1025,52 @@ private fun ComputerCastPage(
                 port = port,
                 onPortChange = onPortChange,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = if (connected) onDisconnect else onConnect,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(context.getString(if (connected) R.string.ui_disconnect else R.string.ui_connect))
-                }
-                OutlinedButton(
-                    onClick = onStartCasting,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text(
-                        context.getString(
-                            if (projectionActive) R.string.screen_cast_stop_casting
-                            else R.string.screen_cast_start_casting,
-                        ),
-                    )
-                }
+            val statusText = when {
+                casting -> context.getString(R.string.screen_cast_pc_status_connected)
+                connected || connecting -> context.getString(R.string.screen_cast_pc_status_connecting, address, port)
+                else -> context.getString(R.string.screen_cast_pc_status_disconnected)
+            }
+            Text(
+                statusText,
+                color = if (casting) Color(0xFF8BE0B0) else Color(0xFFB7BAC5),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(
+                onClick = if (connected) onDisconnect else onConnect,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(context.getString(if (connected) R.string.ui_disconnect else R.string.ui_connect))
             }
             Text(
                 context.getString(R.string.screen_cast_connection_placeholder),
-                color = Color(0xFFFFC46B),
+                color = Color(0xFFB7BAC5),
                 style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        SectionCard(title = context.getString(R.string.screen_cast_settings), icon = Icons.Default.Cast) {
+            Text(context.getString(R.string.screen_cast_quality), color = Color(0xFFB7BAC5))
+            ChoiceRow(
+                options = listOf(
+                    context.getString(R.string.screen_cast_quality_fluent),
+                    context.getString(R.string.screen_cast_quality_standard),
+                    context.getString(R.string.screen_cast_quality_high),
+                    context.getString(R.string.screen_cast_quality_original),
+                ),
+                selectedIndex = quality,
+                onSelected = onQualityChange,
+            )
+            Text(context.getString(R.string.screen_cast_frame_rate), color = Color(0xFFB7BAC5))
+            ChoiceRow(
+                options = listOf("15", "30", "60"),
+                selectedIndex = frameRate,
+                onSelected = onFrameRateChange,
+                suffix = " fps",
+            )
+            SwitchRow(
+                title = context.getString(R.string.screen_cast_portrait_phone),
+                subtitle = context.getString(R.string.screen_cast_portrait_help),
+                checked = portraitPhone,
+                onCheckedChange = onPortraitChange,
             )
         }
         QuickStartCard(
@@ -954,6 +1079,7 @@ private fun ComputerCastPage(
                 context.getString(R.string.screen_cast_pc_step_one),
                 context.getString(R.string.screen_cast_pc_step_two),
                 context.getString(R.string.screen_cast_pc_step_three),
+                context.getString(R.string.screen_cast_pc_step_four),
             ),
         )
     }
@@ -1365,6 +1491,7 @@ private fun requestOverlay(
     portrait: Boolean = true,
     audioEnabled: Boolean = true,
     webCast: Boolean = false,
+    pcCast: Boolean = false,
 ) {
     context.startService(
         Intent(context, ScreenCastForegroundService::class.java).apply {
@@ -1378,6 +1505,7 @@ private fun requestOverlay(
                 putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PORTRAIT, portrait)
                 putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_AUDIO_ENABLED, audioEnabled)
                 putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_WEB, webCast)
+                putExtra(ScreenCastForegroundService.EXTRA_OVERLAY_PC, pcCast)
             }
         },
     )
@@ -1439,6 +1567,9 @@ private fun sendWebConfig(
         Log.w("ScreenCastView", "Unable to update web cast config", error)
     }
 }
+
+private fun pcControlJson(quality: Int, frameRate: Int, portrait: Boolean, audioEnabled: Boolean): String =
+    "{\"type\":\"config\",\"quality\":$quality,\"fps\":$frameRate,\"portrait\":$portrait,\"audioEnabled\":$audioEnabled}"
 
 private fun sendAudioUpdate(context: Context, enabled: Boolean, useMicrophone: Boolean) {
     try {
@@ -1518,6 +1649,8 @@ private fun receiverErrorMessage(context: Context, error: CastReceiverError): St
 
 private const val DEFAULT_CAST_PORT = ScreenCastProtocol.DEFAULT_PORT
 private const val DEFAULT_WEB_CAST_PORT = WebCastProtocol.DEFAULT_HTTPS_PORT
+private const val MAX_PC_RECONNECT = 2
+private const val PC_SERVER_DOC_URL = "https://github.com/HenryNotlandlord/Bluke/tree/main/pc-server"
 private const val SCREEN_CAST_AUDIO_ENABLED_KEY = "screen_cast_audio_enabled"
 private const val SCREEN_CAST_AUDIO_SOURCE_KEY = "screen_cast_audio_source"
 private const val AUDIO_SOURCE_SYSTEM = "system"

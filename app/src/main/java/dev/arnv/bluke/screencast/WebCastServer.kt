@@ -1,17 +1,9 @@
 package dev.arnv.bluke.screencast
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
-import android.os.Build
 import android.util.Base64
 import android.util.Log
 import dev.arnv.bluke.R
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.GeneralName
@@ -40,10 +32,7 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.Collections
 import java.util.Date
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -55,23 +44,6 @@ data class WebCastConfig(
     val frameRateIndex: Int = 1,
     val portrait: Boolean = true,
 )
-
-data class WebCastFrame(val bitmap: Bitmap, val id: Long)
-
-/** Latest decoded browser frame, shared by the preview page and the floating window. */
-object WebCastFrameBus {
-    private val counter = AtomicLong(0)
-    private val mutableFrame = MutableStateFlow<WebCastFrame?>(null)
-    val frame = mutableFrame.asStateFlow()
-
-    fun publish(bitmap: Bitmap) {
-        mutableFrame.value = WebCastFrame(bitmap, counter.incrementAndGet())
-    }
-
-    fun clear() {
-        mutableFrame.value = null
-    }
-}
 
 /**
  * Small HTTPS + WebSocket server for browser screen casting.
@@ -101,7 +73,7 @@ class WebCastServer(
     @Volatile
     private var clientConnection: WebSocketConnection? = null
     private val casting = AtomicBoolean(false)
-    private val audioPlayer = WebAudioPlayer()
+    private val audioPlayer = PcmAudioPlayer("WebCastAudio")
 
     fun start() {
         if (running) return
@@ -111,7 +83,7 @@ class WebCastServer(
 
     fun updateConfig(newConfig: WebCastConfig) {
         config = newConfig
-        audioPlayer.setPlaybackEnabled(newConfig.audioEnabled)
+                        audioPlayer.setEnabled(newConfig.audioEnabled)
         val connection = clientConnection
         if (connection != null) {
             connection.sendText(configJson(newConfig))
@@ -146,7 +118,7 @@ class WebCastServer(
             } catch (_: InterruptedException) {
             }
         }
-        audioPlayer.setPlaybackEnabled(false)
+        audioPlayer.setEnabled(false)
         audioPlayer.stop()
         resetCasting()
         listener.onClientConnected(false)
@@ -205,7 +177,7 @@ class WebCastServer(
             val connection = clientConnection
             clientConnection = null
             connection?.close()
-            audioPlayer.setPlaybackEnabled(false)
+            audioPlayer.setEnabled(false)
             audioPlayer.stop()
             resetCasting()
             if (wasRunning) {
@@ -311,7 +283,7 @@ class WebCastServer(
         clientConnection = connection
         if (previous != null && previous !== connection) previous.close()
         audioPlayer.start()
-        audioPlayer.setPlaybackEnabled(config.audioEnabled)
+        audioPlayer.setEnabled(config.audioEnabled)
         listener.onClientConnected(true)
         connection.sendText(configJson(config))
         try {
@@ -341,7 +313,7 @@ class WebCastServer(
         } finally {
             if (clientConnection === connection) {
                 clientConnection = null
-                audioPlayer.setPlaybackEnabled(false)
+                audioPlayer.setEnabled(false)
                 resetCasting()
                 listener.onClientConnected(false)
                 listener.onCastingChanged(false)
@@ -361,7 +333,7 @@ class WebCastServer(
     private fun handleBinaryMessage(payload: ByteArray) {
         when (val message = WebCastProtocol.parse(payload)) {
             is WebCastProtocol.VideoFrame -> {
-                val bitmap = decodeFrame(message.data) ?: return
+                val bitmap = ImageFrameDecoder.decode(message.data) ?: return
                 if (casting.compareAndSet(false, true)) {
                     listener.onCastingChanged(true)
                 }
@@ -372,19 +344,6 @@ class WebCastServer(
                 audioPlayer.offer(ScreenCastAudioFrame(message.format, message.timestampUs, message.data))
             }
             null -> Unit
-        }
-    }
-
-    private fun decodeFrame(data: ByteArray): Bitmap? {
-        if (data.isEmpty()) return null
-        return try {
-            val options = BitmapFactory.Options().apply {
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            BitmapFactory.decodeByteArray(data, 0, data.size, options)
-        } catch (error: Exception) {
-            Log.w(TAG, "Unable to decode web cast frame", error)
-            null
         }
     }
 
@@ -573,178 +532,6 @@ class WebCastServer(
         }
     }
 
-    private inner class WebAudioPlayer {
-        private val queue = ArrayBlockingQueue<ScreenCastAudioFrame>(AUDIO_QUEUE_CAPACITY)
-        @Volatile
-        private var active = false
-        @Volatile
-        private var playbackEnabled = false
-        private var thread: Thread? = null
-        private var track: AudioTrack? = null
-        private var trackFormat: ScreenCastAudioFormat? = null
-
-        fun start() {
-            if (active) return
-            active = true
-            thread = Thread({ loop() }, "BlukeWebCastAudio").apply { start() }
-        }
-
-        fun setPlaybackEnabled(enabled: Boolean) {
-            playbackEnabled = enabled
-            if (!enabled) queue.clear()
-        }
-
-        fun clearQueue() {
-            queue.clear()
-        }
-
-        fun offer(frame: ScreenCastAudioFrame) {
-            if (queue.remainingCapacity() == 0) queue.poll()
-            queue.offer(frame)
-        }
-
-        fun stop() {
-            active = false
-            playbackEnabled = false
-            queue.clear()
-            val worker = thread
-            thread = null
-            if (worker != null && worker !== Thread.currentThread()) {
-                try {
-                    worker.interrupt()
-                    worker.join(500)
-                } catch (_: InterruptedException) {
-                }
-            }
-            releaseTrack()
-        }
-
-        private fun loop() {
-            try {
-                while (active) {
-                    if (!playbackEnabled) {
-                        releaseTrack()
-                        queue.clear()
-                        try {
-                            Thread.sleep(30)
-                        } catch (_: InterruptedException) {
-                            break
-                        }
-                        continue
-                    }
-                    val frame = try {
-                        queue.poll(80, TimeUnit.MILLISECONDS)
-                    } catch (_: InterruptedException) {
-                        break
-                    }
-                    if (frame == null) {
-                        if (!playbackEnabled) {
-                            releaseTrack()
-                            queue.clear()
-                        }
-                        continue
-                    }
-                    if (!playbackEnabled) {
-                        queue.clear()
-                        releaseTrack()
-                        continue
-                    }
-                    if (frame.data.isEmpty()) continue
-                    val audioTrack = ensureTrack(frame.format) ?: continue
-                    try {
-                        if (audioTrack.playState != AudioTrack.PLAYSTATE_PLAYING) audioTrack.play()
-                        var offset = 0
-                        while (offset < frame.data.size && active && playbackEnabled) {
-                            val written = audioTrack.write(
-                                frame.data,
-                                offset,
-                                frame.data.size - offset,
-                                AudioTrack.WRITE_BLOCKING,
-                            )
-                            if (written <= 0) break
-                            offset += written
-                        }
-                    } catch (error: Exception) {
-                        Log.w(TAG, "Web cast audio playback failed", error)
-                        releaseTrack()
-                    }
-                }
-            } finally {
-                releaseTrack()
-                queue.clear()
-            }
-        }
-
-        private fun ensureTrack(format: ScreenCastAudioFormat): AudioTrack? {
-            val existing = track
-            if (existing != null && trackFormat == format) return existing
-            releaseTrack()
-            if (format.bitDepth != 16) return null
-            val channelMask = if (format.channelCount >= 2) {
-                AudioFormat.CHANNEL_OUT_STEREO
-            } else {
-                AudioFormat.CHANNEL_OUT_MONO
-            }
-            val minBuffer = AudioTrack.getMinBufferSize(
-                format.sampleRate,
-                channelMask,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            if (minBuffer <= 0) return null
-            val builder = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                        .build(),
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(format.sampleRate)
-                        .setChannelMask(channelMask)
-                        .build(),
-                )
-                .setBufferSizeInBytes(maxOf(minBuffer * 2, 8_192))
-                .setTransferMode(AudioTrack.MODE_STREAM)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-            }
-            val created = try {
-                builder.build()
-            } catch (error: Exception) {
-                Log.w(TAG, "Unable to build web cast AudioTrack", error)
-                return null
-            }
-            if (created.state != AudioTrack.STATE_INITIALIZED) {
-                try {
-                    created.release()
-                } catch (_: Exception) {
-                }
-                return null
-            }
-            track = created
-            trackFormat = format
-            return created
-        }
-
-        private fun releaseTrack() {
-            val current = track
-            track = null
-            trackFormat = null
-            if (current != null) {
-                try {
-                    if (current.playState == AudioTrack.PLAYSTATE_PLAYING) current.stop()
-                } catch (_: Exception) {
-                }
-                try {
-                    current.release()
-                } catch (_: Exception) {
-                }
-            }
-        }
-    }
-
     private fun buildHtml(address: String, port: Int, current: WebCastConfig): String {
         val url = "https://$address:$port"
         return HTML_PAGE
@@ -761,7 +548,6 @@ class WebCastServer(
         private const val HTTP_TIMEOUT_MS = 8_000
         private const val MAX_HEADER_BYTES = 16 * 1024
         private const val MAX_WS_PAYLOAD = 10 * 1024 * 1024
-        private const val AUDIO_QUEUE_CAPACITY = 12
 
         private const val WS_OPCODE_CONTINUATION = 0x0
         private const val WS_OPCODE_TEXT = 0x1

@@ -65,6 +65,11 @@ object ScreenCastProtocol {
 
     // Video codec identifiers.
     const val VIDEO_CODEC_H264 = 1
+    const val VIDEO_CODEC_IMAGE_JPEG = 2
+    const val VIDEO_CODEC_IMAGE_WEBP = 3
+
+    fun isImageVideoCodec(codec: Int): Boolean =
+        codec == VIDEO_CODEC_IMAGE_JPEG || codec == VIDEO_CODEC_IMAGE_WEBP
 
     // Orientation identifiers.
     const val ORIENTATION_PORTRAIT = 0

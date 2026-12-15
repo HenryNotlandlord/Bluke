@@ -29,6 +29,7 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.arnv.bluke.screencast.CastReceiverError
+import dev.arnv.bluke.screencast.PcCastFrameBus
 import dev.arnv.bluke.screencast.ScreenCastProtocol
 import dev.arnv.bluke.screencast.ScreenCastReceiver
 import dev.arnv.bluke.screencast.ScreenCastSender
@@ -83,6 +84,7 @@ class ScreenCastForegroundService : Service() {
     private var overlayBaseWidthPx: Int = 0
     private var overlayBaseHeightPx: Int = 0
     private var overlayWebMode = false
+    private var overlayPcMode = false
     private var overlayPortrait = true
     private var overlayWebImageView: ImageView? = null
     private var overlayWebScope: CoroutineScope? = null
@@ -441,7 +443,7 @@ class ScreenCastForegroundService : Service() {
     }
 
     private fun refreshWebOverlayStatus() {
-        if (!overlayWebMode) return
+        if (!overlayWebMode || overlayPcMode) return
         val state = ScreenCastRuntime.state.value
         val text = when {
             state.isWebCasting -> getString(R.string.screen_cast_overlay_connected)
@@ -451,15 +453,24 @@ class ScreenCastForegroundService : Service() {
         updateOverlayStatus(text)
     }
 
-    private fun startWebOverlayCollector() {
+    private fun startImageOverlayCollector() {
         overlayWebScope?.cancel()
         overlayWebFrameId = 0
+        val bus = if (overlayPcMode) PcCastFrameBus else WebCastFrameBus
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         overlayWebScope = scope
         scope.launch {
-            WebCastFrameBus.frame.collect { frame ->
-                if (!overlayWebMode || overlayView == null) return@collect
-                if (frame != null && frame.id != overlayWebFrameId) {
+            bus.frame.collect { frame ->
+                if ((!overlayWebMode && !overlayPcMode) || overlayView == null) return@collect
+                if (frame == null) {
+                    if (overlayWebFrameId != 0L) {
+                        overlayWebFrameId = 0
+                        overlayWebImageView?.setImageBitmap(null)
+                        updateOverlayStatus(getString(R.string.screen_cast_overlay_disconnected))
+                    }
+                    return@collect
+                }
+                if (frame.id != overlayWebFrameId) {
                     overlayWebFrameId = frame.id
                     overlayWebImageView?.setImageBitmap(frame.bitmap)
                     updateOverlayStatus(getString(R.string.screen_cast_overlay_connected))
@@ -486,7 +497,9 @@ class ScreenCastForegroundService : Service() {
         overlayAudioEnabled = intent?.getBooleanExtra(EXTRA_OVERLAY_AUDIO_ENABLED, true) ?: true
         val startPortrait = intent?.getBooleanExtra(EXTRA_OVERLAY_PORTRAIT, true) ?: true
         val webMode = intent?.getBooleanExtra(EXTRA_OVERLAY_WEB, false) ?: false
+        val pcMode = intent?.getBooleanExtra(EXTRA_OVERLAY_PC, false) ?: false
         overlayWebMode = webMode
+        overlayPcMode = pcMode
         overlayPortrait = startPortrait
 
         val windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -498,7 +511,7 @@ class ScreenCastForegroundService : Service() {
             }
             clipToOutline = true
         }
-        if (webMode) {
+        if (webMode || pcMode) {
             val image = ImageView(this).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setBackgroundColor(android.graphics.Color.BLACK)
@@ -569,9 +582,13 @@ class ScreenCastForegroundService : Service() {
             windowManager.addView(container, layoutParams)
             overlayView = container
             overlayStatus = status
-            if (webMode) {
-                refreshWebOverlayStatus()
-                startWebOverlayCollector()
+            if (webMode || pcMode) {
+                if (webMode) {
+                    refreshWebOverlayStatus()
+                } else {
+                    updateOverlayStatus(getString(R.string.screen_cast_status_connecting))
+                }
+                startImageOverlayCollector()
             } else if (overlayHost == null) {
                 updateOverlayStatus(getString(R.string.screen_cast_overlay_waiting))
             }
@@ -585,6 +602,7 @@ class ScreenCastForegroundService : Service() {
             overlaySurfaceCallbacks = null
             overlayWebImageView = null
             overlayWebMode = false
+            overlayPcMode = false
             ScreenCastRuntime.update {
                 it.copy(errorMessage = getString(R.string.screen_cast_overlay_permission_required))
             }
@@ -714,6 +732,7 @@ class ScreenCastForegroundService : Service() {
         val preview = overlayView
         overlayWebImageView = null
         overlayWebMode = false
+        overlayPcMode = false
         if (preview == null) return
         overlayView = null
         overlayStatus = null
@@ -772,6 +791,7 @@ class ScreenCastForegroundService : Service() {
         const val EXTRA_OVERLAY_PORTRAIT = "overlay_portrait"
         const val EXTRA_OVERLAY_AUDIO_ENABLED = "overlay_audio_enabled"
         const val EXTRA_OVERLAY_WEB = "overlay_web"
+        const val EXTRA_OVERLAY_PC = "overlay_pc"
 
         private const val CHANNEL_ID = "screen_cast"
         private const val NOTIFICATION_ID = 42

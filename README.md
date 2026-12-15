@@ -53,6 +53,17 @@ In the browser page, click **Start casting service**, choose **Entire screen** o
 
 Audio casting is controlled by the **Enable audio** switch and takes effect immediately. On the sender, **System audio** uses `AudioPlaybackCaptureConfiguration` on Android 10 or newer with `USAGE_MEDIA`, `USAGE_GAME` and `USAGE_UNKNOWN`. **Microphone** uses the MIC source. If system capture fails or the version is below Android 10, Bluke falls back to the MIC source. Audio needs the RECORD_AUDIO permission and the microphone foreground-service type on Android 14. Some video or music apps, and DRM content, block system audio capture, so the stream may be silent or only microphone audio works. When audio is off, video still streams normally. On the receiver, AudioTrack uses stream mode with low latency and is released when audio is turned off or the connection ends.
 
+### Computer cast (pc-server)
+
+The **Computer cast** tab receives screen frames from the bundled server in the `pc-server/` folder. The third-party `lbds-dntp-v1.0.0.exe` in the reference screenshot uses a private protocol and is not compatible; `pc-server/` provides equivalent features with the same length-prefixed TCP frame protocol as the Android receiver (JPEG image frames, PCM audio frames, config and heartbeat frames).
+
+- **Install:** install Python 3.10+ and run `py -3 -m pip install -r requirements.txt` in `pc-server/`. `Pillow` captures the screen; `numpy` and `sounddevice` add optional microphone audio.
+- **Start (Windows):** double-click `pc-server/start_pc_cast.bat`, or run `py -3 pc_server.py`. Choose quality, frame rate and optional microphone audio, then click **Start Server**. The window shows the local IP, status and log.
+- **Firewall:** allow Python on private networks when Windows asks, or run `netsh advfirewall firewall add rule name="Bluke PC Cast 7890" dir=in action=allow protocol=TCP localport=7890` as administrator.
+- **Connect:** keep phone and computer on the same Wi-Fi or hotspot. In Bluke's Computer cast tab enter the computer's local IP and port `7890` (the default), then tap **Connect**. The preview, floating window, audio switch, quality, frame rate and portrait/landscape switch work the same way as on other tabs.
+- **Protocol:** Android reads the 32-byte handshake and dispatches by codec: H.264 (`videoCodec=1`) uses MediaCodec on a SurfaceView, while JPEG/WebP image streams (`videoCodec=2/3`) use the shared image decoder and PcCastFrameBus. Audio uses the shared PCM AudioTrack player.
+- **Troubleshooting:** if the connection times out, check Wi-Fi/hotspot, firewall port 7890, computer IP and VPN; if the port is busy, change it on both sides; if audio is silent, enable **Enable audio** on the phone and microphone capture on the PC; keep the computer unlocked and awake. See `pc-server/README.md` for details.
+
 ## Build and Installation
 
 ### Prerequisites
