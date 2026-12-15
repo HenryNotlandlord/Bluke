@@ -125,6 +125,14 @@ class ScreenCastForegroundService : Service() {
         }
         try {
             val activeProjection = manager.getMediaProjection(resultCode, resultData)
+            if (activeProjection == null) {
+                ScreenCastRuntime.update {
+                    it.copy(errorMessage = getString(R.string.screen_cast_projection_unavailable))
+                }
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
             val callback = object : MediaProjection.Callback() {
                 override fun onStop() {
                     projection = null
