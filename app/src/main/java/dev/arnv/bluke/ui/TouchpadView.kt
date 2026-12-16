@@ -78,7 +78,13 @@ fun TouchpadView(
     val scope = rememberCoroutineScope()
     
     // Preferences & Config States
-    var buttonMode by remember { mutableStateOf(TrackpadButtonMode.CLICKPAD) }
+    var buttonMode by remember {
+        mutableStateOf(
+            sharedPrefs.getString(TRACKPAD_BUTTON_MODE_PREFERENCE, null)
+                ?.let { saved -> TrackpadButtonMode.entries.firstOrNull { it.name == saved } }
+                ?: TrackpadButtonMode.CLICKPAD
+        )
+    }
     var showNumpadLed by rememberSaveable { mutableStateOf(false) }
     var isVibrationEnabled by remember {
         mutableStateOf(sharedPrefs.getBoolean("touchpad_vibration_enabled", true))
@@ -127,6 +133,7 @@ fun TouchpadView(
         modifier = Modifier
             .fillMaxSize()
             .background(caseBrush)
+            .statusBarsPadding()
             .navigationBarsPadding()
             .testTag("touchpad_view_root")
     ) {
@@ -206,14 +213,16 @@ fun TouchpadView(
                         )
                     }
 
-                    // The mode-name button returns directly to keyboard mode.
+                    // The mode display button shows the current mode name.
+                    // Clicking follows the mode display target rule.
+                    val touchpadDisplayLabel = modeDisplayLabel(launchMode)
                     Row(
                         modifier = Modifier
                             .height(28.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(Color.White.copy(alpha = 0.15f))
                             .clickable {
-                                keyboardTouchpadModeTarget(launchMode)?.let(onModeChange)
+                                modeDisplayTarget(launchMode)?.let(onModeChange)
                             }
                             .padding(horizontal = 8.dp)
                             .testTag("touchpad_mode_display_btn"),
@@ -227,7 +236,7 @@ fun TouchpadView(
                             modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = resourceContext.getString(R.string.ui_touchpad_mode),
+                            text = touchpadDisplayLabel ?: "",
                             color = Color.White,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
@@ -340,6 +349,7 @@ fun TouchpadView(
                                 val values = TrackpadButtonMode.entries
                                 val nextMode = values[(buttonMode.ordinal + 1) % values.size]
                                 buttonMode = nextMode
+                                sharedPrefs.edit { putString(TRACKPAD_BUTTON_MODE_PREFERENCE, nextMode.name) }
                                 triggerVibration(15)
                             }
                             .padding(horizontal = 8.dp),
@@ -353,7 +363,7 @@ fun TouchpadView(
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            text = buttonMode.displayName,
+                            text = if (buttonMode == TrackpadButtonMode.CLICKPAD) resourceContext.getString(R.string.ui_touchpad) else buttonMode.displayName,
                             color = Color.White,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
@@ -520,11 +530,15 @@ fun TouchpadView(
                     }
                 }
 
-                MouseWheelStrip(
-                    btManager = btManager,
-                    modifier = Modifier.width(44.dp).fillMaxHeight(),
-                    mouseSoundPlayer = mouseSoundPlayer,
-                )
+                // The main touchpad mode scrolls with two fingers and uses the full width.
+                // Only the two/three button mouse modes keep the right-side wheel strip.
+                if (buttonMode != TrackpadButtonMode.CLICKPAD) {
+                    MouseWheelStrip(
+                        btManager = btManager,
+                        modifier = Modifier.width(44.dp).fillMaxHeight(),
+                        mouseSoundPlayer = mouseSoundPlayer,
+                    )
+                }
 
                 if (modifierPosition == TouchpadModifierPosition.RIGHT) {
                     TouchpadModifierRail(
@@ -587,6 +601,7 @@ internal fun MouseWheelStrip(
 }
 
 private const val MOUSE_WHEEL_DIRECTION = 1
+private const val TRACKPAD_BUTTON_MODE_PREFERENCE = "trackpad_button_mode"
 
 @Composable
 private fun TouchpadModifierRail(
@@ -971,7 +986,7 @@ fun TouchGestureLayer(
                                 val height = size.height
                                 val width = size.width
 
-                                if (touchYVal > height * 0.82f && !tapDrag.isArmed) {
+                                if (buttonMode != TrackpadButtonMode.CLICKPAD && touchYVal > height * 0.82f && !tapDrag.isArmed) {
                                     triggerVibration(25)
                                     val btnMask = when (buttonMode) {
                                         TrackpadButtonMode.TWO_BUTTONS -> {
@@ -1051,7 +1066,7 @@ fun TouchGestureLayer(
                                 } else if (downInfo != null) {
                                     val height = size.height
                                     val touchYStart = downInfo.second.y
-                                    if (touchYStart > height * 0.82f) {
+                                    if (buttonMode != TrackpadButtonMode.CLICKPAD && touchYStart > height * 0.82f) {
                                         // Started in button partition, release button
                                         mouseSoundPlayer?.playButton(buttonForMask(activeMouseButton.toInt()), false)
                                         activeMouseButton = 0

@@ -95,9 +95,15 @@ class InputModeTest {
     }
 
     @Test
+    fun phoneKeyboardAndMultifunctionMouseDisplayButtonsSwitchDirectlyToEachOther() {
+        assertEquals(InputMode.MULTIFUNCTION_MOUSE.id, modeDisplayTarget(InputMode.PHONE_KEYBOARD.id))
+        assertEquals(InputMode.PHONE_KEYBOARD.id, modeDisplayTarget(InputMode.MULTIFUNCTION_MOUSE.id))
+    }
+
+    @Test
     fun otherModeDisplayButtonsDoNothing() {
-        assertEquals(null, keyboardTouchpadModeTarget(InputMode.MEDIA_PRESENTATION.id))
-        assertEquals(null, keyboardTouchpadModeTarget(InputMode.PHONE_KEYBOARD.id))
+        assertEquals(null, modeDisplayTarget(InputMode.MEDIA_PRESENTATION.id))
+        assertEquals(null, modeDisplayTarget(InputMode.SCREEN_CAST.id))
     }
 
     @Test
@@ -118,7 +124,7 @@ class InputModeTest {
 
     @Test
     fun screenCastModeNameDoesNotDirectlySwitchToKeyboardOrTouchpad() {
-        assertEquals(null, keyboardTouchpadModeTarget(InputMode.SCREEN_CAST.id))
+        assertEquals(null, modeDisplayTarget(InputMode.SCREEN_CAST.id))
         assertEquals(InputMode.SCREEN_CAST, InputMode.fromId(InputMode.SCREEN_CAST.id))
     }
 }

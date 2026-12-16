@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import dev.arnv.bluke.keyboard.TargetHostOs
+import dev.arnv.bluke.keyboard.modifierLegendForKey
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -60,6 +62,7 @@ fun FullSizeKeyboardView(
     isScrollLockActive: Boolean,
     isFnActive: Boolean = false,
     keySensitivity: Float = 6f,
+    hostOs: TargetHostOs? = null,
     modifier: Modifier = Modifier,
     onKeyPressChange: (Int, Boolean) -> Unit,
 ) {
@@ -247,11 +250,12 @@ fun FullSizeKeyboardView(
                             val isShiftActive = activePressedKeys.contains(KeyboardLayouts.MOD_LSHIFT) ||
                                 activePressedKeys.contains(KeyboardLayouts.MOD_RSHIFT)
                             val isUppercase = isCapsLockActive xor isShiftActive
+                            val modifierLegend = modifierLegendForKey(key.keyCode, hostOs)
                             val isAlphabetic = key.legend.length == 1 && key.legend[0].isLetter()
-                            val baseDisplayLegend = if (isAlphabetic) {
-                                if (isUppercase) key.legend.uppercase() else key.legend.lowercase()
-                            } else {
-                                key.legend
+                            val baseDisplayLegend = when {
+                                modifierLegend != null -> modifierLegend
+                                isAlphabetic -> if (isUppercase) key.legend.uppercase() else key.legend.lowercase()
+                                else -> key.legend
                             }
                             val fnLegend = if (isFnActive) fnLegendForKey(key.keyCode) else null
                             val displayLegend = fnLegend ?: baseDisplayLegend

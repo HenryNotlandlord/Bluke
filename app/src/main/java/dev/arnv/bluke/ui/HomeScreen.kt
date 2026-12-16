@@ -54,6 +54,15 @@ import androidx.compose.ui.res.stringResource
 import dev.arnv.bluke.R
 import dev.arnv.bluke.KeyboardThemesActivity
 import dev.arnv.bluke.KeyboardLayoutsActivity
+import dev.arnv.bluke.KeyboardSettingsActivity
+import dev.arnv.bluke.keyboard.CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE
+import dev.arnv.bluke.keyboard.CrossPlatformKeyboardTranslator
+import dev.arnv.bluke.keyboard.TARGET_HOST_OS_PREFERENCE
+import dev.arnv.bluke.keyboard.TargetHostOs
+import dev.arnv.bluke.keyboard.KEYBOARD_SCHEME_PREFERENCE
+import dev.arnv.bluke.keyboard.KeyboardScheme
+import dev.arnv.bluke.keyboard.keyboardSchemeFromId
+import dev.arnv.bluke.keyboard.keyboardLabelHostOs
 import dev.arnv.bluke.HelpActivity
 import dev.arnv.bluke.QuickCycleActivity
 import dev.arnv.bluke.SoundPacksActivity
@@ -111,7 +120,26 @@ fun HomeScreen(
             )
         )
     }
+    var targetHostOs by remember {
+        mutableStateOf(TargetHostOs.fromId(sharedPrefs.getString(TARGET_HOST_OS_PREFERENCE, null)))
+    }
+    var keyboardScheme by remember {
+        mutableStateOf(keyboardSchemeFromId(sharedPrefs.getString(KEYBOARD_SCHEME_PREFERENCE, null)))
+    }
+    // Modifier legends follow the keyboard system scheme; when the scheme follows the host,
+    // they follow the target host.
+    val keyboardLegendHostOs = keyboardLabelHostOs(keyboardScheme, targetHostOs)
+    var autoTranslateShortcuts by remember {
+        mutableStateOf(sharedPrefs.getBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, true))
+    }
+    val keyboardTranslator = remember(btManager) {
+        CrossPlatformKeyboardTranslator { keyCode, isPress -> btManager.sendKey(keyCode, isPress) }
+    }
+    SideEffect { keyboardTranslator.configure(targetHostOs, autoTranslateShortcuts) }
     var isKeyboardActive by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(isKeyboardActive) {
+        if (!isKeyboardActive) keyboardTranslator.reset()
+    }
     BackHandler(enabled = isKeyboardActive) {
         isKeyboardActive = false
     }
@@ -127,7 +155,9 @@ fun HomeScreen(
     var launchMode by rememberSaveable {
         val enabledModes = sharedPrefs.enabledInputModes().map(InputMode::id)
         val savedMode = sharedPrefs.getInt("launch_mode", InputMode.KEYBOARD.id)
-        mutableIntStateOf(savedMode.takeIf(enabledModes::contains) ?: enabledModes.first())
+        mutableIntStateOf(
+            savedMode.takeIf { enabledModes.contains(it) } ?: enabledModes.first()
+        )
     }
 
     // Sound synth switch state
@@ -157,13 +187,19 @@ fun HomeScreen(
                 characterLayout = KeyboardCharacterLayout.fromPreference(
                     sharedPrefs.getString(KEYBOARD_CHARACTER_LAYOUT_PREFERENCE, null)
                 )
+                targetHostOs = TargetHostOs.fromId(sharedPrefs.getString(TARGET_HOST_OS_PREFERENCE, null))
+                autoTranslateShortcuts = sharedPrefs.getBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, true)
                 selectedGeometry = KeyboardGeometry.fromPreference(
                     sharedPrefs.getString(KEYBOARD_GEOMETRY_PREFERENCE, null)
                 )
                 selectedKeyboardTheme = keyboardThemeRepository.selectedTheme()
                 val enabledModes = sharedPrefs.enabledInputModes().map(InputMode::id)
                 val savedLaunchMode = sharedPrefs.getInt("launch_mode", 0)
-                launchMode = if (enabledModes.contains(savedLaunchMode)) savedLaunchMode else enabledModes.first()
+                launchMode = if (enabledModes.contains(savedLaunchMode)) {
+                    savedLaunchMode
+                } else {
+                    enabledModes.first()
+                }
                 devModeRefreshTrigger++
             }
         }
@@ -206,6 +242,10 @@ fun HomeScreen(
     var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
     var descriptorRefreshRequired by rememberSaveable { mutableStateOf(false) }
     fun switchInputMode(newMode: Int) {
+        if (newMode != launchMode) {
+            // Switching modes must never leave a mouse button held on the host.
+            btManager.sendMouseReport(0, 0, 0, 0)
+        }
         launchMode = newMode
         sharedPrefs.edit { putInt("launch_mode", newMode) }
     }
@@ -385,8 +425,10 @@ fun HomeScreen(
     // Phone Keyboard needs the soft keyboard; screen casting also keeps system bars and follows
     // the device orientation rather than using the immersive landscape keyboard plate.
     val screenCastActive = isKeyboardActive && launchMode == InputMode.SCREEN_CAST.id
+    val portraitUtilityActive = isKeyboardActive &&
+        (launchMode == InputMode.PHONE_KEYBOARD.id || launchMode == MULTIFUNCTION_MOUSE_MODE_ID)
     val immersiveKeyboard = isKeyboardActive &&
-        launchMode != InputMode.PHONE_KEYBOARD.id &&
+        !portraitUtilityActive &&
         !screenCastActive
 
     // Toggle orientation and full-screen layout helper automatically
@@ -443,6 +485,11 @@ fun HomeScreen(
                 Log.e("HomeScreen", "Error showing system bars: ${e.message}")
             }
         }
+    }
+
+    // Translation layer for keyboard input only; HID reporting and sounds stay unchanged.
+    fun sendTranslatedKey(keyCode: Int, isPress: Boolean) {
+        keyboardTranslator.onKey(keyCode, isPress)
     }
 
     // Process local screen-press inputs
@@ -557,7 +604,7 @@ fun HomeScreen(
             if (!activePressedKeys.contains(keyCode)) {
                 activePressedKeys.add(keyCode)
                 soundSynth.playPress(keyCode)
-                btManager.sendKey(keyCode, true)
+                sendTranslatedKey(keyCode, true)
 
                 // Only toggle status indicators locally if we are disconnected OR in device-controlled mode.
                 // In Host-Controlled mode, we wait for the Host OS to send an LED Output Report (to ensure true sync).
@@ -572,7 +619,7 @@ fun HomeScreen(
         } else {
             activePressedKeys.remove(keyCode)
             soundSynth.playRelease(keyCode)
-            btManager.sendKey(keyCode, false)
+            sendTranslatedKey(keyCode, false)
             applyPendingCharacterLayoutIfReleased()
         }
     }
@@ -606,7 +653,7 @@ fun HomeScreen(
             }
 
             when (launchMode) {
-                1, 4, InputMode.PHONE_KEYBOARD.id, InputMode.SCREEN_CAST.id -> {
+                1, 4, InputMode.PHONE_KEYBOARD.id, InputMode.SCREEN_CAST.id, MULTIFUNCTION_MOUSE_MODE_ID -> {
                     val darkScheme = darkColorScheme(
                         primary = MaterialTheme.colorScheme.primary,
                         background = Color(0xFF141218),
@@ -652,8 +699,24 @@ fun HomeScreen(
                                     launchMode = launchMode,
                                     onModeChange = { newMode -> switchInputMode(newMode) },
                                     onClose = { isKeyboardActive = false },
-                                    sendKey = btManager::sendKey,
-                                    releaseAll = btManager::releaseAllInputs,
+                                    sendKey = { code, press -> sendTranslatedKey(code, press) },
+                                    releaseAll = {
+                                        keyboardTranslator.reset()
+                                        btManager.releaseAllInputs()
+                                    },
+                                    hostOs = keyboardLegendHostOs,
+                                    btManager = btManager,
+                                    mouseSoundPlayer = mouseSoundPlayer,
+                                )
+                            }
+                            MULTIFUNCTION_MOUSE_MODE_ID -> {
+                                MultiFunctionMouseView(
+                                    btManager = btManager,
+                                    sharedPrefs = sharedPrefs,
+                                    onClose = { isKeyboardActive = false },
+                                    onKeyboard = { switchInputMode(InputMode.PHONE_KEYBOARD.id) },
+                                    onModeChange = { newMode -> switchInputMode(newMode) },
+                                    mouseSoundPlayer = mouseSoundPlayer,
                                 )
                             }
                             InputMode.SCREEN_CAST.id -> {
@@ -683,6 +746,7 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .height(38.dp)
                                 .background(Color.Black.copy(alpha = 0.45f))
+                                .statusBarsPadding()
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -751,14 +815,16 @@ fun HomeScreen(
                                     )
                                 }
 
-                                // The mode-name button only toggles between keyboard and touchpad.
+                                // The mode display button shows the current mode name.
+                                // Clicking follows the mode display target rule.
+                                val displayLabel = modeDisplayLabel(launchMode)
                                 Row(
                                     modifier = Modifier
                                         .height(28.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(Color.White.copy(alpha = 0.15f))
                                         .clickable {
-                                            keyboardTouchpadModeTarget(launchMode)?.let { mode ->
+                                            modeDisplayTarget(launchMode)?.let { mode ->
                                                 switchInputMode(mode)
                                             }
                                         }
@@ -774,7 +840,7 @@ fun HomeScreen(
                                         modifier = Modifier.size(11.dp)
                                     )
                                     Text(
-                                        text = resourceContext.getString(R.string.ui_keyboard_mode),
+                                        text = displayLabel ?: "",
                                         color = Color.White,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold
@@ -807,6 +873,30 @@ fun HomeScreen(
                                 
                                 // Reconnect Button
                                 ReconnectHostButton(btManager)
+                            }
+
+                            if (targetHostOs == null) {
+                                Row(
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(Color(0xFFFF9800).copy(alpha = 0.25f))
+                                        .clickable {
+                                            context.startActivity(
+                                                Intent(context, KeyboardSettingsActivity::class.java),
+                                            )
+                                        }
+                                        .padding(horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = resourceContext.getString(R.string.ui_target_host_os_hint),
+                                        color = Color(0xFFFFD180),
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
 
                             // Right Section: lock LEDs indicators, configuration pills, and mute button
@@ -1130,6 +1220,7 @@ fun HomeScreen(
                                     isScrollLockActive = isScrollLockActive,
                                     isFnActive = isFnActive,
                                     keySensitivity = keySensitivity,
+                                    hostOs = keyboardLegendHostOs,
                                     modifier = Modifier.fillMaxSize(),
                                     onKeyPressChange = { code, press -> handleLocalKeyPress(code, press) }
                                 )
@@ -1145,6 +1236,7 @@ fun HomeScreen(
                                     isScrollLockActive = isScrollLockActive,
                                     isFnActive = isFnActive,
                                     keySensitivity = keySensitivity,
+                                    hostOs = keyboardLegendHostOs,
                                     onKeyPressChange = { code, press -> handleLocalKeyPress(code, press) }
                                 )
                             }
@@ -1297,8 +1389,8 @@ fun HomeScreen(
                             IconButton(
                                 onClick = {
                                     val enabledModes = sharedPrefs.enabledInputModes().map(InputMode::id)
-                                    val currentIndex = enabledModes.indexOf(launchMode).coerceAtLeast(0)
-                                    val nextMode = enabledModes[(currentIndex + 1) % enabledModes.size]
+                                    val currentIndex = enabledModes.indexOf(launchMode)
+                                    val nextMode = enabledModes[if (currentIndex >= 0) (currentIndex + 1) % enabledModes.size else 0]
                                     launchMode = nextMode
                                     sharedPrefs.edit { putInt("launch_mode", nextMode) }
                                     if (isHapticsEnabled) {
@@ -1316,6 +1408,7 @@ fun HomeScreen(
                                     4 -> Icons.Filled.SmartDisplay
                                     InputMode.PHONE_KEYBOARD.id -> Icons.Default.PhoneAndroid
                                     InputMode.SCREEN_CAST.id -> Icons.Default.Cast
+                                    MULTIFUNCTION_MOUSE_MODE_ID -> Icons.Default.Mouse
                                     else -> Icons.Default.Keyboard
                                 }
                                 Icon(
@@ -1343,6 +1436,7 @@ fun HomeScreen(
                                     4 -> resourceContext.getString(R.string.ui_launch_multimedia)
                                     InputMode.PHONE_KEYBOARD.id -> resourceContext.getString(R.string.ui_phone_keyboard)
                                     InputMode.SCREEN_CAST.id -> resourceContext.getString(R.string.screen_cast_mode)
+                                    MULTIFUNCTION_MOUSE_MODE_ID -> resourceContext.getString(R.string.ui_launch_multifunction_mouse)
                                     else -> resourceContext.getString(R.string.ui_launch_keyboard)
                                 }
                                 Icon(

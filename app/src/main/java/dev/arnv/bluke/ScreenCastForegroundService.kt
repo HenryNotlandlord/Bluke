@@ -38,6 +38,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.arnv.bluke.screencast.CastReceiverError
 import dev.arnv.bluke.screencast.PcCastFrameBus
+import dev.arnv.bluke.screencast.ReverseTouchController
 import dev.arnv.bluke.screencast.ScreenCastProtocol
 import dev.arnv.bluke.screencast.ScreenCastReceiver
 import dev.arnv.bluke.screencast.ScreenCastSender
@@ -654,6 +655,7 @@ class ScreenCastForegroundService : Service() {
             audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false),
             qualityIndex = intent.getIntExtra(EXTRA_QUALITY, 1),
             frameRateIndex = intent.getIntExtra(EXTRA_FRAME_RATE, 1),
+            lightTheme = intent.getBooleanExtra(EXTRA_LIGHT_THEME, false),
         )
         val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
         browserAudioMicRequested = useMicrophone || config.audioEnabled
@@ -711,6 +713,14 @@ class ScreenCastForegroundService : Service() {
                         cleanupIfIdle()
                     }
                 }
+
+                override fun onTouch(action: String, x: Float, y: Float) {
+                    if (!ReverseTouchController.isEnabled(applicationContext)) return
+                    ReverseTouchController.handleTouch(action, x, y)
+                }
+
+                override fun isTouchEnabled(): Boolean =
+                    ReverseTouchController.isEnabled(applicationContext)
             },
         )
         browserServer = server
@@ -821,6 +831,11 @@ class ScreenCastForegroundService : Service() {
             },
             qualityIndex = intent.getIntExtra(EXTRA_QUALITY, current.qualityIndex),
             frameRateIndex = intent.getIntExtra(EXTRA_FRAME_RATE, current.frameRateIndex),
+            lightTheme = if (intent.hasExtra(EXTRA_LIGHT_THEME)) {
+                intent.getBooleanExtra(EXTRA_LIGHT_THEME, false)
+            } else {
+                current.lightTheme
+            },
         )
         val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
         browserCastConfig = config
@@ -1663,6 +1678,7 @@ class ScreenCastForegroundService : Service() {
         const val EXTRA_PORTRAIT = "projection_portrait"
         const val EXTRA_AUDIO_ENABLED = "projection_audio_enabled"
         const val EXTRA_PORT = "projection_port"
+        const val EXTRA_LIGHT_THEME = "projection_light_theme"
         const val EXTRA_OVERLAY_HOST = "overlay_host"
         const val EXTRA_OVERLAY_PORT = "overlay_port"
         const val EXTRA_OVERLAY_PORTRAIT = "overlay_portrait"

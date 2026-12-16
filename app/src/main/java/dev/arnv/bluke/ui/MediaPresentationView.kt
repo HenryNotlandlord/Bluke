@@ -84,6 +84,7 @@ import dev.arnv.bluke.sound.MouseSoundButton
 import dev.arnv.bluke.sound.MouseSoundPlayer
 import kotlin.math.abs
 import kotlin.math.min
+import androidx.compose.foundation.layout.statusBarsPadding
 
 private val RemoteCanvasColor = Color(0xFF1D1D1D)
 private val RemoteButtonColor = Color(0xFF333333)
@@ -252,6 +253,7 @@ internal fun MediaPresentationView(
     val rootModifier = Modifier
         .fillMaxSize()
         .background(RemoteCanvasColor)
+        .statusBarsPadding()
         .testTag("media_presentation_view_root")
 
     if (resolvedPosture == MultimediaPosture.LANDSCAPE) {
@@ -286,7 +288,7 @@ internal fun MediaPresentationView(
                 btManager = btManager,
                 onClose = onClose,
                 onModeSelect = cycleMode,
-                onModeDisplayClick = { keyboardTouchpadModeTarget(launchMode)?.let(onModeChange) },
+                onModeDisplayClick = { modeDisplayTarget(launchMode)?.let(onModeChange) },
                 isConnected = isConnected,
                 sensitivity = sensitivity,
                 onSensitivityChange = cycleSensitivity,
@@ -939,12 +941,12 @@ private fun MultimediaTopBar(
                 Icon(Icons.Default.MoreVert, "Next input mode", tint = Color.White, modifier = Modifier.size(14.dp))
             }
             ToolbarPill(
-                onClick = { keyboardTouchpadModeTarget(launchMode)?.let(onModeChange) },
+                onClick = { modeDisplayTarget(launchMode)?.let(onModeChange) },
                 modifier = Modifier.testTag("media_mode_display_btn"),
             ) {
                 Icon(Icons.Default.Mouse, "Multimedia mode", tint = Color.White, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Multimedia", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(modeDisplayLabel(launchMode) ?: "", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
             Box(
                 Modifier

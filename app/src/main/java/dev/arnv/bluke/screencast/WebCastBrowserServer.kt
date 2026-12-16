@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Base64
 import android.util.Log
 import dev.arnv.bluke.R
+import org.json.JSONObject
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.GeneralName
@@ -40,6 +41,7 @@ data class WebCastSenderConfig(
     val audioEnabled: Boolean = false,
     val qualityIndex: Int = 1,
     val frameRateIndex: Int = 1,
+    val lightTheme: Boolean = false,
 )
 
 /**
@@ -57,6 +59,8 @@ class WebCastBrowserServer(
         fun onListening()
         fun onClientConnected(connected: Boolean)
         fun onError(message: String)
+        fun onTouch(action: String, x: Float, y: Float) {}
+        fun isTouchEnabled(): Boolean = false
     }
 
     @Volatile
@@ -74,6 +78,7 @@ class WebCastBrowserServer(
     fun start() {
         if (running) return
         running = true
+        activeInstance = this
         acceptThread = Thread({ runServer() }, "BlukeWebCastBrowserServer").apply { start() }
     }
 
@@ -83,6 +88,25 @@ class WebCastBrowserServer(
     }
 
     fun hasClient(): Boolean = clientConnection?.closed == false
+
+    /** Sends phone clipboard text over the existing WebSocket text channel (not the frame channel). */
+    fun sendClipboard(text: String): Boolean = sendJsonText("clipboard", text)
+
+    /** Sends locally confirmed or voice text to the browser receiver over the text channel. */
+    fun sendBridgeText(text: String): Boolean = sendJsonText("bridge_text", text)
+
+    private fun sendJsonText(type: String, text: String): Boolean {
+        val connection = clientConnection ?: return false
+        if (connection.closed) return false
+        return try {
+            connection.sendText(
+                JSONObject().put("type", type).put("text", text).toString()
+            )
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     fun publishVideo(jpeg: ByteArray, timestampUs: Long) {
         val connection = clientConnection ?: return
@@ -110,6 +134,7 @@ class WebCastBrowserServer(
     }
 
     fun stop() {
+        if (activeInstance === this) activeInstance = null
         if (!running) return
         running = false
         try {
@@ -193,6 +218,7 @@ class WebCastBrowserServer(
             val connection = clientConnection
             clientConnection = null
             connection?.close()
+            if (activeInstance === this) activeInstance = null
             if (wasRunning) listener.onClientConnected(false)
         }
     }
@@ -311,7 +337,8 @@ class WebCastBrowserServer(
                         } catch (_: Exception) {
                         }
                     }
-                    WS_OPCODE_PONG, WS_OPCODE_TEXT, WS_OPCODE_BINARY -> Unit
+                    WS_OPCODE_PONG, WS_OPCODE_BINARY -> Unit
+                    WS_OPCODE_TEXT -> handleTextMessage(connection, frame.payload)
                 }
             }
         } catch (error: Exception) {
@@ -328,7 +355,28 @@ class WebCastBrowserServer(
 
     private fun configJson(value: WebCastSenderConfig): String =
         "{\"type\":\"config\",\"audio\":${value.audioEnabled},\"quality\":${value.qualityIndex}," +
-            "\"fps\":${value.frameRateIndex},\"mode\":\"receiver\"}"
+            "\"fps\":${value.frameRateIndex},\"mode\":\"receiver\",\"touch\":${listener.isTouchEnabled()}," +
+            "\"theme\":${value.lightTheme}}"
+
+    private fun handleTextMessage(connection: WebSocketConnection, payload: ByteArray) {
+        try {
+            val json = JSONObject(String(payload, Charsets.UTF_8))
+            when (json.optString("type")) {
+                "touch" -> {
+                    val action = json.optString("action")
+                    if (action == "down" || action == "move" || action == "up") {
+                        val x = json.optDouble("x", Double.NaN).toFloat()
+                        val y = json.optDouble("y", Double.NaN).toFloat()
+                        if (!x.isNaN() && !y.isNaN()) listener.onTouch(action, x, y)
+                    }
+                }
+                "status" -> connection.sendText(configJson(config))
+                "clipboard_ack" -> clipboardAckListener?.invoke(json.optBoolean("ok", false))
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to parse browser text message", error)
+        }
+    }
 
     private fun readWebSocketMessage(input: InputStream): WsFrame? {
         val buffer = ByteArrayOutputStream()
@@ -516,9 +564,25 @@ class WebCastBrowserServer(
             .replace("__AUDIO__", current.audioEnabled.toString())
             .replace("__QUALITY__", current.qualityIndex.coerceIn(0, 3).toString())
             .replace("__FPS__", current.frameRateIndex.coerceIn(0, 2).toString())
+            .replace("__LIGHT__", current.lightTheme.toString())
     }
 
     companion object {
+        @Volatile
+        private var activeInstance: WebCastBrowserServer? = null
+        @Volatile
+        private var clipboardAckListener: ((Boolean) -> Unit)? = null
+
+        fun hasActiveClient(): Boolean = activeInstance?.hasClient() == true
+
+        fun sendClipboardToHost(text: String): Boolean = activeInstance?.sendClipboard(text) == true
+
+        fun sendBridgeTextToHost(text: String): Boolean = activeInstance?.sendBridgeText(text) == true
+
+        fun setClipboardAckListener(listener: ((Boolean) -> Unit)?) {
+            clipboardAckListener = listener
+        }
+
         private const val TAG = "WebCastBrowserServer"
         private const val WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         private const val HTTP_TIMEOUT_MS = 8_000
@@ -537,12 +601,21 @@ class WebCastBrowserServer(
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Bluke 网页接收</title>
 <style>
-html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;overflow:hidden}
-#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000}
-#screen{max-width:100vw;max-height:100vh;width:auto;height:auto;display:block;background:#000}
+html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
+#stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;touch-action:none;user-select:none;-webkit-user-select:none}
+#screen{max-width:100vw;max-height:100vh;width:auto;height:auto;display:block;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body.light{background:#f4f5f7;color:#111}
+body.light #stage{background:#fff}
+body.light #screen{background:#fff}
+body.light #hud{background:linear-gradient(rgba(255,255,255,.94),rgba(255,255,255,0))}
+body.light #audioBtn{color:#111;border-color:rgba(0,0,0,.35);background:rgba(0,0,0,.06)}
+body.light #audioBtn.on{color:#fff;background:#1677ff;border-color:#1677ff}
+body.light #centerText{color:rgba(0,0,0,.75)}
+body.light #hint{color:rgba(0,0,0,.55)}
+#touchStatus{opacity:.85;padding:2px 8px;border-radius:999px;background:rgba(128,128,128,.22)}
 #hud{position:fixed;top:0;left:0;right:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 8px;background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,0));font-size:13px;z-index:5}
 #status{opacity:.92}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#f5a623;margin-right:6px;vertical-align:middle}
@@ -554,17 +627,34 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-sys
 #hint{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);text-align:center;font-size:12px;color:rgba(255,255,255,.6);padding:0 14px;z-index:4;pointer-events:none}
 #center{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;z-index:3;pointer-events:none}
 #centerText{font-size:15px;line-height:1.7;color:rgba(255,255,255,.85);max-width:460px}
+#clsPanel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,88vw);max-height:70vh;overflow:auto;background:rgba(24,24,28,.96);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:14px;padding:16px;z-index:20;display:none;user-select:text;-webkit-user-select:text;touch-action:auto;text-align:left;box-shadow:0 10px 40px rgba(0,0,0,.55)}
+#clsTitle{font-weight:700;font-size:15px;margin-bottom:8px}
+#clsPreview{white-space:pre-wrap;word-break:break-word;max-height:32vh;overflow:auto;font-size:13px;line-height:1.6;background:rgba(255,255,255,.08);border-radius:8px;padding:10px}
+#clsActions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+#clsPanel button{padding:9px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:#1677ff;color:#fff;font-size:13px;font-weight:700;cursor:pointer}
+#clsPanel button.ghost{background:rgba(255,255,255,.12)}
+#clsNote{margin-top:8px;font-size:12px;opacity:.85}
 </style>
 </head>
 <body>
 <div id="hud">
   <span class="dot" id="dot"></span><span id="status">正在连接手机…</span>
   <span id="meta"></span>
+  <span id="touchStatus">安卓无障碍反向控制：检测中…</span>
   <button id="audioBtn" onclick="enableAudio()">点按开启声音</button>
 </div>
 <div id="center"><div id="centerText">等待手机画面…<br>请保持本页打开，不要锁屏或切换到其他应用。</div></div>
 <div id="stage"><canvas id="screen"></canvas></div>
 <div id="hint">画质和帧率在手机的 Bluke 网页投屏页调整；声音需要轻触上方“点按开启声音”。</div>
+<div id="clsPanel">
+  <div id="clsTitle">已收到手机剪贴板文本</div>
+  <div id="clsPreview"></div>
+  <div id="clsActions">
+    <button id="clsCopy" onclick="copyClsText()">复制到主机剪贴板</button>
+    <button class="ghost" onclick="hideClsPanel()">关闭</button>
+  </div>
+  <div id="clsNote"></div>
+</div>
 <script>
 (function () {
   var QUALITY_NAMES = ['流畅', '标清', '高清', '原画'];
@@ -574,18 +664,60 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-sys
   var statusEl = document.getElementById('status');
   var dotEl = document.getElementById('dot');
   var metaEl = document.getElementById('meta');
+  var touchStatusEl = document.getElementById('touchStatus');
   var audioBtn = document.getElementById('audioBtn');
   var centerEl = document.getElementById('center');
   var centerText = document.getElementById('centerText');
-  var cfg = { audio: __AUDIO__, quality: __QUALITY__, fps: __FPS__ };
+  var cfg = { audio: __AUDIO__, quality: __QUALITY__, fps: __FPS__, theme: __LIGHT__, touch: false };
+  if (cfg.theme) document.body.classList.add('light');
   var ws = null;
   var audioCtx = null;
   var nextAudioTime = 0;
   var pendingFrame = null;
   var decoding = false;
   var lastFrameAt = 0;
+  var lastOrientationLandscape = null;
   var reconnectTimer = null;
   var everConnected = false;
+  var clsText = '';
+
+  function showClsPanel(title, text) {
+    clsText = text || '';
+    document.getElementById('clsTitle').textContent = title;
+    document.getElementById('clsPreview').textContent = clsText;
+    document.getElementById('clsNote').textContent = '';
+    document.getElementById('clsPanel').style.display = 'block';
+  }
+  window.hideClsPanel = function () {
+    document.getElementById('clsPanel').style.display = 'none';
+  };
+  function sendClipboardAck(ok) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'clipboard_ack', ok: !!ok }));
+  }
+  function writeHostClipboard() {
+    if (!navigator.clipboard || !navigator.clipboard.writeText) return Promise.reject(new Error('unsupported'));
+    return navigator.clipboard.writeText(clsText);
+  }
+  function noteCopy(text) {
+    document.getElementById('clsNote').textContent = text;
+  }
+  window.copyClsText = function () {
+    writeHostClipboard().then(function () {
+      noteCopy('已复制到主机剪贴板');
+      sendClipboardAck(true);
+    }, function () {
+      noteCopy('复制失败：浏览器需要用户手势，请再次点按“复制到主机剪贴板”。');
+    });
+  };
+  function handlePhoneText(title, text) {
+    showClsPanel(title, text);
+    writeHostClipboard().then(function () {
+      noteCopy('已自动复制到主机剪贴板');
+      sendClipboardAck(true);
+    }, function () {
+      noteCopy('请点按“复制到主机剪贴板”完成复制。');
+    });
+  }
 
   function setStatus(text, kind) {
     statusEl.textContent = text;
@@ -653,6 +785,7 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-sys
       if (ws !== socket) return;
       everConnected = true;
       setStatus('已连接手机，等待画面…', '');
+      socket.send(JSON.stringify({ type: 'status' }));
     };
     socket.onclose = function () {
       if (ws !== socket) return;
@@ -671,8 +804,17 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-sys
             if (typeof msg.audio === 'boolean') cfg.audio = msg.audio;
             if (typeof msg.quality === 'number') cfg.quality = msg.quality;
             if (typeof msg.fps === 'number') cfg.fps = msg.fps;
+            if (typeof msg.touch === 'boolean') {
+              cfg.touch = msg.touch;
+              touchStatusEl.textContent = '安卓无障碍反向控制：' + (msg.touch ? '已开启' : '未开启');
+            }
+            if (typeof msg.theme === 'boolean') document.body.classList.toggle('light', msg.theme);
             updateMeta();
             updateAudioBtn();
+          } else if (msg && msg.type === 'clipboard') {
+            handlePhoneText('已收到手机剪贴板文本', msg.text || '');
+          } else if (msg && msg.type === 'bridge_text') {
+            handlePhoneText('已收到手机文本', msg.text || '');
           }
         } catch (e) { }
         return;
@@ -742,6 +884,18 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-sys
     if (!w || !h) return;
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
+    // The sender may rotate while casting: fit the new aspect and ask the browser to follow.
+    var landscape = w > h;
+    if (lastOrientationLandscape !== landscape) {
+      lastOrientationLandscape = landscape;
+      document.body.classList.toggle('landscape', landscape);
+      try {
+        if (screen.orientation && screen.orientation.lock) {
+          var lockResult = screen.orientation.lock(landscape ? 'landscape' : 'portrait');
+          if (lockResult && lockResult.catch) lockResult.catch(function () { });
+        }
+      } catch (e) { }
+    }
     ctx.drawImage(source, 0, 0, w, h);
     if (source.close) { try { source.close(); } catch (e) { } }
     var now = Date.now();
@@ -779,8 +933,69 @@ html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-sys
     node.onended = function () { try { node.disconnect(); } catch (e) { } };
   }
 
+  function sendTouch(action, clientX, clientY) {
+    var rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    var x = (clientX - rect.left) / rect.width;
+    var y = (clientY - rect.top) / rect.height;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: 'touch', action: action, x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 }));
+    }
+  }
+  var activeTouchId = null;
+  canvas.addEventListener('touchstart', function (e) {
+    e.preventDefault();
+    var t = e.changedTouches[0];
+    if (!t || activeTouchId !== null) return;
+    activeTouchId = t.identifier;
+    sendTouch('down', t.clientX, t.clientY);
+  }, { passive: false });
+  canvas.addEventListener('touchmove', function (e) {
+    e.preventDefault();
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i];
+      if (t.identifier === activeTouchId) sendTouch('move', t.clientX, t.clientY);
+    }
+  }, { passive: false });
+  function endTouch(e) {
+    e.preventDefault();
+    for (var i = 0; i < e.changedTouches.length; i++) {
+      var t = e.changedTouches[i];
+      if (t.identifier === activeTouchId) {
+        activeTouchId = null;
+        sendTouch('up', t.clientX, t.clientY);
+      }
+    }
+  }
+  canvas.addEventListener('touchend', endTouch, { passive: false });
+  canvas.addEventListener('touchcancel', endTouch, { passive: false });
+  document.addEventListener('touchmove', function (e) {
+    if (e.target && e.target.closest && e.target.closest('#clsPanel')) return;
+    e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  var mouseDown = false;
+  canvas.addEventListener('mousedown', function (e) {
+    if (activeTouchId !== null) return;
+    mouseDown = true;
+    sendTouch('down', e.clientX, e.clientY);
+  });
+  canvas.addEventListener('mousemove', function (e) {
+    if (!mouseDown) return;
+    sendTouch('move', e.clientX, e.clientY);
+  });
+  window.addEventListener('mouseup', function (e) {
+    if (!mouseDown) return;
+    mouseDown = false;
+    sendTouch('up', e.clientX, e.clientY);
+  });
+
   updateMeta();
   updateAudioBtn();
+  setInterval(function () {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'status' }));
+  }, 2000);
   setInterval(function () {
     if (lastFrameAt && Date.now() - lastFrameAt > 2500 && everConnected) {
       setStatus('等待画面…', '');

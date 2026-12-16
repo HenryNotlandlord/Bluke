@@ -13,6 +13,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
+import dev.arnv.bluke.keyboard.TargetHostOs
+import dev.arnv.bluke.keyboard.modifierLegendForKey
 
 @Suppress("UnusedBoxWithConstraintsScope")
 @Composable
@@ -29,6 +31,7 @@ fun KeyboardView(
     keySensitivity: Float = 6f,
     selectedStyleId: String? = null,
     onKeySelected: ((KeyLayoutInfo) -> Unit)? = null,
+    hostOs: TargetHostOs? = null,
     onKeyPressChange: (Int, Boolean) -> Unit
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -166,11 +169,12 @@ fun KeyboardView(
 
                     val isShiftActive = activePressedKeys.contains(0xE1) || activePressedKeys.contains(0xE5)
                     val isUppercase = isCapsLockActive xor isShiftActive
+                    val modifierLegend = modifierLegendForKey(key.keyCode, hostOs)
                     val isAlphabetic = key.legend.length == 1 && key.legend[0].isLetter()
-                    val baseDisplayLegend = if (isAlphabetic) {
-                        if (isUppercase) key.legend.uppercase() else key.legend.lowercase()
-                    } else {
-                        key.legend
+                    val baseDisplayLegend = when {
+                        modifierLegend != null -> modifierLegend
+                        isAlphabetic -> if (isUppercase) key.legend.uppercase() else key.legend.lowercase()
+                        else -> key.legend
                     }
                     val fnLegend = if (isFnActive) fnLegendForKey(key.keyCode) else null
                     val displayLegend = fnLegend ?: baseDisplayLegend

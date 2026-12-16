@@ -62,11 +62,17 @@ class PhoneKeyboardBridge(
     private val onDropped: (String) -> Unit = {},
     /** Told what each keystroke means, for the on-screen record of what was sent. */
     private val echo: KeystrokeEcho? = null,
+    /** When text bridge mode is on, returns true if the text was sent over the WebSocket text channel. */
+    private val onBridgeText: ((String) -> Boolean)? = null,
 ) {
 
     /** Types [text] on the host, applying any latched modifiers per character. */
     fun typeText(text: CharSequence) {
         if (text.isEmpty()) return
+        if (onBridgeText?.invoke(text.toString()) == true) {
+            echo?.typed(text.toString(), modifiers.active())
+            return
+        }
         val out = mutableListOf<Pair<Int, Boolean>>()
         val dropped = StringBuilder()
         // Code points, not chars, so an emoji is one unit for Unicode entry and for one-shot

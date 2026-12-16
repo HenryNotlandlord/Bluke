@@ -57,8 +57,14 @@ class WebCastBrowserSender(
     @Volatile
     private var lastFrameNs = 0L
     private var handlerThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
+    private var displayManager: DisplayManager? = null
+    private var displayListener: DisplayManager.DisplayListener? = null
+    private var currentWidth = 0
+    private var currentHeight = 0
+    private var currentDensity = 0
 
     private val audioLock = Any()
     private var audioThread: Thread? = null
@@ -79,25 +85,12 @@ class WebCastBrowserSender(
             val thread = HandlerThread("BlukeWebSender").apply { start() }
             handlerThread = thread
             val handler = Handler(thread.looper)
-            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            captureHandler = handler
+            currentWidth = width
+            currentHeight = height
+            currentDensity = density
+            val reader = createReader(width, height, handler)
             imageReader = reader
-            reader.setOnImageAvailableListener({ available ->
-                val image = try {
-                    available.acquireLatestImage()
-                } catch (_: Exception) {
-                    null
-                } ?: return@setOnImageAvailableListener
-                try {
-                    if (running) handleImage(image)
-                } catch (error: Exception) {
-                    Log.w(TAG, "Unable to process web cast frame", error)
-                } finally {
-                    try {
-                        image.close()
-                    } catch (_: Exception) {
-                    }
-                }
-            }, handler)
             virtualDisplay = projection.createVirtualDisplay(
                 "BlukeWebCast",
                 width,
@@ -108,6 +101,28 @@ class WebCastBrowserSender(
                 null,
                 handler,
             )
+            // Follow device rotation so the receiver browser receives a landscape frame automatically.
+            val manager = context.getSystemService(DisplayManager::class.java)
+            displayManager = manager
+            val listener = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(displayId: Int) = Unit
+                override fun onDisplayRemoved(displayId: Int) = Unit
+                override fun onDisplayChanged(displayId: Int) {
+                    if (displayId != 0 || !running) return
+                    val metrics = DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    val display = context.getSystemService(WindowManager::class.java)?.defaultDisplay
+                    if (display != null) display.getRealMetrics(metrics) else metrics.setTo(context.resources.displayMetrics)
+                    val newWidth = if (metrics.widthPixels > 0) metrics.widthPixels else currentWidth
+                    val newHeight = if (metrics.heightPixels > 0) metrics.heightPixels else currentHeight
+                    val newDensity = metrics.densityDpi.coerceAtLeast(DisplayMetrics.DENSITY_MEDIUM)
+                    if (newWidth > 0 && newHeight > 0 && (newWidth != currentWidth || newHeight != currentHeight)) {
+                        resizeCapture(newWidth, newHeight, newDensity, handler)
+                    }
+                }
+            }
+            displayListener = listener
+            manager?.registerDisplayListener(listener, handler)
             if (audioEnabled) startAudioCapture()
         } catch (error: Exception) {
             Log.e(TAG, "Unable to start web cast screen capture", error)
@@ -125,6 +140,55 @@ class WebCastBrowserSender(
         if (audioChanged) {
             stopAudioCapture()
             if (audioEnabled && running) startAudioCapture()
+        }
+    }
+
+    private fun createReader(width: Int, height: Int, handler: Handler): ImageReader {
+        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        reader.setOnImageAvailableListener({ available ->
+            val image = try {
+                available.acquireLatestImage()
+            } catch (_: Exception) {
+                null
+            } ?: return@setOnImageAvailableListener
+            try {
+                if (running) handleImage(image)
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to process web cast frame", error)
+            } finally {
+                try {
+                    image.close()
+                } catch (_: Exception) {
+                }
+            }
+        }, handler)
+        return reader
+    }
+
+    private fun resizeCapture(width: Int, height: Int, density: Int, handler: Handler) {
+        if (!running) return
+        val display = virtualDisplay ?: return
+        val oldReader = imageReader
+        val newReader = try {
+            createReader(width, height, handler)
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to resize web cast capture", error)
+            return
+        }
+        imageReader = newReader
+        currentWidth = width
+        currentHeight = height
+        currentDensity = density
+        try {
+            display.resize(width, height, density)
+            display.surface = newReader.surface
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to apply new web cast size", error)
+        }
+        oldReader?.setOnImageAvailableListener(null, null)
+        try {
+            oldReader?.close()
+        } catch (_: Exception) {
         }
     }
 
@@ -333,6 +397,16 @@ class WebCastBrowserSender(
     private fun stopInternal() {
         running = false
         stopAudioCapture()
+        val listener = displayListener
+        displayListener = null
+        if (listener != null) {
+            try {
+                displayManager?.unregisterDisplayListener(listener)
+            } catch (_: Exception) {
+            }
+        }
+        displayManager = null
+        captureHandler = null
         val reader = imageReader
         imageReader = null
         if (reader != null) {

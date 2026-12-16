@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.ConnectivityManager
@@ -66,6 +67,9 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material3.Button
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -83,6 +87,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -93,6 +98,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -120,6 +126,7 @@ import dev.arnv.bluke.screencast.CastReceiverError
 import dev.arnv.bluke.screencast.ScreenCastReceiver
 import dev.arnv.bluke.screencast.ImageCastFrame
 import dev.arnv.bluke.screencast.PcCastFrameBus
+import dev.arnv.bluke.screencast.ReverseTouchController
 import dev.arnv.bluke.screencast.WebCastFrameBus
 import dev.arnv.bluke.screencast.WebCastProtocol
 import androidx.compose.foundation.layout.ColumnScope
@@ -127,10 +134,91 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.SocketException
 import java.util.Collections
+import kotlinx.coroutines.delay
 
 private enum class CastTab { COMPUTER, WEB, MOBILE }
 private enum class ProjectionPermissionStep { IDLE, CHECK_MICROPHONE, CHECK_NOTIFICATIONS, WAIT_NOTIFICATIONS, LAUNCH_PROJECTION }
 private enum class CastAudioSource { SYSTEM, MICROPHONE }
+
+private data class CastPalette(
+    val page: Color,
+    val card: Color,
+    val bar: Color,
+    val inset: Color,
+    val preview: Color,
+    val text: Color,
+    val subtext: Color,
+    val muted: Color,
+    val accent: Color,
+    val chipBg: Color,
+    val badgeBg: Color,
+    val badgeOffBg: Color,
+    val stepBg: Color,
+    val errorBg: Color,
+    val errorBorder: Color,
+    val errorText: Color,
+    val errorAccent: Color,
+    val warnText: Color,
+    val okText: Color,
+)
+
+private val CastDarkPalette = CastPalette(
+    page = Color(0xFF101116),
+    card = Color(0xFF20232B),
+    bar = Color(0xFF191B22),
+    inset = Color(0xFF151820),
+    preview = Color(0xFF050609),
+    text = Color.White,
+    subtext = Color(0xFFB7BAC5),
+    muted = Color(0xFF9CA1AE),
+    accent = Color(0xFFB7C7FF),
+    chipBg = Color.White.copy(alpha = 0.15f),
+    badgeBg = Color(0xFF292C35),
+    badgeOffBg = Color(0xFF3C3E46),
+    stepBg = Color(0xFF38415A),
+    errorBg = Color(0xFF421F28),
+    errorBorder = Color(0xFFB94D5C),
+    errorText = Color(0xFFFFD6D6),
+    errorAccent = Color(0xFFFF8B8B),
+    warnText = Color(0xFFFFC46B),
+    okText = Color(0xFF8BE0B0),
+)
+
+private val CastLightPalette = CastPalette(
+    page = Color(0xFFF4F5F7),
+    card = Color.White,
+    bar = Color(0xFFEAECF0),
+    inset = Color(0xFFE8EBF0),
+    preview = Color(0xFFE2E6EE),
+    text = Color(0xFF121318),
+    subtext = Color(0xFF3F4654),
+    muted = Color(0xFF6B7280),
+    accent = Color(0xFF1F5FD6),
+    chipBg = Color(0xFFDDE2EA),
+    badgeBg = Color(0xFFE2E8F6),
+    badgeOffBg = Color(0xFFD5D9E0),
+    stepBg = Color(0xFF1F5FD6),
+    errorBg = Color(0xFFFFF1F2),
+    errorBorder = Color(0xFFD9534F),
+    errorText = Color(0xFF8A1F2B),
+    errorAccent = Color(0xFFD9534F),
+    warnText = Color(0xFF9A5B00),
+    okText = Color(0xFF1B7A4B),
+)
+
+private val CastLightColorScheme: ColorScheme = lightColorScheme(
+    primary = Color(0xFF1F5FD6),
+    onPrimary = Color.White,
+    surface = Color.White,
+    onSurface = Color(0xFF121318),
+    background = Color(0xFFF4F5F7),
+    onBackground = Color(0xFF121318),
+    secondaryContainer = Color(0xFFD7E1F7),
+    onSecondaryContainer = Color(0xFF10214A),
+    outline = Color(0xFF8A8F9C),
+)
+
+private val LocalCastPalette = staticCompositionLocalOf { CastDarkPalette }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -188,6 +276,10 @@ fun ScreenCastView(
     var webReverseMode by rememberSaveable { mutableStateOf(false) }
     var dimScreen by rememberSaveable { mutableStateOf(false) }
     var projectionForWebReverse by remember { mutableStateOf(false) }
+    var castLightTheme by rememberSaveable {
+        mutableStateOf(sharedPrefs.getBoolean(SCREEN_CAST_LIGHT_THEME_KEY, false))
+    }
+    var touchAccessibilityEnabled by remember { mutableStateOf(ReverseTouchController.isEnabled(context)) }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -236,6 +328,7 @@ fun ScreenCastView(
                 putExtra(ScreenCastForegroundService.EXTRA_AUDIO_ENABLED, audioEnabled)
                 putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
                 putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
+                putExtra(ScreenCastForegroundService.EXTRA_LIGHT_THEME, castLightTheme)
             }
             try {
                 ContextCompat.startForegroundService(context, serviceIntent)
@@ -343,6 +436,31 @@ fun ScreenCastView(
     val reverseCastingActive = runtime.isWebBrowserRunning || runtime.isWebBrowserCasting
     val dimActive = dimScreen && reverseCastingActive
 
+    // Follow the incoming stream orientation on the receiving device.
+    LaunchedEffect(activeTab, isSender, receiverConnected, receiverVideoWidth, receiverVideoHeight) {
+        if (activeTab == CastTab.MOBILE && !isSender && receiverConnected && receiverVideoWidth > 0 && receiverVideoHeight > 0) {
+            val activity = context as? Activity
+            if (activity != null) {
+                val target = if (receiverVideoWidth > receiverVideoHeight) {
+                    ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+                if (activity.requestedOrientation != target) {
+                    activity.requestedOrientation = target
+                }
+            }
+        }
+    }
+    DisposableEffect(activeTab, isSender) {
+        onDispose {
+            if (activeTab == CastTab.MOBILE && !isSender) {
+                (context as? Activity)?.requestedOrientation =
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
     DisposableEffect(reverseCastingActive) {
         view.keepScreenOn = reverseCastingActive
         onDispose { view.keepScreenOn = false }
@@ -422,6 +540,8 @@ fun ScreenCastView(
                         receiverConnected = false
                         receiverVideoWidth = 0
                         receiverVideoHeight = 0
+                        (context as? Activity)?.requestedOrientation =
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                         if (error != null) {
                             connected = false
                             receiverError = receiverErrorMessage(context, error)
@@ -543,7 +663,7 @@ fun ScreenCastView(
         }
     }
 
-    LaunchedEffect(quality, frameRate, audioEnabled, audioSource) {
+    LaunchedEffect(quality, frameRate, audioEnabled, audioSource, castLightTheme) {
         val state = ScreenCastRuntime.state.value
         if (state.isWebBrowserRunning) {
             requestBrowserConfigUpdate(
@@ -552,7 +672,15 @@ fun ScreenCastView(
                 quality = quality,
                 frameRate = frameRate,
                 useMicrophone = audioSource == CastAudioSource.MICROPHONE,
+                lightTheme = castLightTheme,
             )
+        }
+    }
+
+    LaunchedEffect(activeTab, webReverseMode) {
+        while (activeTab == CastTab.WEB && webReverseMode) {
+            touchAccessibilityEnabled = ReverseTouchController.isEnabled(context)
+            delay(1000L)
         }
     }
 
@@ -636,10 +764,13 @@ fun ScreenCastView(
         }
     }
 
-    val pageBackground = Color(0xFF101116)
+    val pageBackground = if (castLightTheme) CastLightPalette.page else CastDarkPalette.page
     val enabledModes = sharedPrefs.enabledInputModes().let { enabled ->
         if (enabled.any { it.id == launchMode }) enabled else InputMode.entries.filter { it.id == launchMode || it in enabled }
     }
+    val castBaseScheme = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalCastPalette provides if (castLightTheme) CastLightPalette else CastDarkPalette) {
+    MaterialTheme(colorScheme = if (castLightTheme) CastLightColorScheme else castBaseScheme) {
     Box(modifier = Modifier.fillMaxSize().background(pageBackground)) {
     Scaffold(
         modifier = Modifier.fillMaxSize().background(pageBackground).testTag("screen_cast_view"),
@@ -658,14 +789,14 @@ fun ScreenCastView(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 IconButton(onClick = onClose, modifier = Modifier.testTag("screen_cast_back")) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, context.getString(R.string.ui_back), tint = Color.White)
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, context.getString(R.string.ui_back), tint = LocalCastPalette.current.text)
                 }
                 Box {
                     Row(
                         modifier = Modifier
                             .size(32.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color.White.copy(alpha = 0.15f))
+                            .background(LocalCastPalette.current.chipBg)
                             .combinedClickable(
                                 onClickLabel = context.getString(R.string.ui_switch_input_mode),
                                 onLongClickLabel = context.getString(R.string.ui_configure_input_mode_cycle),
@@ -681,28 +812,28 @@ fun ScreenCastView(
                         Icon(
                             Icons.Default.MoreVert,
                             context.getString(R.string.ui_switch_input_mode),
-                            tint = Color.White,
+                            tint = LocalCastPalette.current.text,
                             modifier = Modifier.size(16.dp),
                         )
                     }
                     DropdownMenu(
                         expanded = modeMenuExpanded,
                         onDismissRequest = { modeMenuExpanded = false },
-                        containerColor = Color(0xFF20232B),
+                        containerColor = LocalCastPalette.current.card,
                     ) {
                         enabledModes.forEach { mode ->
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = inputModeLabel(context, mode),
-                                        color = Color.White,
+                                        color = LocalCastPalette.current.text,
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = inputModeIcon(mode),
                                         contentDescription = null,
-                                        tint = Color(0xFFB7C7FF),
+                                        tint = LocalCastPalette.current.accent,
                                     )
                                 },
                                 trailingIcon = if (mode.id == launchMode) {
@@ -710,7 +841,7 @@ fun ScreenCastView(
                                         Icon(
                                             Icons.Default.Check,
                                             contentDescription = context.getString(R.string.ui_selected),
-                                            tint = Color(0xFFB7C7FF),
+                                            tint = LocalCastPalette.current.accent,
                                         )
                                     }
                                 } else {
@@ -736,9 +867,9 @@ fun ScreenCastView(
                         .weight(1f)
                         .height(32.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color.White.copy(alpha = 0.15f))
+                        .background(LocalCastPalette.current.chipBg)
                         .clickable {
-                            keyboardTouchpadModeTarget(launchMode)?.let(onModeChange)
+                            modeDisplayTarget(launchMode)?.let(onModeChange)
                         }
                         .padding(horizontal = 10.dp)
                         .testTag("screen_cast_mode_display_btn"),
@@ -748,12 +879,12 @@ fun ScreenCastView(
                     Icon(
                         imageVector = Icons.Default.Cast,
                         contentDescription = context.getString(R.string.ui_switch_mode_action),
-                        tint = Color.White,
+                        tint = LocalCastPalette.current.text,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = context.getString(R.string.screen_cast_title),
-                        color = Color.White,
+                        text = modeDisplayLabel(launchMode) ?: context.getString(R.string.screen_cast_title),
+                        color = LocalCastPalette.current.text,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -761,13 +892,13 @@ fun ScreenCastView(
                     )
                 }
                 Surface(
-                    color = Color(0xFF292C35),
+                    color = LocalCastPalette.current.badgeBg,
                     shape = RoundedCornerShape(50),
                 ) {
                     Text(
                         context.getString(R.string.screen_cast_preview_badge),
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        color = Color(0xFFB7C7FF),
+                        color = LocalCastPalette.current.accent,
                         fontSize = 10.sp,
                     )
                 }
@@ -775,7 +906,7 @@ fun ScreenCastView(
         },
         bottomBar = {
             NavigationBar(
-                containerColor = Color(0xFF191B22),
+                containerColor = LocalCastPalette.current.bar,
                 windowInsets = WindowInsets.safeDrawing.only(
                     WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal,
                 ),
@@ -822,7 +953,11 @@ fun ScreenCastView(
                 },
                 disconnected = (activeTab == CastTab.MOBILE && receiverError != null) ||
                     (activeTab == CastTab.COMPUTER && pcError != null),
-                portraitMode = portraitPhone,
+                portraitMode = if (activeTab == CastTab.MOBILE && receiverVideoWidth > 0 && receiverVideoHeight > 0) {
+                    receiverVideoHeight >= receiverVideoWidth
+                } else {
+                    portraitPhone
+                },
                 showVideo = activeTab == CastTab.MOBILE && !isSender && connected,
                 showImage = (activeTab == CastTab.WEB && !webReverseMode) || activeTab == CastTab.COMPUTER,
                 imageFrame = when (activeTab) {
@@ -832,55 +967,81 @@ fun ScreenCastView(
                 },
                 videoWidth = receiverVideoWidth,
                 videoHeight = receiverVideoHeight,
+                statusText = when {
+                    activeTab == CastTab.MOBILE && isSender -> context.getString(
+                        if (runtime.isProjectionActive) R.string.screen_cast_sender_mode_casting
+                        else R.string.screen_cast_sender_mode_receiver_unavailable,
+                    )
+                    activeTab == CastTab.MOBILE && !isSender -> context.getString(R.string.screen_cast_no_signal)
+                    else -> null
+                },
                 onSurfaceAvailable = { receiverSurface = it },
             )
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                ToggleCard(
-                    title = context.getString(R.string.screen_cast_audio_enabled),
-                    icon = Icons.Default.Mic,
-                    checked = audioEnabled,
-                    modifier = Modifier.weight(1f),
-                    onCheckedChange = { enabled ->
-                        audioEnabled = enabled
-                        sharedPrefs.edit().putBoolean(SCREEN_CAST_AUDIO_ENABLED_KEY, enabled).apply()
-                        localError = null
-                        val useMicrophone = audioSource == CastAudioSource.MICROPHONE
-                        if (enabled && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else if (runtime.isProjectionActive || runtime.isOverlayVisible || runtime.isWebBrowserRunning) {
-                            sendAudioUpdate(context, enabled, useMicrophone)
-                        }
-                    },
-                )
-                if (!(activeTab == CastTab.WEB && webReverseMode)) {
-                ToggleCard(
-                    title = context.getString(R.string.screen_cast_floating_mode),
-                    icon = Icons.Default.ScreenShare,
-                    checked = runtime.isOverlayVisible,
-                    modifier = Modifier.weight(1f),
-                    onCheckedChange = { enabled ->
-                        if (!enabled) {
-                            requestOverlay(context, show = false)
-                        } else if (!Settings.canDrawOverlays(context)) {
-                            try {
-                                val intent = Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:${context.packageName}"),
-                                )
-                                overlayPermissionLauncher.launch(intent)
-                            } catch (error: Exception) {
-                                Log.w("ScreenCastView", "Unable to open overlay permission settings", error)
-                                localError = context.getString(R.string.screen_cast_overlay_permission_required)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ToggleCard(
+                        title = context.getString(R.string.screen_cast_audio_enabled),
+                        icon = Icons.Default.Mic,
+                        checked = audioEnabled,
+                        modifier = Modifier.weight(1f),
+                        onCheckedChange = { enabled ->
+                            audioEnabled = enabled
+                            sharedPrefs.edit().putBoolean(SCREEN_CAST_AUDIO_ENABLED_KEY, enabled).apply()
+                            localError = null
+                            val useMicrophone = audioSource == CastAudioSource.MICROPHONE
+                            if (enabled && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else if (runtime.isProjectionActive || runtime.isOverlayVisible || runtime.isWebBrowserRunning) {
+                                sendAudioUpdate(context, enabled, useMicrophone)
                             }
-                        } else {
-                            pendingOverlayShow = true
-                        }
+                        },
+                    )
+                    if (!(activeTab == CastTab.WEB && webReverseMode)) {
+                        ToggleCard(
+                            title = context.getString(R.string.screen_cast_floating_mode),
+                            icon = Icons.Default.ScreenShare,
+                            checked = runtime.isOverlayVisible,
+                            modifier = Modifier.weight(1f),
+                            onCheckedChange = { enabled ->
+                                if (!enabled) {
+                                    requestOverlay(context, show = false)
+                                } else if (!Settings.canDrawOverlays(context)) {
+                                    try {
+                                        val intent = Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}"),
+                                        )
+                                        overlayPermissionLauncher.launch(intent)
+                                    } catch (error: Exception) {
+                                        Log.w("ScreenCastView", "Unable to open overlay permission settings", error)
+                                        localError = context.getString(R.string.screen_cast_overlay_permission_required)
+                                    }
+                                } else {
+                                    pendingOverlayShow = true
+                                }
+                            },
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+                // The third toggle gets its own full-width row so no title or switch is clipped.
+                ToggleCard(
+                    title = context.getString(R.string.screen_cast_light_theme),
+                    icon = Icons.Default.Info,
+                    checked = castLightTheme,
+                    modifier = Modifier.fillMaxWidth(),
+                    onCheckedChange = { enabled ->
+                        castLightTheme = enabled
+                        sharedPrefs.edit().putBoolean(SCREEN_CAST_LIGHT_THEME_KEY, enabled).apply()
                     },
                 )
-                }
             }
             runtime.errorMessage?.let { ErrorBanner(it) }
             localError?.let { ErrorBanner(it) }
@@ -978,6 +1139,14 @@ fun ScreenCastView(
                     onFrameRateChange = { frameRate = it },
                     dimScreen = dimScreen,
                     onDimScreenChange = { dimScreen = it },
+                    touchEnabled = touchAccessibilityEnabled,
+                    onOpenAccessibility = {
+                        try {
+                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        } catch (error: Exception) {
+                            Log.w("ScreenCastView", "Unable to open accessibility settings", error)
+                        }
+                    },
                 )
                 CastTab.MOBILE -> MobileCastPage(
                     isSender = isSender,
@@ -1054,21 +1223,45 @@ fun ScreenCastView(
             Spacer(Modifier.height(8.dp))
         }
     }
-    if (dimActive) {
-        Box(
+    // Dimming only lowers this device's panel brightness. No full-screen black view is drawn,
+    // so the captured stream never turns dark on the receiving device.
+    if (reverseCastingActive) {
+        Surface(
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .clickable { dimScreen = false }
-                .testTag("screen_cast_dim_overlay"),
-            contentAlignment = Alignment.Center,
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.End),
+                )
+                .padding(12.dp)
+                .clip(RoundedCornerShape(50))
+                .clickable { dimScreen = !dimScreen }
+                .testTag("screen_cast_dim_floating_toggle"),
+            color = if (dimActive) Color(0xFF1B1B1B) else LocalCastPalette.current.card,
+            shape = RoundedCornerShape(50),
+            tonalElevation = 4.dp,
+            shadowElevation = 4.dp,
         ) {
-            Text(
-                context.getString(R.string.screen_cast_dim_screen_tap_restore),
-                color = Color(0xFF3A3A3A),
-                fontSize = 13.sp,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = context.getString(R.string.screen_cast_dim_screen),
+                    color = if (dimActive) Color(0xFFBDBDBD) else LocalCastPalette.current.text,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = if (dimActive) "ON" else "OFF",
+                    color = if (dimActive) Color(0xFF7BD88F) else LocalCastPalette.current.muted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
+    }
+    }
     }
     }
 }
@@ -1084,6 +1277,7 @@ private fun PreviewPanel(
     imageFrame: ImageCastFrame? = null,
     videoWidth: Int = 0,
     videoHeight: Int = 0,
+    statusText: String? = null,
     onSurfaceAvailable: (Surface?) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -1098,7 +1292,7 @@ private fun PreviewPanel(
     )
     Card(
         modifier = Modifier.fillMaxWidth().height(190.dp).testTag("screen_cast_preview"),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF050609)),
+        colors = CardDefaults.cardColors(containerColor = LocalCastPalette.current.preview),
         shape = RoundedCornerShape(22.dp),
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -1136,15 +1330,21 @@ private fun PreviewPanel(
                 }
             } else if (showImage && imageFrame != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val bitmap = imageFrame.bitmap
+                    val imageRatio = if (bitmap.width > 0 && bitmap.height > 0) {
+                        bitmap.width.toFloat() / bitmap.height.toFloat()
+                    } else {
+                        if (portraitMode) 9f / 16f else 16f / 9f
+                    }
                     Image(
-                        bitmap = imageFrame.bitmap.asImageBitmap(),
+                        bitmap = bitmap.asImageBitmap(),
                         contentDescription = context.getString(R.string.screen_cast_preview),
                         contentScale = ContentScale.Fit,
                         modifier = (
-                            if (portraitMode) {
-                                Modifier.fillMaxHeight().aspectRatio(9f / 16f)
+                            if (imageRatio >= 1f) {
+                                Modifier.fillMaxWidth().aspectRatio(imageRatio)
                             } else {
-                                Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                                Modifier.fillMaxHeight().aspectRatio(imageRatio)
                             }
                         ).padding(4.dp),
                     )
@@ -1153,26 +1353,28 @@ private fun PreviewPanel(
                 Column(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .width(if (portraitMode) 100.dp else 250.dp)
-                        .height(if (portraitMode) 145.dp else 105.dp)
+                        .width(if (statusText != null) (if (portraitMode) 160.dp else 310.dp) else if (portraitMode) 100.dp else 250.dp)
+                        .height(if (statusText != null) (if (portraitMode) 150.dp else 120.dp) else if (portraitMode) 145.dp else 105.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFF151820)),
+                        .background(LocalCastPalette.current.inset),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Spacer(Modifier.weight(1f))
-                    Icon(Icons.Default.Cast, null, tint = Color(0xFF646978), modifier = Modifier.size(30.dp))
+                    Icon(Icons.Default.Cast, null, tint = LocalCastPalette.current.muted, modifier = Modifier.size(30.dp))
                     Text(
-                        statusLabel,
-                        color = Color(0xFF9297A5),
+                        statusText ?: statusLabel,
+                        color = LocalCastPalette.current.muted,
                         fontSize = 14.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp),
                     )
                     Spacer(Modifier.weight(1f))
                 }
             }
             Surface(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(10.dp),
-                color = if (connected) Color(0xFF155D3A) else Color(0xFF3C3E46),
+                color = if (connected) Color(0xFF155D3A) else LocalCastPalette.current.badgeOffBg,
                 shape = RoundedCornerShape(50),
             ) {
                 Text(
@@ -1197,19 +1399,23 @@ private fun ToggleCard(
 ) {
     Card(
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF20232B)),
+        colors = CardDefaults.cardColors(containerColor = LocalCastPalette.current.card),
         shape = RoundedCornerShape(16.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Icon(icon, null, tint = Color(0xFFB7C7FF), modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(7.dp))
-                Text(title, color = Color.White, fontSize = 12.sp, maxLines = 1)
-            }
+            Icon(icon, null, tint = LocalCastPalette.current.accent, modifier = Modifier.size(17.dp))
+            Text(
+                title,
+                color = LocalCastPalette.current.text,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                maxLines = 2,
+                modifier = Modifier.weight(1f),
+            )
             Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }
@@ -1238,18 +1444,18 @@ private fun ComputerCastPage(
         SectionCard(title = context.getString(R.string.screen_cast_computer_download), icon = Icons.Default.Computer) {
             Text(
                 context.getString(R.string.screen_cast_computer_download_description),
-                color = Color(0xFFB7BAC5),
+                color = LocalCastPalette.current.subtext,
                 style = MaterialTheme.typography.bodyMedium,
             )
             Text(
                 PC_SERVER_DOC_URL,
-                color = Color(0xFF8AB4FF),
+                color = LocalCastPalette.current.accent,
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.clickable { copyToClipboard(context, PC_SERVER_DOC_URL) },
             )
             Text(
                 context.getString(R.string.screen_cast_computer_script_hint),
-                color = Color(0xFFB7BAC5),
+                color = LocalCastPalette.current.subtext,
                 style = MaterialTheme.typography.bodySmall,
             )
             OutlinedButton(
@@ -1275,7 +1481,7 @@ private fun ComputerCastPage(
             }
             Text(
                 statusText,
-                color = if (casting) Color(0xFF8BE0B0) else Color(0xFFB7BAC5),
+                color = if (casting) LocalCastPalette.current.okText else LocalCastPalette.current.subtext,
                 style = MaterialTheme.typography.bodyMedium,
             )
             Button(
@@ -1286,12 +1492,12 @@ private fun ComputerCastPage(
             }
             Text(
                 context.getString(R.string.screen_cast_connection_placeholder),
-                color = Color(0xFFB7BAC5),
+                color = LocalCastPalette.current.subtext,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
         SectionCard(title = context.getString(R.string.screen_cast_settings), icon = Icons.Default.Cast) {
-            Text(context.getString(R.string.screen_cast_quality), color = Color(0xFFB7BAC5))
+            Text(context.getString(R.string.screen_cast_quality), color = LocalCastPalette.current.subtext)
             ChoiceRow(
                 options = listOf(
                     context.getString(R.string.screen_cast_quality_fluent),
@@ -1302,7 +1508,7 @@ private fun ComputerCastPage(
                 selectedIndex = quality,
                 onSelected = onQualityChange,
             )
-            Text(context.getString(R.string.screen_cast_frame_rate), color = Color(0xFFB7BAC5))
+            Text(context.getString(R.string.screen_cast_frame_rate), color = LocalCastPalette.current.subtext)
             ChoiceRow(
                 options = listOf("15", "30", "60"),
                 selectedIndex = frameRate,
@@ -1347,6 +1553,8 @@ private fun WebCastPage(
     onFrameRateChange: (Int) -> Unit,
     dimScreen: Boolean,
     onDimScreenChange: (Boolean) -> Unit,
+    touchEnabled: Boolean,
+    onOpenAccessibility: () -> Unit,
     onCopy: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1373,14 +1581,14 @@ private fun WebCastPage(
                     if (reverseMode) R.string.screen_cast_web_reverse_hint
                     else R.string.screen_cast_web_mode_receive_hint,
                 ),
-                color = Color(0xFF9CA1AE),
+                color = LocalCastPalette.current.muted,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
         if (!reverseMode) {
             Card(
-                modifier = Modifier.border(1.dp, Color(0xFFB94D5C), RoundedCornerShape(16.dp)),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF421F28)),
+                modifier = Modifier.border(1.dp, LocalCastPalette.current.errorBorder, RoundedCornerShape(16.dp)),
+                colors = CardDefaults.cardColors(containerColor = LocalCastPalette.current.errorBg),
                 shape = RoundedCornerShape(16.dp),
             ) {
                 Row(
@@ -1388,10 +1596,10 @@ private fun WebCastPage(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Icon(Icons.Default.Info, null, tint = Color(0xFFFF8B8B))
+                    Icon(Icons.Default.Info, null, tint = LocalCastPalette.current.errorAccent)
                     Text(
                         context.getString(R.string.screen_cast_web_warning),
-                        color = Color(0xFFFFD6D6),
+                        color = LocalCastPalette.current.errorText,
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -1399,7 +1607,7 @@ private fun WebCastPage(
             SectionCard(title = context.getString(R.string.screen_cast_server_address), icon = Icons.Default.Language) {
                 Text(
                     serviceAddress,
-                    color = Color.White,
+                    color = LocalCastPalette.current.text,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable { onCopy(serviceAddress) },
                 )
@@ -1421,7 +1629,7 @@ private fun WebCastPage(
                         if (serviceStarted) R.string.screen_cast_service_placeholder_running
                         else R.string.screen_cast_service_placeholder_stopped,
                     ),
-                    color = Color(0xFFFFC46B),
+                    color = LocalCastPalette.current.warnText,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -1440,7 +1648,7 @@ private fun WebCastPage(
             SectionCard(title = context.getString(R.string.screen_cast_web_reverse_address), icon = Icons.Default.Language) {
                 Text(
                     serviceAddress,
-                    color = Color.White,
+                    color = LocalCastPalette.current.text,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable { onCopy(serviceAddress) },
                 )
@@ -1465,9 +1673,22 @@ private fun WebCastPage(
                 }
                 Text(
                     statusText,
-                    color = if (reverseRunning && reverseClientConnected) Color(0xFF8BE0B0) else Color(0xFFFFC46B),
+                    color = if (reverseRunning && reverseClientConnected) LocalCastPalette.current.okText else LocalCastPalette.current.warnText,
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Text(
+                    context.getString(
+                        if (touchEnabled) R.string.screen_cast_touch_accessibility_on
+                        else R.string.screen_cast_touch_accessibility_off,
+                    ),
+                    color = if (touchEnabled) LocalCastPalette.current.okText else LocalCastPalette.current.warnText,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (!touchEnabled) {
+                    OutlinedButton(onClick = onOpenAccessibility, modifier = Modifier.fillMaxWidth()) {
+                        Text(context.getString(R.string.screen_cast_open_accessibility_settings))
+                    }
+                }
                 if (reverseRunning) {
                     SwitchRow(
                         title = context.getString(R.string.screen_cast_dim_screen),
@@ -1478,7 +1699,7 @@ private fun WebCastPage(
                 }
             }
             SectionCard(title = context.getString(R.string.screen_cast_settings), icon = Icons.Default.Cast) {
-                Text(context.getString(R.string.screen_cast_quality), color = Color(0xFFB7BAC5))
+                Text(context.getString(R.string.screen_cast_quality), color = LocalCastPalette.current.subtext)
                 ChoiceRow(
                     options = listOf(
                         context.getString(R.string.screen_cast_quality_fluent),
@@ -1489,7 +1710,7 @@ private fun WebCastPage(
                     selectedIndex = quality,
                     onSelected = onQualityChange,
                 )
-                Text(context.getString(R.string.screen_cast_frame_rate), color = Color(0xFFB7BAC5))
+                Text(context.getString(R.string.screen_cast_frame_rate), color = LocalCastPalette.current.subtext)
                 ChoiceRow(
                     options = listOf("15", "30", "60"),
                     selectedIndex = frameRate,
@@ -1498,7 +1719,7 @@ private fun WebCastPage(
                 )
                 Text(
                     context.getString(R.string.screen_cast_web_reverse_audio_hint),
-                    color = Color(0xFF9CA1AE),
+                    color = LocalCastPalette.current.muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -1543,6 +1764,7 @@ private fun MobileCastPage(
     onCopy: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val palette = LocalCastPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionCard(title = context.getString(R.string.screen_cast_role), icon = Icons.Default.Devices) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1559,76 +1781,35 @@ private fun MobileCastPage(
                     modifier = Modifier.weight(1f),
                 )
             }
-            SwitchRow(
-                title = context.getString(R.string.screen_cast_portrait_phone),
-                subtitle = context.getString(R.string.screen_cast_portrait_help),
-                checked = portraitPhone,
-                onCheckedChange = onPortraitChange,
-            )
-            val localAddress = "${localIpv4Address()}:$DEFAULT_CAST_PORT"
-            Text(context.getString(R.string.screen_cast_local_address), color = Color(0xFFB7BAC5))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        }
+        if (isSender) {
+            SectionCard(
+                title = context.getString(R.string.screen_cast_sender_address_title),
+                icon = Icons.Default.Devices,
             ) {
-                Text(localAddress, color = Color.White, fontWeight = FontWeight.SemiBold)
-                IconButton(onClick = { onCopy(localAddress) }) {
-                    Icon(Icons.Default.ContentCopy, context.getString(R.string.screen_cast_copy_address), tint = Color(0xFFB7C7FF))
-                }
-            }
-        }
-        SectionCard(title = context.getString(R.string.screen_cast_settings), icon = Icons.Default.Cast) {
-            Text(context.getString(R.string.screen_cast_audio_source), color = Color(0xFFB7BAC5))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChoiceChip(
-                    selected = audioSource == CastAudioSource.SYSTEM,
-                    label = context.getString(R.string.screen_cast_system_audio),
-                    onClick = { onAudioSourceChange(CastAudioSource.SYSTEM) },
-                    modifier = Modifier.weight(1f),
+                val localAddress = localIpv4Address()
+                Text(
+                    localAddress,
+                    color = palette.text,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 26.sp,
                 )
-                ChoiceChip(
-                    selected = audioSource == CastAudioSource.MICROPHONE,
-                    label = context.getString(R.string.screen_cast_microphone),
-                    onClick = { onAudioSourceChange(CastAudioSource.MICROPHONE) },
-                    modifier = Modifier.weight(1f),
+                Text(
+                    "${context.getString(R.string.screen_cast_port)} $DEFAULT_CAST_PORT",
+                    color = palette.subtext,
+                    fontWeight = FontWeight.SemiBold,
                 )
-            }
-            Text(
-                context.getString(R.string.screen_cast_audio_capture_hint),
-                color = Color(0xFF9CA1AE),
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Text(context.getString(R.string.screen_cast_quality), color = Color(0xFFB7BAC5))
-            ChoiceRow(
-                options = listOf(
-                    context.getString(R.string.screen_cast_quality_fluent),
-                    context.getString(R.string.screen_cast_quality_standard),
-                    context.getString(R.string.screen_cast_quality_high),
-                    context.getString(R.string.screen_cast_quality_original),
-                ),
-                selectedIndex = quality,
-                onSelected = onQualityChange,
-            )
-            Text(context.getString(R.string.screen_cast_frame_rate), color = Color(0xFFB7BAC5))
-            ChoiceRow(
-                options = listOf("15", "30", "60"),
-                selectedIndex = frameRate,
-                onSelected = onFrameRateChange,
-                suffix = " fps",
-            )
-        }
-        SectionCard(title = context.getString(R.string.screen_cast_connection), icon = Icons.Default.Devices) {
-            if (isSender) {
-                val statusText = when {
-                    projectionActive && connected -> context.getString(R.string.screen_cast_sender_connected)
-                    projectionActive && senderListening -> context.getString(R.string.screen_cast_sender_waiting, DEFAULT_CAST_PORT)
-                    projectionActive -> context.getString(R.string.screen_cast_sender_starting)
-                    else -> context.getString(R.string.screen_cast_sender_not_casting)
+                OutlinedButton(
+                    onClick = { onCopy("$localAddress:$DEFAULT_CAST_PORT") },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(context.getString(R.string.screen_cast_copy_address))
                 }
                 Text(
-                    statusText,
-                    color = if (connected) Color(0xFF8BE0B0) else Color(0xFFB7BAC5),
+                    context.getString(R.string.screen_cast_sender_waiting_hint),
+                    color = palette.warnText,
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 OutlinedButton(onClick = onStartCasting, modifier = Modifier.fillMaxWidth()) {
@@ -1639,10 +1820,60 @@ private fun MobileCastPage(
                         ),
                     )
                 }
-            } else {
+            }
+            SectionCard(title = context.getString(R.string.screen_cast_settings), icon = Icons.Default.Cast) {
+                Text(context.getString(R.string.screen_cast_audio_source), color = palette.subtext)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceChip(
+                        selected = audioSource == CastAudioSource.SYSTEM,
+                        label = context.getString(R.string.screen_cast_system_audio),
+                        onClick = { onAudioSourceChange(CastAudioSource.SYSTEM) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ChoiceChip(
+                        selected = audioSource == CastAudioSource.MICROPHONE,
+                        label = context.getString(R.string.screen_cast_microphone),
+                        onClick = { onAudioSourceChange(CastAudioSource.MICROPHONE) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 Text(
-                    context.getString(R.string.screen_cast_receiver_instructions),
-                    color = Color(0xFFB7BAC5),
+                    context.getString(R.string.screen_cast_audio_capture_hint),
+                    color = palette.muted,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(context.getString(R.string.screen_cast_quality), color = palette.subtext)
+                ChoiceRow(
+                    options = listOf(
+                        context.getString(R.string.screen_cast_quality_fluent),
+                        context.getString(R.string.screen_cast_quality_standard),
+                        context.getString(R.string.screen_cast_quality_high),
+                        context.getString(R.string.screen_cast_quality_original),
+                    ),
+                    selectedIndex = quality,
+                    onSelected = onQualityChange,
+                )
+                Text(context.getString(R.string.screen_cast_frame_rate), color = palette.subtext)
+                ChoiceRow(
+                    options = listOf("15", "30", "60"),
+                    selectedIndex = frameRate,
+                    onSelected = onFrameRateChange,
+                    suffix = " fps",
+                )
+            }
+        } else {
+            SectionCard(title = context.getString(R.string.screen_cast_settings), icon = Icons.Default.Cast) {
+                SwitchRow(
+                    title = context.getString(R.string.screen_cast_receiver_portrait_title),
+                    subtitle = context.getString(R.string.screen_cast_receiver_portrait_help),
+                    checked = portraitPhone,
+                    onCheckedChange = onPortraitChange,
+                )
+            }
+            SectionCard(title = context.getString(R.string.screen_cast_receiver_device), icon = Icons.Default.Devices) {
+                Text(
+                    context.getString(R.string.screen_cast_receiver_pick_hint),
+                    color = palette.subtext,
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 EndpointFields(address, onAddressChange, port, onPortChange)
@@ -1656,31 +1887,18 @@ private fun MobileCastPage(
                 if (receiverConnecting) {
                     Text(
                         context.getString(R.string.screen_cast_receiver_connecting, address, port),
-                        color = Color(0xFFB7BAC5),
+                        color = palette.subtext,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 } else if (receiverConnected) {
                     Text(
                         context.getString(R.string.screen_cast_receiver_connected),
-                        color = Color(0xFF8BE0B0),
+                        color = palette.okText,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
-            Text(
-                context.getString(R.string.screen_cast_connection_placeholder),
-                color = Color(0xFFB7BAC5),
-                style = MaterialTheme.typography.bodySmall,
-            )
         }
-        QuickStartCard(
-            title = context.getString(R.string.screen_cast_quick_start),
-            steps = listOf(
-                context.getString(R.string.screen_cast_mobile_step_one),
-                context.getString(R.string.screen_cast_mobile_step_two),
-                context.getString(R.string.screen_cast_mobile_step_three),
-            ),
-        )
     }
 }
 
@@ -1718,7 +1936,7 @@ private fun SectionCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Card(
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF20232B)),
+        colors = CardDefaults.cardColors(containerColor = LocalCastPalette.current.card),
         shape = RoundedCornerShape(18.dp),
     ) {
         Column(
@@ -1726,9 +1944,9 @@ private fun SectionCard(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = Color(0xFFB7C7FF), modifier = Modifier.size(19.dp))
+                Icon(icon, null, tint = LocalCastPalette.current.accent, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(9.dp))
-                Text(title, color = Color.White, fontWeight = FontWeight.Bold)
+                Text(title, color = LocalCastPalette.current.text, fontWeight = FontWeight.Bold)
             }
             content()
         }
@@ -1740,7 +1958,7 @@ private fun QuickStartCard(title: String, steps: List<String>) {
     SectionCard(title = title, icon = Icons.Default.Info) {
         steps.forEachIndexed { index, text ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
-                Surface(color = Color(0xFF38415A), shape = CircleShape) {
+                Surface(color = LocalCastPalette.current.stepBg, shape = CircleShape) {
                     Text(
                         "${index + 1}",
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -1749,7 +1967,7 @@ private fun QuickStartCard(title: String, steps: List<String>) {
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                Text(text, color = Color(0xFFCFD1D8), style = MaterialTheme.typography.bodyMedium)
+                Text(text, color = LocalCastPalette.current.subtext, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -1802,8 +2020,8 @@ private fun SwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White)
-            Text(subtitle, color = Color(0xFF9CA1AE), style = MaterialTheme.typography.bodySmall)
+            Text(title, color = LocalCastPalette.current.text)
+            Text(subtitle, color = LocalCastPalette.current.muted, style = MaterialTheme.typography.bodySmall)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
@@ -1811,11 +2029,11 @@ private fun SwitchRow(
 
 @Composable
 private fun InformationBanner(message: String) {
-    Surface(color = Color(0xFF20232B), shape = RoundedCornerShape(12.dp)) {
+    Surface(color = LocalCastPalette.current.card, shape = RoundedCornerShape(12.dp)) {
         Text(
             message,
             modifier = Modifier.padding(12.dp),
-            color = Color(0xFFAFB4C0),
+            color = LocalCastPalette.current.muted,
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -1823,11 +2041,11 @@ private fun InformationBanner(message: String) {
 
 @Composable
 private fun ErrorBanner(message: String) {
-    Surface(color = Color(0xFF421F28), shape = RoundedCornerShape(12.dp)) {
+    Surface(color = LocalCastPalette.current.errorBg, shape = RoundedCornerShape(12.dp)) {
         Text(
             message,
             modifier = Modifier.fillMaxWidth().padding(12.dp),
-            color = Color(0xFFFFD6D6),
+            color = LocalCastPalette.current.errorText,
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -1969,6 +2187,7 @@ private fun requestBrowserConfigUpdate(
     quality: Int,
     frameRate: Int,
     useMicrophone: Boolean,
+    lightTheme: Boolean,
 ) {
     try {
         context.startService(
@@ -1978,6 +2197,7 @@ private fun requestBrowserConfigUpdate(
                 putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
                 putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
                 putExtra(ScreenCastForegroundService.EXTRA_USE_MICROPHONE, useMicrophone)
+                putExtra(ScreenCastForegroundService.EXTRA_LIGHT_THEME, lightTheme)
             },
         )
     } catch (error: Exception) {
@@ -2090,6 +2310,7 @@ private fun inputModeLabel(context: Context, mode: InputMode): String = when (mo
     InputMode.MEDIA_PRESENTATION -> context.getString(R.string.ui_multimedia)
     InputMode.PHONE_KEYBOARD -> context.getString(R.string.ui_phone_keyboard)
     InputMode.SCREEN_CAST -> context.getString(R.string.screen_cast_mode)
+    InputMode.MULTIFUNCTION_MOUSE -> context.getString(R.string.mf_title)
 }
 
 private fun inputModeIcon(mode: InputMode): androidx.compose.ui.graphics.vector.ImageVector = when (mode) {
@@ -2098,6 +2319,7 @@ private fun inputModeIcon(mode: InputMode): androidx.compose.ui.graphics.vector.
     InputMode.MEDIA_PRESENTATION -> Icons.Default.SmartDisplay
     InputMode.PHONE_KEYBOARD -> Icons.Default.PhoneAndroid
     InputMode.SCREEN_CAST -> Icons.Default.Cast
+    InputMode.MULTIFUNCTION_MOUSE -> Icons.Default.Mouse
 }
 
 private fun receiverErrorMessage(context: Context, error: CastReceiverError): String? = when (error) {
@@ -2114,6 +2336,7 @@ private const val DEFAULT_WEB_CAST_PORT = WebCastProtocol.DEFAULT_HTTPS_PORT
 private const val MAX_PC_RECONNECT = 2
 private const val PC_SERVER_DOC_URL = "https://github.com/HenryNotlandlord/Bluke/tree/main/pc-server"
 private const val SCREEN_CAST_AUDIO_ENABLED_KEY = "screen_cast_audio_enabled"
+private const val SCREEN_CAST_LIGHT_THEME_KEY = "screen_cast_light_theme"
 private const val SCREEN_CAST_AUDIO_SOURCE_KEY = "screen_cast_audio_source"
 private const val SCREEN_CAST_NOTIFICATION_PROMPTED_KEY = "screen_cast_notification_prompted"
 private const val AUDIO_SOURCE_SYSTEM = "system"

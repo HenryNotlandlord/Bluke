@@ -59,6 +59,12 @@ import dev.arnv.bluke.ui.SettingsItemData
 import dev.arnv.bluke.ui.UNICODE_ENTRY_MODE_PREFERENCE
 import dev.arnv.bluke.ui.UnicodeEntry
 import dev.arnv.bluke.ui.theme.MyApplicationTheme
+import dev.arnv.bluke.keyboard.CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE
+import dev.arnv.bluke.keyboard.TARGET_HOST_OS_PREFERENCE
+import dev.arnv.bluke.keyboard.KEYBOARD_SCHEME_PREFERENCE
+import dev.arnv.bluke.keyboard.KeyboardScheme
+import dev.arnv.bluke.keyboard.keyboardSchemeFromId
+import dev.arnv.bluke.keyboard.TargetHostOs
 import dev.arnv.bluke.sound.KEY_SOUND_FALLBACK_PREFERENCE
 import dev.arnv.bluke.sound.isKeySoundFallbackEnabled
 
@@ -83,6 +89,15 @@ class KeyboardSettingsActivity : BlukeActivity() {
                 }
                 var keyBarRows by remember { mutableStateOf(ImeKeyBar.load(preferences)) }
                 var keySoundFallback by remember { mutableStateOf(isKeySoundFallbackEnabled(preferences)) }
+                var targetHostOs by remember {
+                    mutableStateOf(TargetHostOs.fromId(preferences.getString(TARGET_HOST_OS_PREFERENCE, null)))
+                }
+                var keyboardScheme by remember {
+                    mutableStateOf(keyboardSchemeFromId(preferences.getString(KEYBOARD_SCHEME_PREFERENCE, null)))
+                }
+                var autoTranslateShortcuts by remember {
+                    mutableStateOf(preferences.getBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, true))
+                }
                 var dialog by remember { mutableStateOf<KeyboardDialog?>(null) }
                 val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -167,6 +182,43 @@ class KeyboardSettingsActivity : BlukeActivity() {
                                     subtitle = if (lockSyncMode == "host") resourceContext.getString(R.string.ui_follow_host_indicators) else resourceContext.getString(R.string.ui_track_locally_on_this_phone),
                                     icon = { Icon(Icons.Default.Settings, null, tint = MaterialTheme.colorScheme.primary) },
                                     onClick = { dialog = KeyboardDialog.CAPS_LOCK },
+                                ),
+                            ),
+                        )
+                        SettingsCardGroup(
+                            title = resourceContext.getString(R.string.ui_cross_platform_keyboard),
+                            items = listOf(
+                                SettingsItemData(
+                                    title = resourceContext.getString(R.string.ui_target_host_os),
+                                    subtitle = targetHostOs?.displayName ?: resourceContext.getString(R.string.ui_target_host_os_not_selected),
+                                    icon = { Icon(Icons.Default.Language, null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = { dialog = KeyboardDialog.TARGET_HOST_OS },
+                                ),
+                                SettingsItemData(
+                                    title = resourceContext.getString(R.string.ui_keyboard_scheme),
+                                    subtitle = keyboardScheme?.displayName ?: resourceContext.getString(R.string.ui_target_host_os_not_selected),
+                                    icon = { Icon(Icons.Default.Keyboard, null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = { dialog = KeyboardDialog.KEYBOARD_SCHEME },
+                                ),
+                                SettingsItemData(
+                                    title = resourceContext.getString(R.string.ui_auto_translate_shortcuts),
+                                    subtitle = resourceContext.getString(R.string.ui_auto_translate_shortcuts_description),
+                                    icon = { Icon(Icons.Default.Translate, null, tint = MaterialTheme.colorScheme.primary) },
+                                    action = {
+                                        Switch(
+                                            checked = autoTranslateShortcuts,
+                                            onCheckedChange = { enabled ->
+                                                autoTranslateShortcuts = enabled
+                                                preferences.edit { putBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, enabled) }
+                                            },
+                                        )
+                                    },
+                                    onClick = {
+                                        autoTranslateShortcuts = !autoTranslateShortcuts
+                                        preferences.edit {
+                                            putBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, autoTranslateShortcuts)
+                                        }
+                                    },
                                 ),
                             ),
                         )
@@ -276,6 +328,30 @@ class KeyboardSettingsActivity : BlukeActivity() {
                         },
                         onDismiss = { dialog = null },
                     )
+                    KeyboardDialog.TARGET_HOST_OS -> ChoiceDialog(
+                        title = resourceContext.getString(R.string.ui_target_host_os),
+                        explanation = resourceContext.getString(R.string.ui_target_host_os_explanation),
+                        choices = TargetHostOs.entries.map { it.displayName },
+                        selectedIndex = targetHostOs?.let { TargetHostOs.entries.indexOf(it) } ?: -1,
+                        onSelect = { index ->
+                            targetHostOs = TargetHostOs.entries[index]
+                            preferences.edit { putString(TARGET_HOST_OS_PREFERENCE, targetHostOs?.id) }
+                            dialog = null
+                        },
+                        onDismiss = { dialog = null },
+                    )
+                    KeyboardDialog.KEYBOARD_SCHEME -> ChoiceDialog(
+                        title = resourceContext.getString(R.string.ui_keyboard_scheme),
+                        explanation = resourceContext.getString(R.string.ui_keyboard_scheme_explanation),
+                        choices = KeyboardScheme.entries.map { it.displayName },
+                        selectedIndex = keyboardScheme?.let { KeyboardScheme.entries.indexOf(it) } ?: -1,
+                        onSelect = { index ->
+                            keyboardScheme = KeyboardScheme.entries[index]
+                            preferences.edit { putString(KEYBOARD_SCHEME_PREFERENCE, keyboardScheme?.id) }
+                            dialog = null
+                        },
+                        onDismiss = { dialog = null },
+                    )
                     KeyboardDialog.EXTRA_KEYS -> ImeKeyBarEditorDialog(
                         initialRows = keyBarRows,
                         onDismiss = { dialog = null },
@@ -292,7 +368,7 @@ class KeyboardSettingsActivity : BlukeActivity() {
     }
 }
 
-private enum class KeyboardDialog { TYPING_LAYOUT, CAPS_LOCK, HOST_LAYOUT, UNICODE_ENTRY, EXTRA_KEYS }
+private enum class KeyboardDialog { TYPING_LAYOUT, CAPS_LOCK, HOST_LAYOUT, UNICODE_ENTRY, EXTRA_KEYS, TARGET_HOST_OS, KEYBOARD_SCHEME }
 
 @Composable
 internal fun ChoiceDialog(
