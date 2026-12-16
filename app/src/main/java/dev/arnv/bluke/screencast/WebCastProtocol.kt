@@ -84,4 +84,34 @@ object WebCastProtocol {
             else -> null
         }
     }
+
+    /** Builds a video message sent from the Android sender to the receiver page. */
+    fun buildVideoMessage(data: ByteArray, timestampUs: Long, format: Int = VIDEO_FORMAT_JPEG): ByteArray {
+        val bodyLength = 1 + VIDEO_HEADER_SIZE + data.size
+        val buffer = ByteBuffer.allocate(4 + bodyLength).order(ByteOrder.BIG_ENDIAN)
+        buffer.putInt(bodyLength)
+        buffer.put(MSG_VIDEO.toByte())
+        buffer.put(format.toByte())
+        buffer.put(0)
+        buffer.putShort(0)
+        buffer.putLong(timestampUs)
+        buffer.putInt(data.size)
+        buffer.put(data)
+        return buffer.array()
+    }
+
+    /** Builds an audio message sent from the Android sender to the receiver page. */
+    fun buildAudioMessage(format: ScreenCastAudioFormat, timestampUs: Long, data: ByteArray): ByteArray {
+        val bodyLength = 1 + AUDIO_HEADER_SIZE + data.size
+        val buffer = ByteBuffer.allocate(4 + bodyLength).order(ByteOrder.BIG_ENDIAN)
+        buffer.putInt(bodyLength)
+        buffer.put(MSG_AUDIO.toByte())
+        buffer.putInt(format.sampleRate)
+        buffer.putInt(format.channelCount)
+        buffer.putInt(format.bitDepth)
+        buffer.putLong(timestampUs)
+        buffer.putInt(data.size)
+        buffer.put(data)
+        return buffer.array()
+    }
 }

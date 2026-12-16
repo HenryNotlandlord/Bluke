@@ -185,6 +185,9 @@ fun ScreenCastView(
     var pcReceiverInstance by remember { mutableStateOf<ScreenCastReceiver?>(null) }
     var pendingOverlayShow by remember { mutableStateOf(false) }
     var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var webReverseMode by rememberSaveable { mutableStateOf(false) }
+    var dimScreen by rememberSaveable { mutableStateOf(false) }
+    var projectionForWebReverse by remember { mutableStateOf(false) }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -210,6 +213,35 @@ fun ScreenCastView(
                 localError = null
             } catch (error: SecurityException) {
                 Log.e("ScreenCastView", "Unable to start projection service", error)
+                localError = context.getString(R.string.screen_cast_service_permission_error)
+            }
+        } else {
+            localError = context.getString(R.string.screen_cast_capture_denied)
+        }
+    }
+
+    val webReverseLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val resultData = result.data
+        if (result.resultCode == Activity.RESULT_OK && resultData != null) {
+            val serviceIntent = Intent(context, ScreenCastForegroundService::class.java).apply {
+                action = ScreenCastForegroundService.ACTION_START_BROWSER_CAST
+                putExtra(ScreenCastForegroundService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(ScreenCastForegroundService.EXTRA_RESULT_DATA, resultData)
+                putExtra(
+                    ScreenCastForegroundService.EXTRA_USE_MICROPHONE,
+                    audioEnabled && audioSource == CastAudioSource.MICROPHONE,
+                )
+                putExtra(ScreenCastForegroundService.EXTRA_AUDIO_ENABLED, audioEnabled)
+                putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
+                putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
+            }
+            try {
+                ContextCompat.startForegroundService(context, serviceIntent)
+                localError = null
+            } catch (error: SecurityException) {
+                Log.e("ScreenCastView", "Unable to start browser cast service", error)
                 localError = context.getString(R.string.screen_cast_service_permission_error)
             }
         } else {
@@ -245,14 +277,14 @@ fun ScreenCastView(
     ) { granted ->
         if (granted) {
             localError = null
-            if (runtime.isProjectionActive || runtime.isOverlayVisible) {
+            if (runtime.isProjectionActive || runtime.isOverlayVisible || runtime.isWebBrowserRunning) {
                 sendAudioUpdate(context, enabled = true, useMicrophone = audioSource == CastAudioSource.MICROPHONE)
             }
         } else {
             audioEnabled = false
             sharedPrefs.edit().putBoolean(SCREEN_CAST_AUDIO_ENABLED_KEY, false).apply()
             localError = context.getString(R.string.screen_cast_microphone_permission_required)
-            if (runtime.isProjectionActive || runtime.isOverlayVisible) {
+            if (runtime.isProjectionActive || runtime.isOverlayVisible || runtime.isWebBrowserRunning) {
                 sendAudioUpdate(context, enabled = false, useMicrophone = audioSource == CastAudioSource.MICROPHONE)
             }
         }
@@ -284,6 +316,9 @@ fun ScreenCastView(
                 val manager = context.getSystemService(MediaProjectionManager::class.java)
                 if (manager == null) {
                     localError = context.getString(R.string.screen_cast_projection_unavailable)
+                } else if (projectionForWebReverse) {
+                    projectionForWebReverse = false
+                    webReverseLauncher.launch(manager.createScreenCaptureIntent())
                 } else {
                     projectionLauncher.launch(manager.createScreenCaptureIntent())
                 }
@@ -305,6 +340,30 @@ fun ScreenCastView(
     val activeTab = CastTab.entries[selectedTab.coerceIn(CastTab.entries.indices)]
     val overlayPcOwnsReceiver = runtime.isOverlayVisible && runtime.overlayMode == ScreenCastForegroundService.OVERLAY_MODE_PC
     val overlayMobileOwnsReceiver = runtime.isOverlayVisible && runtime.overlayMode == ScreenCastForegroundService.OVERLAY_MODE_MOBILE
+    val reverseCastingActive = runtime.isWebBrowserRunning || runtime.isWebBrowserCasting
+    val dimActive = dimScreen && reverseCastingActive
+
+    DisposableEffect(reverseCastingActive) {
+        view.keepScreenOn = reverseCastingActive
+        onDispose { view.keepScreenOn = false }
+    }
+
+    DisposableEffect(dimActive) {
+        val window = (context as? Activity)?.window
+        val previousBrightness = window?.attributes?.screenBrightness ?: -1f
+        if (window != null) {
+            val params = window.attributes
+            params.screenBrightness = if (dimActive) 0.01f else -1f
+            window.attributes = params
+        }
+        onDispose {
+            if (window != null) {
+                val params = window.attributes
+                params.screenBrightness = previousBrightness
+                window.attributes = params
+            }
+        }
+    }
 
     // This page always uses a dark background, so keep system bar icons light while it is visible.
     DisposableEffect(context, view) {
@@ -484,6 +543,19 @@ fun ScreenCastView(
         }
     }
 
+    LaunchedEffect(quality, frameRate, audioEnabled, audioSource) {
+        val state = ScreenCastRuntime.state.value
+        if (state.isWebBrowserRunning) {
+            requestBrowserConfigUpdate(
+                context = context,
+                audioEnabled = audioEnabled,
+                quality = quality,
+                frameRate = frameRate,
+                useMicrophone = audioSource == CastAudioSource.MICROPHONE,
+            )
+        }
+    }
+
     LaunchedEffect(
         pendingOverlayShow,
         activeTab,
@@ -559,6 +631,7 @@ fun ScreenCastView(
             if (!ScreenCastRuntime.state.value.isOverlayVisible) {
                 requestWebStop(context)
                 requestProjectionStop(context)
+                requestBrowserCastStop(context)
             }
         }
     }
@@ -567,6 +640,7 @@ fun ScreenCastView(
     val enabledModes = sharedPrefs.enabledInputModes().let { enabled ->
         if (enabled.any { it.id == launchMode }) enabled else InputMode.entries.filter { it.id == launchMode || it in enabled }
     }
+    Box(modifier = Modifier.fillMaxSize().background(pageBackground)) {
     Scaffold(
         modifier = Modifier.fillMaxSize().background(pageBackground).testTag("screen_cast_view"),
         containerColor = pageBackground,
@@ -733,12 +807,16 @@ fun ScreenCastView(
             PreviewPanel(
                 connected = when (activeTab) {
                     CastTab.COMPUTER -> pcConnected && (pcCasting || (overlayPcOwnsReceiver && pcFrame != null))
-                    CastTab.WEB -> runtime.isWebCasting
+                    CastTab.WEB -> if (webReverseMode) runtime.isWebBrowserCasting else runtime.isWebCasting
                     CastTab.MOBILE -> if (isSender) runtime.hasCastClient else receiverConnected
                 },
                 connecting = when (activeTab) {
                     CastTab.COMPUTER -> pcConnecting || (pcConnected && !pcCasting && !(overlayPcOwnsReceiver && pcFrame != null))
-                    CastTab.WEB -> runtime.isWebServiceRunning && !runtime.isWebCasting
+                    CastTab.WEB -> if (webReverseMode) {
+                        runtime.isWebBrowserRunning && !runtime.isWebBrowserCasting
+                    } else {
+                        runtime.isWebServiceRunning && !runtime.isWebCasting
+                    }
                     CastTab.MOBILE -> (isSender && runtime.isProjectionActive && !runtime.hasCastClient) ||
                         (!isSender && (receiverConnecting || overlayMobileOwnsReceiver))
                 },
@@ -746,9 +824,9 @@ fun ScreenCastView(
                     (activeTab == CastTab.COMPUTER && pcError != null),
                 portraitMode = portraitPhone,
                 showVideo = activeTab == CastTab.MOBILE && !isSender && connected,
-                showImage = activeTab == CastTab.WEB || activeTab == CastTab.COMPUTER,
+                showImage = (activeTab == CastTab.WEB && !webReverseMode) || activeTab == CastTab.COMPUTER,
                 imageFrame = when (activeTab) {
-                    CastTab.WEB -> webFrame
+                    CastTab.WEB -> if (webReverseMode) null else webFrame
                     CastTab.COMPUTER -> pcFrame
                     else -> null
                 },
@@ -772,11 +850,12 @@ fun ScreenCastView(
                         val useMicrophone = audioSource == CastAudioSource.MICROPHONE
                         if (enabled && ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                             audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        } else if (runtime.isProjectionActive || runtime.isOverlayVisible) {
+                        } else if (runtime.isProjectionActive || runtime.isOverlayVisible || runtime.isWebBrowserRunning) {
                             sendAudioUpdate(context, enabled, useMicrophone)
                         }
                     },
                 )
+                if (!(activeTab == CastTab.WEB && webReverseMode)) {
                 ToggleCard(
                     title = context.getString(R.string.screen_cast_floating_mode),
                     icon = Icons.Default.ScreenShare,
@@ -801,6 +880,7 @@ fun ScreenCastView(
                         }
                     },
                 )
+                }
             }
             runtime.errorMessage?.let { ErrorBanner(it) }
             localError?.let { ErrorBanner(it) }
@@ -867,6 +947,37 @@ fun ScreenCastView(
                         }
                     },
                     onCopy = { copyToClipboard(context, it) },
+                    reverseMode = webReverseMode,
+                    onReverseModeChange = { reverse ->
+                        if (!reverse && runtime.isWebBrowserRunning) {
+                            requestBrowserCastStop(context)
+                            dimScreen = false
+                        }
+                        webReverseMode = reverse
+                        localError = null
+                    },
+                    reverseRunning = runtime.isWebBrowserRunning,
+                    reverseClientConnected = runtime.hasWebBrowserClient,
+                    reverseCasting = runtime.isWebBrowserCasting,
+                    onStartReverse = {
+                        if (!hasLocalNetwork(context)) {
+                            localError = context.getString(R.string.screen_cast_network_unavailable)
+                        } else {
+                            localError = null
+                            projectionForWebReverse = true
+                            permissionStep = ProjectionPermissionStep.CHECK_MICROPHONE
+                        }
+                    },
+                    onStopReverse = {
+                        requestBrowserCastStop(context)
+                        dimScreen = false
+                    },
+                    quality = quality,
+                    onQualityChange = { quality = it },
+                    frameRate = frameRate,
+                    onFrameRateChange = { frameRate = it },
+                    dimScreen = dimScreen,
+                    onDimScreenChange = { dimScreen = it },
                 )
                 CastTab.MOBILE -> MobileCastPage(
                     isSender = isSender,
@@ -896,7 +1007,7 @@ fun ScreenCastView(
                         if (audioEnabled) {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else if (runtime.isProjectionActive || runtime.isOverlayVisible) {
+                            } else if (runtime.isProjectionActive || runtime.isOverlayVisible || runtime.isWebBrowserRunning) {
                                 sendAudioUpdate(context, enabled = true, useMicrophone = source == CastAudioSource.MICROPHONE)
                             }
                         }
@@ -942,6 +1053,23 @@ fun ScreenCastView(
             InformationBanner(context.getString(R.string.screen_cast_placeholder_notice))
             Spacer(Modifier.height(8.dp))
         }
+    }
+    if (dimActive) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable { dimScreen = false }
+                .testTag("screen_cast_dim_overlay"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                context.getString(R.string.screen_cast_dim_screen_tap_restore),
+                color = Color(0xFF3A3A3A),
+                fontSize = 13.sp,
+            )
+        }
+    }
     }
 }
 
@@ -1206,70 +1334,185 @@ private fun WebCastPage(
     port: Int,
     serviceStarted: Boolean,
     onToggleService: () -> Unit,
+    reverseMode: Boolean,
+    onReverseModeChange: (Boolean) -> Unit,
+    reverseRunning: Boolean,
+    reverseClientConnected: Boolean,
+    reverseCasting: Boolean,
+    onStartReverse: () -> Unit,
+    onStopReverse: () -> Unit,
+    quality: Int,
+    onQualityChange: (Int) -> Unit,
+    frameRate: Int,
+    onFrameRateChange: (Int) -> Unit,
+    dimScreen: Boolean,
+    onDimScreenChange: (Boolean) -> Unit,
     onCopy: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val displayAddress = if (address.isBlank() || address == "—") "127.0.0.1" else address
+    val serviceAddress = "https://$displayAddress:$port"
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(
-            modifier = Modifier.border(1.dp, Color(0xFFB94D5C), RoundedCornerShape(16.dp)),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF421F28)),
-            shape = RoundedCornerShape(16.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Icon(Icons.Default.Info, null, tint = Color(0xFFFF8B8B))
-                Text(
-                    context.getString(R.string.screen_cast_web_warning),
-                    color = Color(0xFFFFD6D6),
-                    style = MaterialTheme.typography.bodyMedium,
+        SectionCard(title = context.getString(R.string.screen_cast_role), icon = Icons.Default.Devices) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChoiceChip(
+                    selected = !reverseMode,
+                    label = context.getString(R.string.screen_cast_web_mode_receive),
+                    onClick = { onReverseModeChange(false) },
+                    modifier = Modifier.weight(1f),
                 )
-            }
-        }
-        SectionCard(title = context.getString(R.string.screen_cast_server_address), icon = Icons.Default.Language) {
-            val displayAddress = if (address.isBlank() || address == "—") "127.0.0.1" else address
-            val serviceAddress = "https://$displayAddress:$port"
-            Text(
-                serviceAddress,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable { onCopy(serviceAddress) },
-            )
-            OutlinedButton(onClick = { onCopy(serviceAddress) }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(context.getString(R.string.screen_cast_copy_address))
-            }
-            Button(onClick = onToggleService, modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    context.getString(
-                        if (serviceStarted) R.string.screen_cast_stop_service
-                        else R.string.screen_cast_start_service,
-                    ),
+                ChoiceChip(
+                    selected = reverseMode,
+                    label = context.getString(R.string.screen_cast_web_mode_send),
+                    onClick = { onReverseModeChange(true) },
+                    modifier = Modifier.weight(1f),
                 )
             }
             Text(
                 context.getString(
-                    if (serviceStarted) R.string.screen_cast_service_placeholder_running
-                    else R.string.screen_cast_service_placeholder_stopped,
+                    if (reverseMode) R.string.screen_cast_web_reverse_hint
+                    else R.string.screen_cast_web_mode_receive_hint,
                 ),
-                color = Color(0xFFFFC46B),
+                color = Color(0xFF9CA1AE),
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        QuickStartCard(
-            title = context.getString(R.string.screen_cast_quick_start),
-            steps = listOf(
-                context.getString(R.string.screen_cast_web_step_one),
-                context.getString(R.string.screen_cast_web_step_two),
-                context.getString(R.string.screen_cast_web_step_three),
-                context.getString(R.string.screen_cast_web_step_four),
-                context.getString(R.string.screen_cast_web_step_five),
-                context.getString(R.string.screen_cast_web_step_six),
-            ),
-        )
+        if (!reverseMode) {
+            Card(
+                modifier = Modifier.border(1.dp, Color(0xFFB94D5C), RoundedCornerShape(16.dp)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF421F28)),
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(Icons.Default.Info, null, tint = Color(0xFFFF8B8B))
+                    Text(
+                        context.getString(R.string.screen_cast_web_warning),
+                        color = Color(0xFFFFD6D6),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+            SectionCard(title = context.getString(R.string.screen_cast_server_address), icon = Icons.Default.Language) {
+                Text(
+                    serviceAddress,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { onCopy(serviceAddress) },
+                )
+                OutlinedButton(onClick = { onCopy(serviceAddress) }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(context.getString(R.string.screen_cast_copy_address))
+                }
+                Button(onClick = onToggleService, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        context.getString(
+                            if (serviceStarted) R.string.screen_cast_stop_service
+                            else R.string.screen_cast_start_service,
+                        ),
+                    )
+                }
+                Text(
+                    context.getString(
+                        if (serviceStarted) R.string.screen_cast_service_placeholder_running
+                        else R.string.screen_cast_service_placeholder_stopped,
+                    ),
+                    color = Color(0xFFFFC46B),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            QuickStartCard(
+                title = context.getString(R.string.screen_cast_quick_start),
+                steps = listOf(
+                    context.getString(R.string.screen_cast_web_step_one),
+                    context.getString(R.string.screen_cast_web_step_two),
+                    context.getString(R.string.screen_cast_web_step_three),
+                    context.getString(R.string.screen_cast_web_step_four),
+                    context.getString(R.string.screen_cast_web_step_five),
+                    context.getString(R.string.screen_cast_web_step_six),
+                ),
+            )
+        } else {
+            SectionCard(title = context.getString(R.string.screen_cast_web_reverse_address), icon = Icons.Default.Language) {
+                Text(
+                    serviceAddress,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clickable { onCopy(serviceAddress) },
+                )
+                OutlinedButton(onClick = { onCopy(serviceAddress) }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(context.getString(R.string.screen_cast_copy_address))
+                }
+                Button(onClick = if (reverseRunning) onStopReverse else onStartReverse, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        context.getString(
+                            if (reverseRunning) R.string.screen_cast_stop_casting
+                            else R.string.screen_cast_start_casting,
+                        ),
+                    )
+                }
+                val statusText = when {
+                    reverseRunning && reverseCasting -> context.getString(R.string.screen_cast_web_reverse_status_casting)
+                    reverseRunning && reverseClientConnected -> context.getString(R.string.screen_cast_web_reverse_status_connected)
+                    reverseRunning -> context.getString(R.string.screen_cast_web_reverse_status_waiting)
+                    else -> context.getString(R.string.screen_cast_web_reverse_status_stopped)
+                }
+                Text(
+                    statusText,
+                    color = if (reverseRunning && reverseClientConnected) Color(0xFF8BE0B0) else Color(0xFFFFC46B),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (reverseRunning) {
+                    SwitchRow(
+                        title = context.getString(R.string.screen_cast_dim_screen),
+                        subtitle = context.getString(R.string.screen_cast_dim_screen_help),
+                        checked = dimScreen,
+                        onCheckedChange = onDimScreenChange,
+                    )
+                }
+            }
+            SectionCard(title = context.getString(R.string.screen_cast_settings), icon = Icons.Default.Cast) {
+                Text(context.getString(R.string.screen_cast_quality), color = Color(0xFFB7BAC5))
+                ChoiceRow(
+                    options = listOf(
+                        context.getString(R.string.screen_cast_quality_fluent),
+                        context.getString(R.string.screen_cast_quality_standard),
+                        context.getString(R.string.screen_cast_quality_high),
+                        context.getString(R.string.screen_cast_quality_original),
+                    ),
+                    selectedIndex = quality,
+                    onSelected = onQualityChange,
+                )
+                Text(context.getString(R.string.screen_cast_frame_rate), color = Color(0xFFB7BAC5))
+                ChoiceRow(
+                    options = listOf("15", "30", "60"),
+                    selectedIndex = frameRate,
+                    onSelected = onFrameRateChange,
+                    suffix = " fps",
+                )
+                Text(
+                    context.getString(R.string.screen_cast_web_reverse_audio_hint),
+                    color = Color(0xFF9CA1AE),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            QuickStartCard(
+                title = context.getString(R.string.screen_cast_quick_start),
+                steps = listOf(
+                    context.getString(R.string.screen_cast_web_reverse_step_one),
+                    context.getString(R.string.screen_cast_web_reverse_step_two),
+                    context.getString(R.string.screen_cast_web_reverse_step_three),
+                    context.getString(R.string.screen_cast_web_reverse_step_four),
+                    context.getString(R.string.screen_cast_web_reverse_step_five),
+                ),
+            )
+        }
     }
 }
 
@@ -1705,6 +1948,40 @@ private fun requestWebStop(context: Context) {
         )
     } catch (error: Exception) {
         Log.w("ScreenCastView", "Unable to stop web cast service", error)
+    }
+}
+
+private fun requestBrowserCastStop(context: Context) {
+    try {
+        context.startService(
+            Intent(context, ScreenCastForegroundService::class.java).apply {
+                action = ScreenCastForegroundService.ACTION_STOP_BROWSER_CAST
+            },
+        )
+    } catch (error: Exception) {
+        Log.w("ScreenCastView", "Unable to stop browser cast service", error)
+    }
+}
+
+private fun requestBrowserConfigUpdate(
+    context: Context,
+    audioEnabled: Boolean,
+    quality: Int,
+    frameRate: Int,
+    useMicrophone: Boolean,
+) {
+    try {
+        context.startService(
+            Intent(context, ScreenCastForegroundService::class.java).apply {
+                action = ScreenCastForegroundService.ACTION_UPDATE_BROWSER_CONFIG
+                putExtra(ScreenCastForegroundService.EXTRA_AUDIO_ENABLED, audioEnabled)
+                putExtra(ScreenCastForegroundService.EXTRA_QUALITY, quality)
+                putExtra(ScreenCastForegroundService.EXTRA_FRAME_RATE, frameRate)
+                putExtra(ScreenCastForegroundService.EXTRA_USE_MICROPHONE, useMicrophone)
+            },
+        )
+    } catch (error: Exception) {
+        Log.w("ScreenCastView", "Unable to update browser cast config", error)
     }
 }
 

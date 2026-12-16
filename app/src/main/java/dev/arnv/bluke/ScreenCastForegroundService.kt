@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
@@ -40,9 +41,12 @@ import dev.arnv.bluke.screencast.PcCastFrameBus
 import dev.arnv.bluke.screencast.ScreenCastProtocol
 import dev.arnv.bluke.screencast.ScreenCastReceiver
 import dev.arnv.bluke.screencast.ScreenCastSender
+import dev.arnv.bluke.screencast.WebCastBrowserSender
+import dev.arnv.bluke.screencast.WebCastBrowserServer
 import dev.arnv.bluke.screencast.WebCastConfig
 import dev.arnv.bluke.screencast.WebCastFrameBus
 import dev.arnv.bluke.screencast.WebCastProtocol
+import dev.arnv.bluke.screencast.WebCastSenderConfig
 import dev.arnv.bluke.screencast.WebCastServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +66,9 @@ data class ScreenCastRuntimeState(
     val isWebServiceRunning: Boolean = false,
     val hasWebClient: Boolean = false,
     val isWebCasting: Boolean = false,
+    val isWebBrowserRunning: Boolean = false,
+    val hasWebBrowserClient: Boolean = false,
+    val isWebBrowserCasting: Boolean = false,
     val errorMessage: String? = null,
 )
 
@@ -86,6 +93,13 @@ class ScreenCastForegroundService : Service() {
     private var projectionStopping = false
     private var sender: ScreenCastSender? = null
     private var webServer: WebCastServer? = null
+    private var browserServer: WebCastBrowserServer? = null
+    private var browserSender: WebCastBrowserSender? = null
+    @Volatile
+    private var browserCastConfig: WebCastSenderConfig? = null
+    private var browserAudioMicRequested = false
+    private var browserStopInProgress = false
+    private var browserWakeLock: PowerManager.WakeLock? = null
     private var audioMicRequested = false
 
     private var overlayView: FrameLayout? = null
@@ -133,12 +147,15 @@ class ScreenCastForegroundService : Service() {
             ACTION_START_WEB -> startWebServerFromIntent(intent)
             ACTION_STOP_WEB -> stopWebServer()
             ACTION_UPDATE_WEB_CONFIG -> updateWebConfig(intent)
+            ACTION_START_BROWSER_CAST -> startBrowserProjection(intent)
+            ACTION_STOP_BROWSER_CAST -> stopBrowserCast()
+            ACTION_UPDATE_BROWSER_CONFIG -> updateBrowserConfig(intent)
             ACTION_UPDATE_AUDIO -> updateAudio(intent)
             ACTION_UPDATE_PROJECTION_CONFIG -> updateProjectionConfig(intent)
             ACTION_SHOW_OVERLAY -> showOverlay(intent)
             ACTION_HIDE_OVERLAY -> closeOverlayAndStopAll()
             else -> {
-                if (projection == null && webServer == null && overlayView == null) stopSelf(startId)
+                if (projection == null && webServer == null && browserServer == null && overlayView == null) stopSelf(startId)
             }
         }
         return START_NOT_STICKY
@@ -147,6 +164,7 @@ class ScreenCastForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        stopBrowserCast(cleanup = false, stopProjectionToken = false)
         stopProjection(cleanup = false)
         stopWebServer(removeWebOverlay = false, cleanup = false)
         removeOverlay()
@@ -158,6 +176,9 @@ class ScreenCastForegroundService : Service() {
                 isWebServiceRunning = false,
                 hasWebClient = false,
                 isWebCasting = false,
+                isWebBrowserRunning = false,
+                hasWebBrowserClient = false,
+                isWebBrowserCasting = false,
                 isOverlayVisible = false,
                 overlayMode = null,
             )
@@ -230,7 +251,7 @@ class ScreenCastForegroundService : Service() {
     }
 
     private fun cleanupIfIdle() {
-        if (projection == null && webServer == null && overlayView == null) {
+        if (projection == null && webServer == null && browserServer == null && overlayView == null) {
             try {
                 stopForeground(STOP_FOREGROUND_REMOVE)
             } catch (_: Exception) {
@@ -255,7 +276,7 @@ class ScreenCastForegroundService : Service() {
         if (resultCode != Activity.RESULT_OK || resultData == null) {
             ScreenCastRuntime.update { it.copy(errorMessage = getString(R.string.screen_cast_capture_denied)) }
             cleanupIfIdle()
-            if (projection == null && webServer == null && overlayView == null) stopSelf()
+            if (projection == null && webServer == null && browserServer == null && overlayView == null) stopSelf()
             return
         }
 
@@ -344,7 +365,7 @@ class ScreenCastForegroundService : Service() {
             )
         }
         cleanupIfIdle()
-        if (projection == null && webServer == null && overlayView == null) stopSelf()
+        if (projection == null && webServer == null && browserServer == null && overlayView == null) stopSelf()
     }
 
     private fun startSender(activeProjection: MediaProjection, intent: Intent) {
@@ -435,6 +456,16 @@ class ScreenCastForegroundService : Service() {
         overlayAudioEnabled = enabled
         overlayReceiver?.setAudioEnabled(enabled)
         overlayPcReceiver?.setAudioEnabled(enabled)
+        val activeBrowserSender = browserSender
+        if (activeBrowserSender != null) {
+            browserAudioMicRequested = enabled
+            if (enabled) ensureForeground(includeProjection = true, includeMicrophone = true)
+            val current = browserCastConfig ?: WebCastSenderConfig()
+            val newConfig = current.copy(audioEnabled = enabled)
+            browserCastConfig = newConfig
+            browserServer?.updateConfig(newConfig)
+            activeBrowserSender.updateConfig(newConfig, useMicrophone)
+        }
         if (sender == null) return
         audioMicRequested = enabled
         if (enabled) {
@@ -478,6 +509,7 @@ class ScreenCastForegroundService : Service() {
     // ---------------------------------------------------------------------------------------------
 
     private fun startWebServerFromIntent(intent: Intent) {
+        if (browserServer != null) stopBrowserCast(cleanup = false)
         val config = WebCastConfig(
             audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false),
             qualityIndex = intent.getIntExtra(EXTRA_QUALITY, 1),
@@ -597,6 +629,272 @@ class ScreenCastForegroundService : Service() {
         if (cleanup) cleanupIfIdle()
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Browser receiver casting (Android device sends to an iPad or computer browser page)
+    // ---------------------------------------------------------------------------------------------
+
+    private fun startBrowserProjection(intent: Intent) {
+        if (browserServer != null) return
+        if (projection != null) stopProjection(cleanup = false)
+        if (webServer != null) stopWebServer(removeWebOverlay = false, cleanup = false)
+        val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+        val resultData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_RESULT_DATA)
+        }
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            ScreenCastRuntime.update { it.copy(errorMessage = getString(R.string.screen_cast_capture_denied)) }
+            cleanupIfIdle()
+            if (projection == null && webServer == null && browserServer == null && overlayView == null) stopSelf()
+            return
+        }
+        val config = WebCastSenderConfig(
+            audioEnabled = intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false),
+            qualityIndex = intent.getIntExtra(EXTRA_QUALITY, 1),
+            frameRateIndex = intent.getIntExtra(EXTRA_FRAME_RATE, 1),
+        )
+        val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
+        browserAudioMicRequested = useMicrophone || config.audioEnabled
+        if (!ensureForeground(includeProjection = true, includeMicrophone = browserAudioMicRequested)) {
+            stopSelf()
+            return
+        }
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val activeProjection = try {
+            manager?.getMediaProjection(resultCode, resultData)
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "MediaProjection authorization was rejected", error)
+            null
+        }
+        if (activeProjection == null) {
+            failBrowserStart(getString(R.string.screen_cast_projection_unavailable))
+            return
+        }
+        val server = WebCastBrowserServer(
+            context = applicationContext,
+            port = WebCastProtocol.DEFAULT_HTTPS_PORT,
+            initialConfig = config,
+            listener = object : WebCastBrowserServer.Listener {
+                override fun onListening() {
+                    mainHandler.post {
+                        if (browserServer == null) return@post
+                        ScreenCastRuntime.update {
+                            it.copy(
+                                isWebBrowserRunning = true,
+                                hasWebBrowserClient = false,
+                                isWebBrowserCasting = false,
+                                errorMessage = null,
+                            )
+                        }
+                    }
+                }
+
+                override fun onClientConnected(connected: Boolean) {
+                    mainHandler.post {
+                        if (browserServer == null) return@post
+                        ScreenCastRuntime.update {
+                            it.copy(
+                                hasWebBrowserClient = connected,
+                                isWebBrowserCasting = if (connected) it.isWebBrowserCasting else false,
+                            )
+                        }
+                    }
+                }
+
+                override fun onError(message: String) {
+                    mainHandler.post {
+                        if (browserServer == null) return@post
+                        ScreenCastRuntime.update { it.copy(errorMessage = message) }
+                        stopBrowserCast(cleanup = false)
+                        cleanupIfIdle()
+                    }
+                }
+            },
+        )
+        browserServer = server
+        server.start()
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (projection !== activeProjection) return
+                val stoppedByUs = browserProjectionStopping()
+                projection = null
+                projectionCallback = null
+                stopBrowserCast(cleanup = false, stopProjectionToken = false)
+                ScreenCastRuntime.update {
+                    it.copy(
+                        errorMessage = if (stoppedByUs) it.errorMessage
+                        else getString(R.string.screen_cast_projection_stopped),
+                    )
+                }
+                cleanupIfIdle()
+            }
+        }
+        try {
+            activeProjection.registerCallback(callback, mainHandler)
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Unable to register MediaProjection callback", error)
+            try {
+                activeProjection.stop()
+            } catch (_: Exception) {
+            }
+            server.stop()
+            browserServer = null
+            failBrowserStart(getString(R.string.screen_cast_projection_unavailable))
+            return
+        }
+        projection = activeProjection
+        projectionCallback = callback
+        browserStopInProgress = false
+        browserCastConfig = config
+        val activeSender = WebCastBrowserSender(
+            context = applicationContext,
+            projection = activeProjection,
+            config = config,
+            useMicrophone = useMicrophone,
+            server = server,
+            listener = object : WebCastBrowserSender.Listener {
+                override fun onCastingChanged(casting: Boolean) {
+                    mainHandler.post {
+                        if (browserSender == null) return@post
+                        ScreenCastRuntime.update { it.copy(isWebBrowserCasting = casting) }
+                    }
+                }
+
+                override fun onError(message: String) {
+                    mainHandler.post {
+                        if (browserSender == null) return@post
+                        ScreenCastRuntime.update { it.copy(errorMessage = message) }
+                        stopBrowserCast(cleanup = false)
+                        cleanupIfIdle()
+                    }
+                }
+
+                override fun onAudioError(message: String) {
+                    mainHandler.post {
+                        if (browserSender == null) return@post
+                        ScreenCastRuntime.update { it.copy(errorMessage = message) }
+                    }
+                }
+            },
+        )
+        browserSender = activeSender
+        acquireBrowserWakeLock()
+        ScreenCastRuntime.update {
+            it.copy(
+                isProjectionActive = true,
+                isWebBrowserRunning = true,
+                hasWebBrowserClient = false,
+                isWebBrowserCasting = false,
+                errorMessage = null,
+            )
+        }
+        activeSender.start()
+    }
+
+    private fun browserProjectionStopping(): Boolean = browserStopInProgress
+
+    private fun failBrowserStart(message: String) {
+        browserAudioMicRequested = false
+        browserCastConfig = null
+        ScreenCastRuntime.update {
+            it.copy(
+                isProjectionActive = false,
+                isWebBrowserRunning = false,
+                hasWebBrowserClient = false,
+                isWebBrowserCasting = false,
+                errorMessage = message,
+            )
+        }
+        cleanupIfIdle()
+        if (projection == null && webServer == null && browserServer == null && overlayView == null) stopSelf()
+    }
+
+    private fun updateBrowserConfig(intent: Intent) {
+        val current = browserCastConfig ?: WebCastSenderConfig()
+        val config = current.copy(
+            audioEnabled = if (intent.hasExtra(EXTRA_AUDIO_ENABLED)) {
+                intent.getBooleanExtra(EXTRA_AUDIO_ENABLED, false)
+            } else {
+                current.audioEnabled
+            },
+            qualityIndex = intent.getIntExtra(EXTRA_QUALITY, current.qualityIndex),
+            frameRateIndex = intent.getIntExtra(EXTRA_FRAME_RATE, current.frameRateIndex),
+        )
+        val useMicrophone = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
+        browserCastConfig = config
+        browserAudioMicRequested = useMicrophone || config.audioEnabled
+        if (config.audioEnabled && projection != null) {
+            ensureForeground(includeProjection = true, includeMicrophone = true)
+        }
+        browserServer?.updateConfig(config)
+        browserSender?.updateConfig(config, useMicrophone)
+    }
+
+    private fun stopBrowserCast(cleanup: Boolean = true, stopProjectionToken: Boolean = true) {
+        val activeSender = browserSender
+        browserSender = null
+        activeSender?.stop()
+        releaseBrowserWakeLock()
+        val server = browserServer
+        browserServer = null
+        server?.stop()
+        browserAudioMicRequested = false
+        browserCastConfig = null
+        if (stopProjectionToken) {
+            val activeProjection = projection
+            val callback = projectionCallback
+            projection = null
+            projectionCallback = null
+            if (activeProjection != null) {
+                browserStopInProgress = true
+                try {
+                    if (callback != null) activeProjection.unregisterCallback(callback)
+                    activeProjection.stop()
+                } catch (error: RuntimeException) {
+                    Log.w(TAG, "Unable to stop MediaProjection", error)
+                } finally {
+                    browserStopInProgress = false
+                }
+            }
+        }
+        ScreenCastRuntime.update {
+            it.copy(
+                isProjectionActive = if (projection != null) it.isProjectionActive else false,
+                isWebBrowserRunning = false,
+                hasWebBrowserClient = false,
+                isWebBrowserCasting = false,
+            )
+        }
+        if (cleanup) cleanupIfIdle()
+    }
+
+    private fun acquireBrowserWakeLock() {
+        val existing = browserWakeLock
+        if (existing?.isHeld == true) return
+        val manager = getSystemService(PowerManager::class.java) ?: return
+        try {
+            val lock = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Bluke:WebCastSender")
+            lock.setReferenceCounted(false)
+            lock.acquire(6 * 60 * 60 * 1000L)
+            browserWakeLock = lock
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to acquire web cast wake lock", error)
+        }
+    }
+
+    private fun releaseBrowserWakeLock() {
+        val lock = browserWakeLock
+        browserWakeLock = null
+        if (lock != null) {
+            try {
+                if (lock.isHeld) lock.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     private fun refreshWebOverlayStatus() {
         if (overlayMode != OVERLAY_MODE_WEB) return
         val state = ScreenCastRuntime.state.value
@@ -619,7 +917,7 @@ class ScreenCastForegroundService : Service() {
                 it.copy(errorMessage = getString(R.string.screen_cast_overlay_permission_required))
             }
             cleanupIfIdle()
-            if (projection == null && webServer == null) stopSelf()
+            if (projection == null && webServer == null && browserServer == null) stopSelf()
             return
         }
 
@@ -662,7 +960,7 @@ class ScreenCastForegroundService : Service() {
             overlayMode = null
             if (webMode) stopWebServer(removeWebOverlay = false, cleanup = false)
             cleanupIfIdle()
-            if (projection == null && webServer == null) stopSelf()
+            if (projection == null && webServer == null && browserServer == null) stopSelf()
             return
         }
 
@@ -847,7 +1145,7 @@ class ScreenCastForegroundService : Service() {
                 )
             }
             cleanupIfIdle()
-            if (projection == null && webServer == null) stopSelf()
+            if (projection == null && webServer == null && browserServer == null) stopSelf()
         }
     }
 
@@ -984,7 +1282,7 @@ class ScreenCastForegroundService : Service() {
         stopProjection(cleanup = false)
         stopWebServer(removeWebOverlay = false, cleanup = false)
         cleanupIfIdle()
-        if (projection == null && webServer == null && overlayView == null) stopSelf()
+        if (projection == null && webServer == null && browserServer == null && overlayView == null) stopSelf()
     }
 
     private fun startImageOverlayCollector() {
@@ -1350,6 +1648,9 @@ class ScreenCastForegroundService : Service() {
         const val ACTION_START_WEB = "dev.arnv.bluke.action.START_WEB_CAST"
         const val ACTION_STOP_WEB = "dev.arnv.bluke.action.STOP_WEB_CAST"
         const val ACTION_UPDATE_WEB_CONFIG = "dev.arnv.bluke.action.UPDATE_WEB_CAST_CONFIG"
+        const val ACTION_START_BROWSER_CAST = "dev.arnv.bluke.action.START_BROWSER_CAST"
+        const val ACTION_STOP_BROWSER_CAST = "dev.arnv.bluke.action.STOP_BROWSER_CAST"
+        const val ACTION_UPDATE_BROWSER_CONFIG = "dev.arnv.bluke.action.UPDATE_BROWSER_CAST_CONFIG"
         const val ACTION_UPDATE_AUDIO = "dev.arnv.bluke.action.UPDATE_SCREEN_AUDIO"
         const val ACTION_UPDATE_PROJECTION_CONFIG = "dev.arnv.bluke.action.UPDATE_SCREEN_PROJECTION_CONFIG"
         const val ACTION_SHOW_OVERLAY = "dev.arnv.bluke.action.SHOW_SCREEN_OVERLAY"
