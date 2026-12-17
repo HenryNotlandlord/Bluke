@@ -11,6 +11,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import dev.arnv.bluke.R
+import dev.arnv.bluke.keyboard.CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE
+import dev.arnv.bluke.keyboard.CrossPlatformKeyboardTranslator
+import dev.arnv.bluke.keyboard.KEYBOARD_SCHEME_PREFERENCE
+import dev.arnv.bluke.keyboard.TARGET_HOST_OS_PREFERENCE
+import dev.arnv.bluke.keyboard.TargetHostOs
+import dev.arnv.bluke.keyboard.keyboardSchemeFromId
+import dev.arnv.bluke.keyboard.keyboardSourceStyle
 import android.content.IntentFilter
 import android.os.Build
 import android.util.Log
@@ -254,6 +261,13 @@ class BluetoothKeyboardManager(private val context: Context) {
     private val reportId = 1
     private var activeModifiers = 0
     private val activeKeys = ByteArray(6)
+
+    // Cross-platform translation sits in front of the raw HID report packer. It reads the
+    // target host, keyboard scheme and auto-translate preferences for every keystroke.
+    private val keyboardTranslatorLock = Any()
+    private val keyboardTranslator = CrossPlatformKeyboardTranslator { keyCode, isPress ->
+        sendRawKey(keyCode, isPress)
+    }
 
     // Discovery receiver to catch found devices and scanning events
     private val discoveryReceiver = object : BroadcastReceiver() {
@@ -1417,6 +1431,27 @@ class BluetoothKeyboardManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun sendKey(keyCode: Int, isPress: Boolean) {
+        synchronized(keyboardTranslatorLock) {
+            val targetHostOs = TargetHostOs.fromId(
+                appPreferences.getString(TARGET_HOST_OS_PREFERENCE, null)
+            )
+            val keyboardScheme = keyboardSchemeFromId(
+                appPreferences.getString(KEYBOARD_SCHEME_PREFERENCE, null)
+            )
+            val autoTranslate = appPreferences.getBoolean(
+                CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, true
+            )
+            keyboardTranslator.configure(
+                sourceStyle = keyboardSourceStyle(keyboardScheme, targetHostOs),
+                targetHostOs = targetHostOs,
+                autoTranslate = autoTranslate,
+            )
+            keyboardTranslator.onKey(keyCode, isPress)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun sendRawKey(keyCode: Int, isPress: Boolean) {
         val dev = _connectedDevice.value
         
         val report = ByteArray(8)
@@ -1499,6 +1534,9 @@ class BluetoothKeyboardManager(private val context: Context) {
     }
 
     fun resetKeyboardState() {
+        synchronized(keyboardTranslatorLock) {
+            keyboardTranslator.reset()
+        }
         synchronized(activeKeys) {
             activeModifiers = 0
             activeKeys.fill(0)

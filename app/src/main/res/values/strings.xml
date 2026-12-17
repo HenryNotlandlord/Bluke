@@ -701,7 +701,7 @@
     <string name="phone_paste_host_btn">Paste to host</string>
     <string name="phone_keyboard_help">Help</string>
     <string name="phone_keyboard_help_title">Phone Keyboard Help</string>
-    <string name="phone_keyboard_help_text">Supported input: Chinese, letters, digits, Chinese/English punctuation, and some special symbols.\nMode switch: Type mode / Voice mode.\nAndroid/Mac input switch: adapts to the host confirm and input habits.\nHold to talk / Confirm key: acts as the typing confirm key in Type mode; hold to speak in Voice mode.\nThe phone keyboard Enter key sends the computer Enter key.\nChinese input supports 26-key and 9-key layouts (HID Pinyin is the default; Text bridge is optional).</string>
+    <string name="phone_keyboard_help_text">Uses your phone\'s own system keyboard: 9-key or 26-key layouts, pinyin candidates, punctuation and symbols all come from the phone IME.\nASCII text is sent as HID keys through the cross-platform translator.\nChinese and other non-ASCII text uses the lightweight text bridge page and the host paste shortcut; open the text bridge address on the host browser first.\nThe touchpad does not hide the system keyboard; only the system keyboard\'s own hide arrow does that.</string>
     <string name="phone_layout_qwerty">26-key</string>
     <string name="phone_layout_t9">9-key</string>
     <string name="phone_mode_typing">Type</string>
@@ -716,7 +716,7 @@
     <string name="phone_space">Space</string>
     <string name="phone_clipboard_foreground">Copy text while the app is in front, then try again.</string>
     <string name="phone_web_not_connected">Start Web Cast and open the receiver page on the host first.</string>
-    <string name="phone_clipboard_sent">Phone clipboard text sent. Waiting for host confirmation…</string>
+    <string name="phone_clipboard_sent">Text sent to the host page and paste shortcut sent. Allow paste on the host if asked.</string>
     <string name="phone_clipboard_copied">Host copied the text and sent the paste shortcut.</string>
     <string name="phone_clipboard_copy_failed">Host could not copy. Tap the copy button on the web page, switch back to the target app, then tap Paste to host.</string>
     <string name="phone_paste_hint">If you just tapped copy on the web page, switch back to the target app before tapping Paste to host.</string>
@@ -730,4 +730,11 @@
     <string name="phone_paste_sent">Paste shortcut sent.</string>
     <string name="ui_keyboard_scheme">Keyboard system scheme</string>
     <string name="ui_keyboard_scheme_explanation">What the modifier key labels follow. Shortcut translation still uses the target host system.</string>
+    <string name="phone_send_clipboard_btn">Send clipboard / Paste to host</string>
+    <string name="phone_text_needs_bridge">Chinese text needs the lightweight text bridge or a host input method.</string>
+    <string name="phone_text_bridge_status">Text bridge: %1$s (%2$s)</string>
+    <string name="phone_text_bridge_connected">connected</string>
+    <string name="phone_text_bridge_not_connected">not connected - open this address in the host browser</string>
+    <string name="phone_input_hint">Tap here to type with the system keyboard</string>
+    <string name="phone_clipboard_hid_typed">ASCII text typed over HID.</string>
 </resources>

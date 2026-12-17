@@ -1,6 +1,7 @@
 package dev.arnv.bluke.keyboard
 
 import dev.arnv.bluke.ui.KeyboardLayouts
+import dev.arnv.bluke.utils.DeveloperLogManager
 
 const val TARGET_HOST_OS_PREFERENCE = "target_host_os"
 const val CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE = "cross_platform_shortcut_translation"
@@ -39,9 +40,33 @@ enum class KeyboardScheme(val id: String, val displayName: String) {
 
 fun keyboardSchemeFromId(id: String?): KeyboardScheme? = KeyboardScheme.fromId(id)
 
+/** Key style of a keyboard: PC (Ctrl/Alt/Win) or Apple (Command/Option/Control). */
+enum class KeyboardStyle { PC, APPLE }
+
+/** Style of the host the keys are sent to, or null when no target host is selected. */
+fun keyboardTargetStyle(targetHostOs: TargetHostOs?): KeyboardStyle? = when {
+    targetHostOs == null -> null
+    targetHostOs.isApple -> KeyboardStyle.APPLE
+    else -> KeyboardStyle.PC
+}
+
+/**
+ * Style of the physical keyboard layout. A PC scheme is PC style, macOS is Apple style.
+ * FOLLOW_HOST (and an unset scheme) follows the target host; an unset scheme with no target
+ * host stays unknown, and an unset scheme with a target host defaults to the target host style.
+ */
+fun keyboardSourceStyle(keyboardScheme: KeyboardScheme?, targetHostOs: TargetHostOs?): KeyboardStyle? =
+    when (keyboardScheme) {
+        KeyboardScheme.WINDOWS, KeyboardScheme.LINUX, KeyboardScheme.ANDROID -> KeyboardStyle.PC
+        KeyboardScheme.MACOS -> KeyboardStyle.APPLE
+        KeyboardScheme.FOLLOW_HOST, null -> keyboardTargetStyle(targetHostOs)
+    }
+
 /**
  * Host OS used for modifier labels: the keyboard scheme, or the target host when the scheme
  * follows the host (or when nothing is selected, null gives neutral legend labels).
+ * Switching the scheme never changes the target host, and switching the target host never
+ * changes the scheme.
  */
 fun keyboardLabelHostOs(keyboardScheme: KeyboardScheme?, targetHostOs: TargetHostOs?): TargetHostOs? = when (keyboardScheme) {
     null, KeyboardScheme.FOLLOW_HOST -> targetHostOs
@@ -77,138 +102,183 @@ fun modifierLegendForKey(keyCode: Int, hostOs: TargetHostOs?): String? = when (k
  * Translation layer placed in front of the existing HID keyboard reporter. It never builds HID
  * reports itself: it only maps physical key press/release pairs to the codes sent to the reporter.
  *
- * Priority when the target host is Apple:
- * 1. Explicit shortcut table (Ctrl+C/V/X/Z/A/S/F/W, Ctrl+Y, Ctrl+Tab, Alt+Tab, PrintScreen,
- *    Home, End, PgUp, PgDn, Delete, Insert).
- * 2. Base modifier mapping (Ctrl <-> Command, Alt = Option, Shift unchanged).
- * 3. Raw key code.
+ * The target host decides the output semantics; the source keyboard style is PC or Apple.
+ * The two directions are symmetrical:
+ * - PC keyboard -> Apple host: Ctrl -> Command, Alt -> Option, Win follows the explicit table.
+ * - Apple keyboard -> PC host: Command -> Ctrl, Option -> Alt, Control falls back to Ctrl.
+ * - PC -> PC and Apple -> Apple stay on their native semantics.
+ * - No target host: raw key codes go out unchanged and no mapping is applied.
+ * - Auto-translation off: only the base role mapping remains (primary command <-> primary
+ *   command, Alt <-> Option, Shift unchanged); explicit combos such as F5/Ctrl+R, PrintScreen
+ *   or Cmd+Q are not translated.
  *
- * Windows, Linux and Android keep the raw key codes. A missing target host always sends raw codes.
- * When auto-translation is off, Apple hosts still get the base modifier mapping but no explicit
- * shortcut translations. Sound playback is outside this layer and is unaffected.
+ * Sound playback is outside this layer and is unaffected.
  *
- * Note on Apple Fn combinations: standard USB HID boot keyboard reports have no Fn usage, and the
- * HID descriptor is fixed. Apple keyboards themselves report Page Up/Down for Fn+Up/Down and the
- * Delete usage for Fn+Delete, so those usages are passed through unchanged, which produces the same
- * host behavior without changing the descriptor.
+ * Apple Fn combinations: standard USB HID boot keyboard reports have no Fn usage and the HID
+ * descriptor is fixed. Apple keyboards report Page Up/Down for Fn+Up/Down and Delete for
+ * Fn+Delete, so those usages pass through unchanged and produce the same host behavior.
  */
 class CrossPlatformKeyboardTranslator(
     private val emit: (keyCode: Int, isPress: Boolean) -> Unit,
 ) {
-    private enum class ComboKind { CTRL_Y, CTRL_TAB, ALT_TAB, PRINTSCREEN, HOME, END }
+    private enum class ModRole { PRIMARY, ALT, SHIFT, CONTROL, SYSTEM }
 
-    private data class ActiveKey(val emitted: Int, val combo: ComboKind?)
+    private data class ExplicitCombo(
+        val outRoles: Set<ModRole>,
+        val outKeys: List<Int>,
+    )
 
-    var hostOs: TargetHostOs? = null
+    private data class ActiveKey(
+        val emittedKeys: List<Int>,
+        val explicitCombo: ExplicitCombo? = null,
+        val consumedPhysicalModifiers: Set<Int> = emptySet(),
+    )
+
+    var sourceStyle: KeyboardStyle? = null
+        private set
+    var targetHostOs: TargetHostOs? = null
         private set
     var autoTranslate: Boolean = true
         private set
 
     private val physicalModifiers = mutableSetOf<Int>()
-    private val physicalKeysDown = mutableSetOf<Int>()
     private val reportedModifiers = mutableSetOf<Int>()
     private val activeKeys = mutableMapOf<Int, ActiveKey>()
+    // After a combo key is released while its modifiers are still held, keep the combo's output
+    // roles until those modifiers are released (or another key is pressed) so no stray modifier
+    // from the base mapping fires in between.
+    private val stickyRoles = mutableSetOf<ModRole>()
+    private val stickyPhysicalModifiers = mutableSetOf<Int>()
 
-    fun configure(hostOs: TargetHostOs?, autoTranslate: Boolean) {
-        if (hostOs == this.hostOs && autoTranslate == this.autoTranslate) return
+    private val targetStyle: KeyboardStyle? get() = keyboardTargetStyle(targetHostOs)
+
+    /** The source style actually used for mapping: unknown defaults to the target style. */
+    private val effectiveSourceStyle: KeyboardStyle?
+        get() = sourceStyle ?: targetStyle
+
+    fun configure(sourceStyle: KeyboardStyle?, targetHostOs: TargetHostOs?, autoTranslate: Boolean = true) {
+        if (sourceStyle == this.sourceStyle && targetHostOs == this.targetHostOs && autoTranslate == this.autoTranslate) return
         reset()
-        this.hostOs = hostOs
+        this.sourceStyle = sourceStyle
+        this.targetHostOs = targetHostOs
         this.autoTranslate = autoTranslate
     }
 
-    /** Releases any key or modifier reported through this layer and clears all state. */
+    /** Releases every key and modifier reported through this layer and clears all state. */
     fun reset() {
-        activeKeys.values.forEach { emit(it.emitted, false) }
+        val heldKeys = activeKeys.values.flatMap { it.emittedKeys }.distinct()
         activeKeys.clear()
-        physicalKeysDown.clear()
+        heldKeys.forEach { emit(it, false) }
         reportedModifiers.toList().forEach { emit(it, false) }
         reportedModifiers.clear()
         physicalModifiers.clear()
+        stickyRoles.clear()
+        stickyPhysicalModifiers.clear()
     }
 
     fun onKey(keyCode: Int, isPress: Boolean) {
-        val host = hostOs
-        if (host == null || !host.isApple) {
-            if (isPress) physicalKeysDown.add(keyCode) else physicalKeysDown.remove(keyCode)
-            emit(keyCode, isPress)
-            return
-        }
-
         if (keyCode in KeyboardLayouts.MOD_LCTRL..KeyboardLayouts.MOD_RWIN) {
-            if (isPress) physicalModifiers.add(keyCode) else physicalModifiers.remove(keyCode)
+            if (isPress) {
+                physicalModifiers.add(keyCode)
+            } else {
+                physicalModifiers.remove(keyCode)
+            }
+            // A modifier change ends any leftover combo override; the active combos (if any)
+            // still supply their own roles in desiredModifiers().
+            stickyRoles.clear()
+            stickyPhysicalModifiers.clear()
             reconcileModifiers()
             return
         }
-
         if (isPress) {
             if (activeKeys.containsKey(keyCode)) return
-            val combo = if (autoTranslate) decideCombo(keyCode) else null
-            val emitted = when (combo) {
-                ComboKind.CTRL_Y -> KeyboardLayouts.KEY_Z
-                ComboKind.PRINTSCREEN -> KeyboardLayouts.KEY_3
-                ComboKind.HOME -> KeyboardLayouts.KEY_LEFT
-                ComboKind.END -> KeyboardLayouts.KEY_RIGHT
-                else -> keyCode
-            }
-            activeKeys[keyCode] = ActiveKey(emitted, combo)
-            physicalKeysDown.add(keyCode)
+            val mapping = mapKey(keyCode)
+            activeKeys[keyCode] = mapping
             reconcileModifiers()
-            emit(emitted, true)
+            mapping.emittedKeys.forEach { emit(it, true) }
         } else {
             val active = activeKeys.remove(keyCode) ?: return
-            physicalKeysDown.remove(keyCode)
-            emit(active.emitted, false)
+            active.emittedKeys.reversed().forEach { emit(it, false) }
             reconcileModifiers()
         }
     }
 
-    private fun decideCombo(keyCode: Int): ComboKind? {
-        val ctrlHeld = physicalModifiers.any {
-            it == KeyboardLayouts.MOD_LCTRL || it == KeyboardLayouts.MOD_RCTRL
+    private fun mapKey(keyCode: Int): ActiveKey {
+        val target = targetStyle ?: return ActiveKey(listOf(keyCode))
+        val source = effectiveSourceStyle ?: target
+        if (source == target) return ActiveKey(listOf(keyCode))
+
+        val sourceRoles = physicalModifiers.mapNotNull { roleOf(it, source) }.toSet()
+        if (autoTranslate) {
+            val table = if (source == KeyboardStyle.PC) pcToAppleCombos else appleToPcCombos
+            val combo = table[sourceRoles to keyCode]
+            if (combo != null) {
+                stickyRoles.clear()
+                stickyRoles += combo.outRoles
+                stickyPhysicalModifiers.clear()
+                stickyPhysicalModifiers += physicalModifiers
+                return ActiveKey(combo.outKeys, combo, physicalModifiers.toSet())
+            }
+            stickyRoles.clear()
+            stickyPhysicalModifiers.clear()
+            if (sourceRoles.isNotEmpty()) {
+                logPassthrough(source, target, sourceRoles, keyCode)
+            }
+        } else {
+            stickyRoles.clear()
+            stickyPhysicalModifiers.clear()
         }
-        val altHeld = physicalModifiers.any {
-            it == KeyboardLayouts.MOD_LALT || it == KeyboardLayouts.MOD_RALT
+        return ActiveKey(listOf(keyCode))
+    }
+
+    private fun roleOf(modifier: Int, style: KeyboardStyle): ModRole? = when (modifier) {
+        KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.MOD_RSHIFT -> ModRole.SHIFT
+        KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_RCTRL ->
+            if (style == KeyboardStyle.APPLE) ModRole.CONTROL else ModRole.PRIMARY
+        KeyboardLayouts.MOD_LALT, KeyboardLayouts.MOD_RALT -> ModRole.ALT
+        KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_RWIN ->
+            if (style == KeyboardStyle.APPLE) ModRole.PRIMARY else ModRole.SYSTEM
+        else -> null
+    }
+
+    private fun modifierForRole(role: ModRole, target: KeyboardStyle): Int = when (target) {
+        KeyboardStyle.PC -> when (role) {
+            ModRole.PRIMARY -> KeyboardLayouts.MOD_LCTRL
+            ModRole.ALT -> KeyboardLayouts.MOD_LALT
+            ModRole.SHIFT -> KeyboardLayouts.MOD_LSHIFT
+            ModRole.CONTROL -> KeyboardLayouts.MOD_LCTRL
+            ModRole.SYSTEM -> KeyboardLayouts.MOD_LWIN
         }
-        return when {
-            // Ctrl+C/V/X/Z/A/S/F/W need no special case: the base mapping already turns Ctrl into Command.
-            ctrlHeld && keyCode == KeyboardLayouts.KEY_Y -> ComboKind.CTRL_Y
-            ctrlHeld && keyCode == KeyboardLayouts.KEY_TAB -> ComboKind.CTRL_TAB
-            altHeld && keyCode == KeyboardLayouts.KEY_TAB -> ComboKind.ALT_TAB
-            keyCode == KeyboardLayouts.KEY_PRINTSCREEN -> ComboKind.PRINTSCREEN
-            keyCode == KeyboardLayouts.KEY_HOME -> ComboKind.HOME
-            keyCode == KeyboardLayouts.KEY_END -> ComboKind.END
-            // PgUp, PgDn, Delete and Insert stay on their native usages (see class comment).
-            else -> null
+        KeyboardStyle.APPLE -> when (role) {
+            ModRole.PRIMARY -> KeyboardLayouts.MOD_LWIN
+            ModRole.ALT -> KeyboardLayouts.MOD_LALT
+            ModRole.SHIFT -> KeyboardLayouts.MOD_LSHIFT
+            ModRole.CONTROL -> KeyboardLayouts.MOD_LCTRL
+            ModRole.SYSTEM -> KeyboardLayouts.MOD_LWIN
         }
     }
 
     private fun desiredModifiers(): Set<Int> {
-        val combos = activeKeys.values.mapNotNull { it.combo }.toSet()
-        val ctrlTab = ComboKind.CTRL_TAB in combos
-        val altTab = ComboKind.ALT_TAB in combos
+        val target = targetStyle ?: return physicalModifiers.toSet()
+        val source = effectiveSourceStyle ?: target
+        if (source == target) return physicalModifiers.toSet()
+
         val desired = mutableSetOf<Int>()
+        val consumedByCombos = mutableSetOf<Int>()
+        for (active in activeKeys.values) {
+            val combo = active.explicitCombo ?: continue
+            consumedByCombos += active.consumedPhysicalModifiers
+            combo.outRoles.forEach { desired += modifierForRole(it, target) }
+        }
+        if (consumedByCombos.isEmpty() && stickyRoles.isNotEmpty() &&
+            physicalModifiers.any { it in stickyPhysicalModifiers }) {
+            consumedByCombos += stickyPhysicalModifiers
+            stickyRoles.forEach { desired += modifierForRole(it, target) }
+        }
         for (modifier in physicalModifiers) {
-            when (modifier) {
-                KeyboardLayouts.MOD_LCTRL ->
-                    desired += if (ctrlTab) KeyboardLayouts.MOD_LCTRL else KeyboardLayouts.MOD_LWIN
-                KeyboardLayouts.MOD_RCTRL ->
-                    desired += if (ctrlTab) KeyboardLayouts.MOD_RCTRL else KeyboardLayouts.MOD_RWIN
-                KeyboardLayouts.MOD_LWIN -> desired += KeyboardLayouts.MOD_LCTRL
-                KeyboardLayouts.MOD_RWIN -> desired += KeyboardLayouts.MOD_RCTRL
-                KeyboardLayouts.MOD_LALT ->
-                    desired += if (altTab) KeyboardLayouts.MOD_LWIN else KeyboardLayouts.MOD_LALT
-                KeyboardLayouts.MOD_RALT ->
-                    desired += if (altTab) KeyboardLayouts.MOD_RWIN else KeyboardLayouts.MOD_RALT
-                KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.MOD_RSHIFT -> desired += modifier
-            }
-        }
-        if (ComboKind.CTRL_Y in combos) desired += KeyboardLayouts.MOD_LSHIFT
-        if (ComboKind.PRINTSCREEN in combos) {
-            desired += KeyboardLayouts.MOD_LWIN
-            desired += KeyboardLayouts.MOD_LSHIFT
-        }
-        if (ComboKind.HOME in combos || ComboKind.END in combos) {
-            desired += KeyboardLayouts.MOD_LWIN
+            if (modifier in consumedByCombos) continue
+            val role = roleOf(modifier, source) ?: continue
+            desired += modifierForRole(role, target)
         }
         return desired
     }
@@ -224,5 +294,97 @@ class CrossPlatformKeyboardTranslator(
             reportedModifiers.add(it)
             emit(it, true)
         }
+    }
+
+    private fun logPassthrough(source: KeyboardStyle, target: KeyboardStyle, roles: Set<ModRole>, keyCode: Int) {
+        val message = "no explicit shortcut mapping for ${source.name}->${target.name} " +
+            "roles=${roles.joinToString(",")} key=0x${keyCode.toString(16)}; passing through"
+        if (!DeveloperLogManager.isEnabled) return
+        DeveloperLogManager.log("CrossPlatformKeyboard", message)
+    }
+
+    private companion object {
+        private fun c(
+            mods: Set<ModRole>,
+            key: Int,
+            outMods: Set<ModRole>,
+            vararg outKeys: Int,
+        ): Pair<Pair<Set<ModRole>, Int>, ExplicitCombo> =
+            (mods to key) to ExplicitCombo(outMods, outKeys.toList())
+
+        private val ZERO = emptySet<ModRole>()
+        private val PRIMARY = setOf(ModRole.PRIMARY)
+        private val ALT = setOf(ModRole.ALT)
+        private val SHIFT = setOf(ModRole.SHIFT)
+        private val CONTROL = setOf(ModRole.CONTROL)
+        private val SYSTEM = setOf(ModRole.SYSTEM)
+        private val PRIMARY_ALT = setOf(ModRole.PRIMARY, ModRole.ALT)
+        private val PRIMARY_SHIFT = setOf(ModRole.PRIMARY, ModRole.SHIFT)
+        private val PRIMARY_CONTROL = setOf(ModRole.PRIMARY, ModRole.CONTROL)
+        private val ALT_PRIMARY_SHIFT = setOf(ModRole.ALT, ModRole.PRIMARY, ModRole.SHIFT)
+        private val SYSTEM_SHIFT = setOf(ModRole.SYSTEM, ModRole.SHIFT)
+
+        /** Source PC keyboard -> Apple host. */
+        private val pcToAppleCombos: Map<Pair<Set<ModRole>, Int>, ExplicitCombo> = mapOf(
+            // Text editing.
+            c(ZERO, KeyboardLayouts.KEY_F2, ZERO, KeyboardLayouts.KEY_ENTER),
+            c(ZERO, KeyboardLayouts.KEY_DELETE, PRIMARY, KeyboardLayouts.KEY_DELETE),
+            c(SHIFT, KeyboardLayouts.KEY_DELETE, PRIMARY_ALT, KeyboardLayouts.KEY_DELETE),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_V, ALT_PRIMARY_SHIFT, KeyboardLayouts.KEY_V),
+            c(PRIMARY, KeyboardLayouts.KEY_Y, PRIMARY_SHIFT, KeyboardLayouts.KEY_Z),
+            // Refresh / browser / zoom.
+            c(ZERO, KeyboardLayouts.KEY_F5, PRIMARY, KeyboardLayouts.KEY_R),
+            c(PRIMARY, KeyboardLayouts.KEY_R, PRIMARY, KeyboardLayouts.KEY_R),
+            c(PRIMARY, KeyboardLayouts.KEY_F5, PRIMARY_SHIFT, KeyboardLayouts.KEY_R),
+            // Window / app / system.
+            c(ALT, KeyboardLayouts.KEY_TAB, PRIMARY, KeyboardLayouts.KEY_TAB),
+            c(PRIMARY, KeyboardLayouts.KEY_TAB, CONTROL, KeyboardLayouts.KEY_TAB),
+            c(ALT, KeyboardLayouts.KEY_F4, PRIMARY, KeyboardLayouts.KEY_Q),
+            c(SYSTEM, KeyboardLayouts.KEY_L, PRIMARY_CONTROL, KeyboardLayouts.KEY_Q),
+            c(SYSTEM, KeyboardLayouts.KEY_D, PRIMARY, KeyboardLayouts.KEY_F3),
+            c(SYSTEM, KeyboardLayouts.KEY_TAB, CONTROL, KeyboardLayouts.KEY_UP),
+            c(SYSTEM, KeyboardLayouts.KEY_I, PRIMARY, KeyboardLayouts.KEY_COMMA),
+            c(SYSTEM, KeyboardLayouts.KEY_E, PRIMARY, KeyboardLayouts.KEY_N),
+            c(SYSTEM, KeyboardLayouts.KEY_PERIOD, PRIMARY_CONTROL, KeyboardLayouts.KEY_SPACE),
+            // Force quit / task manager.
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_ESC, PRIMARY_ALT, KeyboardLayouts.KEY_ESC),
+            // Screenshots.
+            c(ZERO, KeyboardLayouts.KEY_PRINTSCREEN, PRIMARY_SHIFT, KeyboardLayouts.KEY_3),
+            c(ALT, KeyboardLayouts.KEY_PRINTSCREEN, PRIMARY_SHIFT, KeyboardLayouts.KEY_4),
+            c(SYSTEM_SHIFT, KeyboardLayouts.KEY_S, PRIMARY_SHIFT, KeyboardLayouts.KEY_4),
+            // Navigation.
+            c(ZERO, KeyboardLayouts.KEY_HOME, PRIMARY, KeyboardLayouts.KEY_LEFT),
+            c(ZERO, KeyboardLayouts.KEY_END, PRIMARY, KeyboardLayouts.KEY_RIGHT),
+        )
+
+        /** Source Apple keyboard -> PC host. */
+        private val appleToPcCombos: Map<Pair<Set<ModRole>, Int>, ExplicitCombo> = mapOf(
+            // Text editing.
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_Z, PRIMARY, KeyboardLayouts.KEY_Y),
+            c(ALT_PRIMARY_SHIFT, KeyboardLayouts.KEY_V, PRIMARY_SHIFT, KeyboardLayouts.KEY_V),
+            c(PRIMARY, KeyboardLayouts.KEY_DELETE, ZERO, KeyboardLayouts.KEY_DELETE),
+            c(PRIMARY_ALT, KeyboardLayouts.KEY_DELETE, SHIFT, KeyboardLayouts.KEY_DELETE),
+            // Refresh / browser / zoom.
+            c(PRIMARY, KeyboardLayouts.KEY_R, PRIMARY, KeyboardLayouts.KEY_R),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_R, PRIMARY, KeyboardLayouts.KEY_F5),
+            // Window / app / system.
+            c(PRIMARY, KeyboardLayouts.KEY_TAB, ALT, KeyboardLayouts.KEY_TAB),
+            c(PRIMARY, KeyboardLayouts.KEY_GRAVE, ALT, KeyboardLayouts.KEY_GRAVE),
+            c(PRIMARY, KeyboardLayouts.KEY_Q, ALT, KeyboardLayouts.KEY_F4),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_3, ZERO, KeyboardLayouts.KEY_PRINTSCREEN),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_4, SYSTEM_SHIFT, KeyboardLayouts.KEY_S),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_5, SYSTEM_SHIFT, KeyboardLayouts.KEY_S),
+            c(PRIMARY_ALT, KeyboardLayouts.KEY_ESC, PRIMARY_SHIFT, KeyboardLayouts.KEY_ESC),
+            c(PRIMARY_CONTROL, KeyboardLayouts.KEY_Q, SYSTEM, KeyboardLayouts.KEY_L),
+            c(PRIMARY, KeyboardLayouts.KEY_F3, SYSTEM, KeyboardLayouts.KEY_D),
+            c(CONTROL, KeyboardLayouts.KEY_UP, SYSTEM, KeyboardLayouts.KEY_TAB),
+            c(PRIMARY, KeyboardLayouts.KEY_COMMA, SYSTEM, KeyboardLayouts.KEY_I),
+            c(PRIMARY, KeyboardLayouts.KEY_N, SYSTEM, KeyboardLayouts.KEY_E),
+            c(PRIMARY_CONTROL, KeyboardLayouts.KEY_SPACE, SYSTEM, KeyboardLayouts.KEY_PERIOD),
+            c(PRIMARY, KeyboardLayouts.KEY_SPACE, SYSTEM),
+            // Navigation.
+            c(PRIMARY, KeyboardLayouts.KEY_LEFT, ZERO, KeyboardLayouts.KEY_HOME),
+            c(PRIMARY, KeyboardLayouts.KEY_RIGHT, ZERO, KeyboardLayouts.KEY_END),
+        )
     }
 }

@@ -12,11 +12,9 @@ import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 
 /**
- * An invisible view that owns the soft keyboard and forwards everything it types to [bridge].
- *
- * There is deliberately no text field. It reports itself to the IME as raw input
- * ([InputType.TYPE_NULL]), the same way terminal apps do, so the IME switches off autocorrect and
- * prediction and sends each key as it is pressed. The text lives on the host only.
+ * A focused input view that owns the phone's system soft keyboard and forwards everything it
+ * types to [bridge]. It keeps no copy of the host text: composing text is held only until the
+ * IME commits it, then sent once. The text lives on the host only.
  */
 @SuppressLint("ViewConstructor")
 class HidInputView(
@@ -33,12 +31,16 @@ class HidInputView(
     init {
         isFocusable = true
         isFocusableInTouchMode = true
+        isClickable = true
+        setOnClickListener { showKeyboard() }
     }
 
     override fun onCheckIsTextEditor(): Boolean = true
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
-        outAttrs.inputType = InputType.TYPE_NULL
+        // A real text input type lets the phone's system IME show its own keyboard, pinyin
+        // candidates and symbols. Committed text is handled in RawConnection.commitText.
+        outAttrs.inputType = InputType.TYPE_CLASS_TEXT
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or
             EditorInfo.IME_ACTION_NONE

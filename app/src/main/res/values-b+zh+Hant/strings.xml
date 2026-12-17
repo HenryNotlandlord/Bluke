@@ -701,7 +701,7 @@
     <string name="phone_paste_host_btn">貼上到主機</string>
     <string name="phone_keyboard_help">說明</string>
     <string name="phone_keyboard_help_title">手機鍵盤說明</string>
-    <string name="phone_keyboard_help_text">支援輸入類型：中文、字母、數字、中英文標點、部分特殊符號。\n模式切換：輸入-打字模式、語音模式。\n安卓/Mac 方式輸入開關：配合主機的確認與輸入習慣。\n按住說話/確認鍵：打字時作為確認鍵；語音模式下按住說話。\n手機鍵盤輸入鍵對應電腦輸入鍵。\n支援 26 鍵和九宮格輸入中文（預設 HID 拼音，可選文字橋接）。</string>
+    <string name="phone_keyboard_help_text">使用手機自帶系統輸入法：九宮格/26 鍵、中文候選、標點和特殊符號全部由手機輸入法處理。\nASCII 文字逐字元透過跨平台翻譯器傳送 HID 鍵。\n中文等非 ASCII 文字走輕量文字橋並傳送主機貼上快捷鍵，需先在主機瀏覽器開啟文字橋位址。\n點按觸控板不會收起系統軟鍵盤，只有系統軟鍵盤自帶的收起箭頭才會收起。</string>
     <string name="phone_layout_qwerty">26 鍵</string>
     <string name="phone_layout_t9">九宮格</string>
     <string name="phone_mode_typing">輸入-打字</string>
@@ -716,7 +716,7 @@
     <string name="phone_space">空白</string>
     <string name="phone_clipboard_foreground">請在前台複製文字後重試</string>
     <string name="phone_web_not_connected">請先開啟網頁投影並讓主機網頁開啟</string>
-    <string name="phone_clipboard_sent">已傳送手機剪貼簿文字，等待主機確認…</string>
+    <string name="phone_clipboard_sent">已傳送文字到主機網頁並傳送貼上快捷鍵，請在主機確認貼上；若未自動複製請點網頁上的「複製文字」。</string>
     <string name="phone_clipboard_copied">主機已複製文字並傳送貼上快捷鍵</string>
     <string name="phone_clipboard_copy_failed">主機未自動複製，請在網頁點按「複製到主機剪貼簿」，切回目標應用後再點「貼上到主機」</string>
     <string name="phone_paste_hint">若剛在網頁點了複製，需先切回目標應用再點「貼上到主機」</string>
@@ -730,4 +730,11 @@
     <string name="phone_paste_sent">已傳送貼上快捷鍵</string>
     <string name="ui_keyboard_scheme">鍵盤系統方案</string>
     <string name="ui_keyboard_scheme_explanation">修飾鍵標籤所跟隨的系統方案。快捷鍵翻譯仍使用目標主機系統。</string>
+    <string name="phone_send_clipboard_btn">傳送剪貼簿/貼上到主機</string>
+    <string name="phone_text_needs_bridge">中文需連接輕量文字橋或使用主機輸入法</string>
+    <string name="phone_text_bridge_status">文字橋：%1$s（%2$s）</string>
+    <string name="phone_text_bridge_connected">已連線</string>
+    <string name="phone_text_bridge_not_connected">未連線，請在主機瀏覽器開啟</string>
+    <string name="phone_input_hint">點按此處輸入（使用系統輸入法）</string>
+    <string name="phone_clipboard_hid_typed">已透過 HID 輸入 ASCII 文字</string>
 </resources>

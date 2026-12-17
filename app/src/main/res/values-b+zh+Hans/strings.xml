@@ -701,7 +701,7 @@
     <string name="phone_paste_host_btn">粘贴到主机</string>
     <string name="phone_keyboard_help">说明</string>
     <string name="phone_keyboard_help_title">手机键盘说明</string>
-    <string name="phone_keyboard_help_text">支持输入类型：中文、字母、数字、中英文标点、部分特殊符号。\n模式切换：输入-打字模式、语音模式。\n安卓/Mac 方式输入开关：适配合主机的确认与输入习惯。\n按住说话/确认键：打字时作为确认键；语音模式下按住说话。\n手机键盘回车键对应电脑回车键。\n支持 26 键和九宫格输入中文（默认 HID 拼音，可选文本桥接）。</string>
+    <string name="phone_keyboard_help_text">使用手机自带系统输入法：九宫格/26 键、中文候选、标点和特殊符号全部由手机输入法处理。\nASCII 文本逐字符通过跨平台翻译器发送 HID 键。\n中文等非 ASCII 文本走轻量文本桥并发送主机粘贴快捷键，需先在主机浏览器打开文本桥地址。\n点按触控板不会收起系统软键盘，只有系统软键盘自带的收起箭头才会收起。</string>
     <string name="phone_layout_qwerty">26 键</string>
     <string name="phone_layout_t9">九宫格</string>
     <string name="phone_mode_typing">输入-打字</string>
@@ -716,7 +716,7 @@
     <string name="phone_space">空格</string>
     <string name="phone_clipboard_foreground">请在前台复制文本后重试</string>
     <string name="phone_web_not_connected">请先开启网页投屏并让主机网页打开</string>
-    <string name="phone_clipboard_sent">已发送手机剪贴板文本，等待主机确认…</string>
+    <string name="phone_clipboard_sent">已发送文本到主机网页并发送粘贴快捷键，请在主机确认粘贴；若未自动复制请点网页上的“复制文本”。</string>
     <string name="phone_clipboard_copied">主机已复制文本并发送粘贴快捷键</string>
     <string name="phone_clipboard_copy_failed">主机未自动复制，请在网页点按“复制到主机剪贴板”，切回目标应用后再点“粘贴到主机”</string>
     <string name="phone_paste_hint">若刚在网页点了复制，需先切回目标应用再点“粘贴到主机”</string>
@@ -730,4 +730,11 @@
     <string name="phone_paste_sent">已发送粘贴快捷键</string>
     <string name="ui_keyboard_scheme">键盘系统方案</string>
     <string name="ui_keyboard_scheme_explanation">修饰键标签所跟随的系统方案。快捷键翻译仍使用目标主机系统。</string>
+    <string name="phone_send_clipboard_btn">发送剪贴板/粘贴到主机</string>
+    <string name="phone_text_needs_bridge">中文需连接轻量文本桥或使用主机输入法</string>
+    <string name="phone_text_bridge_status">文本桥：%1$s（%2$s）</string>
+    <string name="phone_text_bridge_connected">已连接</string>
+    <string name="phone_text_bridge_not_connected">未连接，请在主机浏览器打开</string>
+    <string name="phone_input_hint">点按此处输入（使用系统输入法）</string>
+    <string name="phone_clipboard_hid_typed">已通过 HID 输入 ASCII 文本</string>
 </resources>

@@ -55,14 +55,14 @@ import dev.arnv.bluke.R
 import dev.arnv.bluke.KeyboardThemesActivity
 import dev.arnv.bluke.KeyboardLayoutsActivity
 import dev.arnv.bluke.KeyboardSettingsActivity
-import dev.arnv.bluke.keyboard.CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE
-import dev.arnv.bluke.keyboard.CrossPlatformKeyboardTranslator
 import dev.arnv.bluke.keyboard.TARGET_HOST_OS_PREFERENCE
 import dev.arnv.bluke.keyboard.TargetHostOs
 import dev.arnv.bluke.keyboard.KEYBOARD_SCHEME_PREFERENCE
 import dev.arnv.bluke.keyboard.KeyboardScheme
 import dev.arnv.bluke.keyboard.keyboardSchemeFromId
+import dev.arnv.bluke.keyboard.KeyboardStyle
 import dev.arnv.bluke.keyboard.keyboardLabelHostOs
+import dev.arnv.bluke.keyboard.keyboardSourceStyle
 import dev.arnv.bluke.HelpActivity
 import dev.arnv.bluke.QuickCycleActivity
 import dev.arnv.bluke.SoundPacksActivity
@@ -129,16 +129,17 @@ fun HomeScreen(
     // Modifier legends follow the keyboard system scheme; when the scheme follows the host,
     // they follow the target host.
     val keyboardLegendHostOs = keyboardLabelHostOs(keyboardScheme, targetHostOs)
-    var autoTranslateShortcuts by remember {
-        mutableStateOf(sharedPrefs.getBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, true))
+    // Paste shortcuts must use the physical modifier that means "primary command" for the
+    // active keyboard scheme, so the translator emits Cmd+V on Apple hosts and Ctrl+V on PC hosts.
+    val pastePrimaryModifier = if (keyboardSourceStyle(keyboardScheme, targetHostOs) == KeyboardStyle.APPLE) {
+        KeyboardLayouts.MOD_LWIN
+    } else {
+        KeyboardLayouts.MOD_LCTRL
     }
-    val keyboardTranslator = remember(btManager) {
-        CrossPlatformKeyboardTranslator { keyCode, isPress -> btManager.sendKey(keyCode, isPress) }
-    }
-    SideEffect { keyboardTranslator.configure(targetHostOs, autoTranslateShortcuts) }
     var isKeyboardActive by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(isKeyboardActive) {
-        if (!isKeyboardActive) keyboardTranslator.reset()
+        // The Bluetooth manager owns the translator; clear held keys when the keyboard closes.
+        if (!isKeyboardActive) btManager.releaseAllInputs()
     }
     BackHandler(enabled = isKeyboardActive) {
         isKeyboardActive = false
@@ -188,7 +189,7 @@ fun HomeScreen(
                     sharedPrefs.getString(KEYBOARD_CHARACTER_LAYOUT_PREFERENCE, null)
                 )
                 targetHostOs = TargetHostOs.fromId(sharedPrefs.getString(TARGET_HOST_OS_PREFERENCE, null))
-                autoTranslateShortcuts = sharedPrefs.getBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, true)
+                keyboardScheme = keyboardSchemeFromId(sharedPrefs.getString(KEYBOARD_SCHEME_PREFERENCE, null))
                 selectedGeometry = KeyboardGeometry.fromPreference(
                     sharedPrefs.getString(KEYBOARD_GEOMETRY_PREFERENCE, null)
                 )
@@ -487,9 +488,9 @@ fun HomeScreen(
         }
     }
 
-    // Translation layer for keyboard input only; HID reporting and sounds stay unchanged.
+    // Translation happens inside BluetoothKeyboardManager; HID reporting and sounds stay unchanged.
     fun sendTranslatedKey(keyCode: Int, isPress: Boolean) {
-        keyboardTranslator.onKey(keyCode, isPress)
+        btManager.sendKey(keyCode, isPress)
     }
 
     // Process local screen-press inputs
@@ -701,10 +702,10 @@ fun HomeScreen(
                                     onClose = { isKeyboardActive = false },
                                     sendKey = { code, press -> sendTranslatedKey(code, press) },
                                     releaseAll = {
-                                        keyboardTranslator.reset()
                                         btManager.releaseAllInputs()
                                     },
                                     hostOs = keyboardLegendHostOs,
+                                    pasteModifier = pastePrimaryModifier,
                                     btManager = btManager,
                                     mouseSoundPlayer = mouseSoundPlayer,
                                 )

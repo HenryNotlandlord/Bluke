@@ -53,8 +53,9 @@ class HidInputViewTest {
     private fun keys(text: String): List<Int> = text.map { KeyboardLayouts.KEY_A + (it - 'a') }
 
     @Test
-    fun asksTheImeForRawInput() {
-        assertEquals(InputType.TYPE_NULL, editorInfo.inputType)
+    fun asksTheImeForSystemTextInput() {
+        // TYPE_CLASS_TEXT lets the phone's system IME show candidates, symbols and its own layout.
+        assertEquals(InputType.TYPE_CLASS_TEXT, editorInfo.inputType)
     }
 
     @Test

@@ -62,27 +62,58 @@ class PhoneKeyboardBridge(
     private val onDropped: (String) -> Unit = {},
     /** Told what each keystroke means, for the on-screen record of what was sent. */
     private val echo: KeystrokeEcho? = null,
-    /** When text bridge mode is on, returns true if the text was sent over the WebSocket text channel. */
+    /** When the lightweight text bridge is connected, returns true if the text was sent over it. */
     private val onBridgeText: ((String) -> Boolean)? = null,
+    /** Called for non-ASCII text when the text bridge is not connected. */
+    private val onTextBridgeUnavailable: (String) -> Unit = onDropped,
 ) {
 
-    /** Types [text] on the host, applying any latched modifiers per character. */
+    /**
+     * Types [text] on the host, applying any latched modifiers per character.
+     *
+     * ASCII text is sent as HID keystrokes through the unified translator. Non-ASCII text
+     * (Chinese, emoji and so on) cannot be sent as HID keys: it goes through the lightweight
+     * text bridge and host paste shortcut first, and is reported when the bridge is missing.
+     */
     fun typeText(text: CharSequence) {
         if (text.isEmpty()) return
-        if (onBridgeText?.invoke(text.toString()) == true) {
-            echo?.typed(text.toString(), modifiers.active())
-            return
-        }
         val out = mutableListOf<Pair<Int, Boolean>>()
         val dropped = StringBuilder()
-        // Code points, not chars, so an emoji is one unit for Unicode entry and for one-shot
-        // modifiers alike.
+        val nonAscii = StringBuilder()
+
+        fun flushAsciiStrokes() {
+            if (out.isNotEmpty()) {
+                emit(out.toList())
+                out.clear()
+            }
+        }
+
+        fun flushNonAscii() {
+            if (nonAscii.isEmpty()) return
+            val segment = nonAscii.toString()
+            nonAscii.clear()
+            flushAsciiStrokes()
+            val sent = onBridgeText?.invoke(segment) == true
+            if (sent) {
+                echo?.typed(segment, modifiers.active())
+            } else {
+                onTextBridgeUnavailable(segment)
+            }
+        }
+
+        // Code points, not chars, so an emoji is one unit for one-shot modifiers alike.
         val s = text.toString()
         var i = 0
         while (i < s.length) {
             val end = s.offsetByCodePoints(i, 1)
             val unit = s.substring(i, end)
             i = end
+            val isAscii = unit.all { it.code in 0x20..0x7E || it == '\n' || it == '\r' || it == '\t' }
+            if (!isAscii) {
+                nonAscii.append(unit)
+                continue
+            }
+            flushNonAscii()
             val mods = modifiers.active()
             // A shortcut needs a real key. Unicode entry is a key sequence of its own, and held
             // modifiers would turn it into a string of unrelated shortcuts.
@@ -94,7 +125,8 @@ class PhoneKeyboardBridge(
             echo?.typed(unit, modifiers.active())
             modifiers.consumeOnce()
         }
-        if (out.isNotEmpty()) emit(out)
+        flushNonAscii()
+        flushAsciiStrokes()
         if (dropped.isNotEmpty()) onDropped(dropped.toString())
     }
 

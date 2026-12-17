@@ -1,27 +1,30 @@
 package dev.arnv.bluke.ui
 
-import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.view.HapticFeedbackConstants
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -29,9 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.AlertDialog
@@ -39,25 +40,31 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -67,20 +74,19 @@ import dev.arnv.bluke.R
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.keyboard.TargetHostOs
 import dev.arnv.bluke.keyboard.modifierLegendForKey
+import dev.arnv.bluke.screencast.TextBridgeServer
 import dev.arnv.bluke.screencast.WebCastBrowserServer
 import dev.arnv.bluke.sound.KeyboardSoundSynthesizer
 import dev.arnv.bluke.sound.MouseSoundPlayer
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.launch
+import org.json.JSONArray
 
 const val HOST_LAYOUT_PREFERENCE = "host_layout"
 const val UNICODE_ENTRY_MODE_PREFERENCE = "unicode_entry_mode"
-const val PHONE_KEYBOARD_LAYOUT_PREFERENCE = "phone_keyboard_layout"
-const val PHONE_KEYBOARD_TYPING_MODE_PREFERENCE = "phone_keyboard_typing_mode"
-const val PHONE_KEYBOARD_TEXT_BRIDGE_PREFERENCE = "phone_keyboard_text_bridge"
-const val PHONE_KEYBOARD_MAC_INPUT_PREFERENCE = "phone_keyboard_mac_input"
 const val PHONE_KEYBOARD_HELP_DISMISSED_PREFERENCE = "phone_keyboard_help_dismissed"
+const val PHONE_CLIPBOARD_HISTORY_PREFERENCE = "phone_clipboard_history"
 private const val PHONE_KEYBOARD_SOUND_PREFERENCE = "phone_keyboard_sound_enabled"
 private const val PHONE_KEYBOARD_VIBRATION_PREFERENCE = "phone_keyboard_vibration_enabled"
 
@@ -92,31 +98,33 @@ private const val ECHO_TIMEOUT_MILLIS = 4_000L
 /** Queued strokes (about half a second's worth) above which progress and Stop are shown. */
 private const val SHOW_PROGRESS_STROKES = 100
 
-private val T9_GROUPS = mapOf(
-    2 to "abc",
-    3 to "def",
-    4 to "ghi",
-    5 to "jkl",
-    6 to "mno",
-    7 to "pqrs",
-    8 to "tuv",
-    9 to "wxyz",
-)
+/** How many recent clipboard entries are kept. */
+private const val CLIPBOARD_HISTORY_LIMIT = 5
 
-private val SPECIAL_SYMBOLS = listOf(
-    "!@#$%^&*()",
-    "-_=+[]{}|\\",
-    ";:'\",.<>/?",
-    "，。？！：；、“”（）",
-)
+private fun isAsciiText(text: String): Boolean =
+    text.all { it.code in 0x20..0x7E || it == '\n' || it == '\r' || it == '\t' }
+
+private fun loadClipboardHistory(prefs: SharedPreferences): List<String> {
+    val raw = prefs.getString(PHONE_CLIPBOARD_HISTORY_PREFERENCE, null) ?: return emptyList()
+    return try {
+        val array = JSONArray(raw)
+        (0 until array.length())
+            .mapNotNull { index -> array.optString(index).takeIf { it.isNotEmpty() } }
+            .take(CLIPBOARD_HISTORY_LIMIT)
+    } catch (_: Exception) {
+        emptyList()
+    }
+}
 
 /**
- * Types on the host with whichever keyboard app the phone has installed.
+ * Types on the host with the phone's own system keyboard.
  *
- * The top area embeds a flat touchpad (mouse movement, left click, drag, two-finger scroll),
- * the built-in 26-key/9-key panel types Chinese pinyin letters or digits as standard HID keys and
- * can instead send confirmed text over the web cast WebSocket text channel. Voice input and the
- * phone clipboard use the same text channel. Above the soft keyboard sits the configurable key bar.
+ * The top area is a flat touchpad (mouse movement, left click, drag, two-finger scroll). Below it
+ * sits a focused input area that opens the phone's system soft keyboard, so 9-key / 26-key
+ * layouts, pinyin candidates, punctuation and symbols are all handled by the phone IME. ASCII
+ * committed text is sent as HID keystrokes through the unified cross-platform translator.
+ * Non-ASCII text (Chinese, emoji) goes through the lightweight LAN text bridge and the host
+ * paste shortcut; when the bridge is not connected the user is told so.
  */
 @Composable
 fun PhoneKeyboardView(
@@ -130,12 +138,15 @@ fun PhoneKeyboardView(
     /** Lets go of every key and modifier on the host. */
     releaseAll: () -> Unit,
     hostOs: TargetHostOs? = null,
+    /** Physical modifier that means "primary command" on the current keyboard scheme. */
+    pasteModifier: Int = KeyboardLayouts.MOD_LCTRL,
     btManager: BluetoothKeyboardManager? = null,
     mouseSoundPlayer: MouseSoundPlayer? = null,
 ) {
     val resourceContext = androidx.compose.ui.platform.LocalContext.current
     val context = LocalContext.current
     val view = LocalView.current
+    val scope = rememberCoroutineScope()
 
     val hostLayout = remember(sharedPrefs) {
         HostLayouts.byId(sharedPrefs.getString(HOST_LAYOUT_PREFERENCE, null))
@@ -160,33 +171,15 @@ fun PhoneKeyboardView(
         )
     }
 
-    // Input panel state (persisted).
-    var layoutStyle by remember {
-        mutableStateOf(sharedPrefs.getString(PHONE_KEYBOARD_LAYOUT_PREFERENCE, "qwerty") ?: "qwerty")
-    }
-    var typingMode by remember {
-        mutableStateOf(sharedPrefs.getString(PHONE_KEYBOARD_TYPING_MODE_PREFERENCE, "typing") ?: "typing")
-    }
-    var textBridge by remember {
-        mutableStateOf(sharedPrefs.getBoolean(PHONE_KEYBOARD_TEXT_BRIDGE_PREFERENCE, false))
-    }
-    var macInput by remember {
-        mutableStateOf(sharedPrefs.getBoolean(PHONE_KEYBOARD_MAC_INPUT_PREFERENCE, false))
-    }
     var showHelp by remember {
         mutableStateOf(!sharedPrefs.getBoolean(PHONE_KEYBOARD_HELP_DISMISSED_PREFERENCE, false))
     }
-    var showSymbols by remember { mutableStateOf(false) }
-    var bridgeBuffer by remember { mutableStateOf("") }
-    var t9LastDigit by remember { mutableIntStateOf(0) }
-    var t9LetterIndex by remember { mutableIntStateOf(0) }
-    var t9SlotActive by remember { mutableStateOf(false) }
-    var isListening by remember { mutableStateOf(false) }
-    var pendingVoiceStart by remember { mutableStateOf(false) }
-
+    var history by remember { mutableStateOf(loadClipboardHistory(sharedPrefs)) }
     var droppedNotice by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var composing by remember { mutableStateOf("") }
+    var bridgeAddress by remember { mutableStateOf<String?>(null) }
+    var bridgeConnected by remember { mutableStateOf(false) }
 
     // ModifierLatch is plain state mutated from the InputConnection too; bumping this after every
     // keystroke is what lets the key bar redraw when a one-shot modifier is used up.
@@ -237,31 +230,18 @@ fun PhoneKeyboardView(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val bridge = remember(hostLayout, unicodeMode) {
-        PhoneKeyboardBridge(
-            hostLayout = { hostLayout },
-            unicodeMode = { unicodeMode },
-            modifiers = latch,
-            emit = { strokes ->
-                strokes.forEach(::enqueue)
-                droppedNotice = null
-                statusNotice = null
-                latchRevision++
-            },
-            onDropped = { droppedNotice = it },
-            echo = echo,
-            onBridgeText = { text ->
-                if (textBridge) {
-                    val sent = WebCastBrowserServer.sendBridgeTextToHost(text)
-                    statusNotice = resourceContext.getString(
-                        if (sent) R.string.phone_text_sent else R.string.phone_web_not_connected
-                    )
-                    sent
-                } else {
-                    false
-                }
-            },
-        )
+    // Lightweight LAN text bridge: starts with this mode, no projection or video cast needed.
+    LaunchedEffect(Unit) {
+        TextBridgeServer.start(context)
+        bridgeAddress = TextBridgeServer.address()
+        while (true) {
+            bridgeConnected = TextBridgeServer.hasClient() || WebCastBrowserServer.hasActiveClient()
+            if (bridgeAddress == null) bridgeAddress = TextBridgeServer.address()
+            delay(1000)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { TextBridgeServer.stop() }
     }
 
     val feedback = {
@@ -269,47 +249,59 @@ fun PhoneKeyboardView(
         if (isVibrationEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
     }
 
-    // Embedded touchpad shares the same serialized mouse sender as the multi-function mouse.
-    val mouseSender = remember(btManager) {
-        btManager?.let { MouseEventSender(it, mouseSoundPlayer) }
-    }
-    val mouseVibrate: (Long) -> Unit = { milliseconds ->
-        if (isVibrationEnabled) {
-            try {
-                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            } catch (_: Exception) {
-            }
-        }
-        Unit
-    }
-    DisposableEffect(mouseSender) {
-        onDispose { mouseSender?.releaseAll() }
-    }
+    var bridgeRef: PhoneKeyboardBridge? = null
 
     fun pasteShortcut() {
-        bridge.tapKey(KeyboardLayouts.KEY_V, listOf(KeyboardLayouts.MOD_LCTRL))
+        // Uses the source keyboard's primary command modifier; the shared translator maps it to
+        // Command+V on Apple hosts and Ctrl+V on Windows/Linux/Android hosts.
+        bridgeRef?.tapKey(KeyboardLayouts.KEY_V, listOf(pasteModifier))
         feedback()
     }
 
-    // Host clipboard ack: paste into the target app using the existing shortcut translation layer.
-    DisposableEffect(Unit) {
-        val mainHandler = Handler(Looper.getMainLooper())
-        WebCastBrowserServer.setClipboardAckListener { ok ->
-            mainHandler.post {
-                if (ok) {
-                    pasteShortcut()
-                    statusNotice = resourceContext.getString(R.string.phone_clipboard_copied)
-                } else {
-                    statusNotice = resourceContext.getString(R.string.phone_clipboard_copy_failed)
-                }
-            }
-        }
-        onDispose {
-            WebCastBrowserServer.setClipboardAckListener(null)
+    fun schedulePaste() {
+        scope.launch {
+            // Give the host page a moment to receive the text and write its clipboard first.
+            delay(250)
+            pasteShortcut()
         }
     }
 
-    fun sendPhoneClipboard() {
+    fun rememberHistory(text: String) {
+        val updated = (listOf(text) + history.filterNot { it == text }).take(CLIPBOARD_HISTORY_LIMIT)
+        history = updated
+        val array = JSONArray()
+        updated.forEach { array.put(it) }
+        sharedPrefs.edit { putString(PHONE_CLIPBOARD_HISTORY_PREFERENCE, array.toString()) }
+    }
+
+    fun hasTextBridgeClient(): Boolean =
+        WebCastBrowserServer.hasActiveClient() || TextBridgeServer.hasClient()
+
+    fun pushTextToBridge(text: String): Boolean =
+        WebCastBrowserServer.sendClipboardToHost(text) || TextBridgeServer.sendClipboardToHost(text)
+
+    fun sendClipboardText(text: String) {
+        if (text.isEmpty()) {
+            statusNotice = resourceContext.getString(R.string.ui_clipboard_is_empty)
+            return
+        }
+        if (hasTextBridgeClient() && pushTextToBridge(text)) {
+            rememberHistory(text)
+            statusNotice = resourceContext.getString(R.string.phone_clipboard_sent)
+            schedulePaste()
+            return
+        }
+        if (isAsciiText(text)) {
+            // Pure HID fallback: ASCII only, typed character by character.
+            bridgeRef?.typeText(text)
+            rememberHistory(text)
+            statusNotice = resourceContext.getString(R.string.phone_clipboard_hid_typed)
+        } else {
+            statusNotice = resourceContext.getString(R.string.phone_text_needs_bridge)
+        }
+    }
+
+    fun sendClipboardFromPhone() {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         val text = try {
             val clip = clipboard?.primaryClip
@@ -321,250 +313,59 @@ fun PhoneKeyboardView(
         } catch (_: Exception) {
             ""
         }
-        if (text.isBlank()) {
-            statusNotice = resourceContext.getString(R.string.phone_clipboard_foreground)
+        if (text.isEmpty()) {
+            statusNotice = resourceContext.getString(R.string.ui_clipboard_is_empty)
             return
         }
-        if (!WebCastBrowserServer.hasActiveClient()) {
-            statusNotice = resourceContext.getString(R.string.phone_web_not_connected)
-            return
-        }
-        if (WebCastBrowserServer.sendClipboardToHost(text)) {
-            statusNotice = resourceContext.getString(R.string.phone_clipboard_sent)
-        } else {
-            statusNotice = resourceContext.getString(R.string.phone_web_not_connected)
-        }
+        sendClipboardText(text)
     }
 
-    // --- Built-in HID Pinyin / Text bridge key panel ---
-    fun resetT9() {
-        t9SlotActive = false
-        t9LastDigit = 0
-        t9LetterIndex = 0
-    }
-
-    fun emitPanelChar(ch: Char) {
-        if (textBridge) {
-            bridgeBuffer += ch
-        } else {
-            // Chinese punctuation is sent as the matching HID symbol key (Shift combo when needed).
-            val hidChar = when (ch) {
-                '，' -> ','
-                '。' -> '.'
-                '？' -> '?'
-                '！' -> '!'
-                '：' -> ':'
-                '；' -> ';'
-                '、' -> ','
-                '“', '”' -> '"'
-                '（' -> '('
-                '）' -> ')'
-                else -> ch
-            }
-            bridge.typeText(hidChar.toString())
-        }
-    }
-
-    fun onPanelLetter(ch: Char) {
-        resetT9()
-        emitPanelChar(ch)
-        feedback()
-    }
-
-    fun onPanelSymbol(ch: Char) {
-        resetT9()
-        emitPanelChar(ch)
-        feedback()
-    }
-
-    fun onPanelDigit(digit: Int) {
-        if (digit !in T9_GROUPS) {
-            resetT9()
-            emitPanelChar(digit.toString().first())
-            feedback()
-            return
-        }
-        val group = T9_GROUPS[digit] ?: return
-        val replace = t9SlotActive && t9LastDigit == digit
-        val nextIndex = if (replace) (t9LetterIndex + 1) % group.length else 0
-        t9LastDigit = digit
-        t9LetterIndex = nextIndex
-        t9SlotActive = true
-        val ch = group[nextIndex]
-        if (textBridge) {
-            if (replace && bridgeBuffer.isNotEmpty()) {
-                bridgeBuffer = bridgeBuffer.dropLast(1) + ch
-            } else {
-                bridgeBuffer += ch
-            }
-        } else {
-            if (replace) bridge.tapKey(KeyboardLayouts.KEY_BACKSPACE)
-            bridge.typeText(ch.toString())
-        }
-        feedback()
-    }
-
-    fun onPanelBackspace() {
-        resetT9()
-        if (textBridge) {
-            if (bridgeBuffer.isNotEmpty()) bridgeBuffer = bridgeBuffer.dropLast(1)
-        } else {
-            bridge.tapKey(KeyboardLayouts.KEY_BACKSPACE)
-        }
-        feedback()
-    }
-
-    fun onPanelSpace() {
-        resetT9()
-        if (textBridge) {
-            bridgeBuffer += " "
-        } else {
-            bridge.tapKey(KeyboardLayouts.KEY_SPACE)
-        }
-        feedback()
-    }
-
-    fun onPanelEnter() {
-        resetT9()
-        bridge.tapKey(KeyboardLayouts.KEY_ENTER)
-        feedback()
-    }
-
-    fun confirmTyping() {
-        resetT9()
-        if (textBridge) {
-            if (bridgeBuffer.isEmpty()) {
-                statusNotice = resourceContext.getString(R.string.phone_bridge_empty)
-                return
-            }
-            val sent = WebCastBrowserServer.sendBridgeTextToHost(bridgeBuffer)
-            if (sent) {
-                bridgeBuffer = ""
-                statusNotice = resourceContext.getString(R.string.phone_text_sent)
-            } else {
-                statusNotice = resourceContext.getString(R.string.phone_web_not_connected)
-            }
-        } else {
-            // Android input style confirms the host IME with Enter; Mac input style uses Space.
-            bridge.tapKey(if (macInput) KeyboardLayouts.KEY_SPACE else KeyboardLayouts.KEY_ENTER)
-        }
-        feedback()
-    }
-
-    // --- Voice input (SpeechRecognizer -> WebSocket text bridge) ---
-    val speechHolder = remember { arrayOfNulls<SpeechRecognizer>(1) }
-    val voicePermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            pendingVoiceStart = true
-        } else {
-            statusNotice = resourceContext.getString(R.string.phone_voice_permission_needed)
-        }
-    }
-
-    fun ensureRecognizer(): SpeechRecognizer {
-        speechHolder[0]?.let { return it }
-        val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
-        recognizer.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onError(error: Int) {
-                isListening = false
-                statusNotice = resourceContext.getString(
-                    if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                        R.string.phone_voice_empty
-                    } else {
-                        R.string.phone_voice_failed
-                    }
-                )
-            }
-
-            override fun onResults(results: Bundle?) {
-                isListening = false
-                val text = results
-                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    ?.firstOrNull()
-                    ?.trim()
-                    .orEmpty()
-                if (text.isEmpty()) {
-                    statusNotice = resourceContext.getString(R.string.phone_voice_empty)
-                    return
+    val bridge = remember(hostLayout, unicodeMode) {
+        PhoneKeyboardBridge(
+            hostLayout = { hostLayout },
+            unicodeMode = { unicodeMode },
+            modifiers = latch,
+            emit = { strokes ->
+                strokes.forEach(::enqueue)
+                droppedNotice = null
+                latchRevision++
+            },
+            onDropped = { droppedNotice = it },
+            echo = echo,
+            onBridgeText = { text ->
+                if (hasTextBridgeClient() && pushTextToBridge(text)) {
+                    rememberHistory(text)
+                    statusNotice = resourceContext.getString(R.string.phone_clipboard_sent)
+                    schedulePaste()
+                    true
+                } else {
+                    false
                 }
-                val sent = WebCastBrowserServer.sendBridgeTextToHost(text)
-                statusNotice = resourceContext.getString(
-                    if (sent) R.string.phone_text_sent else R.string.phone_web_not_connected
-                )
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {}
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-        })
-        speechHolder[0] = recognizer
-        return recognizer
+            },
+            onTextBridgeUnavailable = {
+                droppedNotice = null
+                statusNotice = resourceContext.getString(R.string.phone_text_needs_bridge)
+            },
+        ).also { bridgeRef = it }
     }
+    // Keep the holder in sync after recomposition without changing the live bridge instance.
+    bridgeRef = bridge
 
-    fun startVoice() {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            return
-        }
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            statusNotice = resourceContext.getString(R.string.phone_voice_unavailable)
-            return
-        }
-        if (isListening) return
-        val recognizer = try {
-            ensureRecognizer()
-        } catch (_: Exception) {
-            statusNotice = resourceContext.getString(R.string.phone_voice_unavailable)
-            return
-        }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        }
-        try {
-            recognizer.startListening(intent)
-            isListening = true
-            statusNotice = resourceContext.getString(R.string.phone_voice_listening)
-        } catch (_: Exception) {
-            isListening = false
-            statusNotice = resourceContext.getString(R.string.phone_voice_failed)
-        }
+    // Embedded touchpad shares the same serialized mouse sender as the multi-function mouse.
+    val mouseSender = remember(btManager) {
+        btManager?.let { MouseEventSender(it, mouseSoundPlayer) }
     }
-
-    fun stopVoice() {
-        if (!isListening) return
-        isListening = false
-        try {
-            speechHolder[0]?.stopListening()
-        } catch (_: Exception) {
-        }
-    }
-
-    LaunchedEffect(pendingVoiceStart) {
-        if (pendingVoiceStart) {
-            pendingVoiceStart = false
-            startVoice()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
+    val mouseVibrate: (Long) -> Unit = { _ ->
+        if (isVibrationEnabled) {
             try {
-                speechHolder[0]?.destroy()
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             } catch (_: Exception) {
             }
-            speechHolder[0] = null
         }
+        Unit
+    }
+    DisposableEffect(mouseSender) {
+        onDispose { mouseSender?.releaseAll() }
     }
 
     val inputView = remember(bridge) {
@@ -580,7 +381,8 @@ fun PhoneKeyboardView(
         )
     }
 
-    // The keyboard is always shown in this mode.
+    // The system keyboard is always shown in this mode. Touching the touchpad or empty space does
+    // not hide it; only the system keyboard's own hide arrow collapses it.
     LaunchedEffect(inputView) {
         delay(150)
         inputView.showKeyboard()
@@ -604,10 +406,7 @@ fun PhoneKeyboardView(
                 latchRevision++
             }
             is ImeKeyBar.Action.Special -> when (action.builtin) {
-                ImeKeyBar.Action.Builtin.SEND_CLIPBOARD -> {
-                    pasteShortcut()
-                    statusNotice = resourceContext.getString(R.string.phone_paste_hint)
-                }
+                ImeKeyBar.Action.Builtin.SEND_CLIPBOARD -> sendClipboardFromPhone()
             }
         }
         feedback()
@@ -672,32 +471,23 @@ fun PhoneKeyboardView(
                     fontWeight = FontWeight.Bold,
                 )
             }
-            ToolbarPill(onClick = {
-                sendPhoneClipboard()
-                feedback()
-            }, modifier = Modifier.testTag("phone_keyboard_phone_clipboard")) {
+            // The one clipboard entry: read the phone clipboard, push it to the host page and send
+            // the paste shortcut, or fall back to HID typing for ASCII text.
+            ToolbarPill(
+                onClick = {
+                    sendClipboardFromPhone()
+                    feedback()
+                },
+                modifier = Modifier.testTag("phone_keyboard_phone_clipboard"),
+            ) {
                 Icon(
                     Icons.Default.ContentPaste,
-                    resourceContext.getString(R.string.phone_clipboard_btn),
+                    resourceContext.getString(R.string.phone_send_clipboard_btn),
                     tint = Color.White,
                     modifier = Modifier.size(12.dp),
                 )
                 Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.phone_clipboard_btn), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
-            ToolbarPill(onClick = {
-                pasteShortcut()
-                statusNotice = resourceContext.getString(R.string.phone_paste_sent) + " " +
-                    resourceContext.getString(R.string.phone_paste_hint)
-            }, modifier = Modifier.testTag("phone_keyboard_paste")) {
-                Icon(
-                    Icons.Default.ContentPaste,
-                    resourceContext.getString(R.string.phone_paste_host_btn),
-                    tint = Color.White,
-                    modifier = Modifier.size(12.dp).testTag("phone_keyboard_paste_icon"),
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.phone_paste_host_btn), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.phone_send_clipboard_btn), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
             ToolbarPill(onClick = {
                 isSoundEnabled = !isSoundEnabled
@@ -723,23 +513,20 @@ fun PhoneKeyboardView(
                     modifier = Modifier.size(14.dp).testTag("phone_keyboard_vibration_toggle"),
                 )
             }
-            ToolbarPill(onClick = { inputView.showKeyboard() }) {
-                Icon(Icons.Default.Keyboard, resourceContext.getString(R.string.ui_show_keyboard), tint = Color.White, modifier = Modifier.size(14.dp))
-            }
             ToolbarPill(onClick = { showHelp = true }, modifier = Modifier.testTag("phone_keyboard_help_btn")) {
                 Text("?", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
 
-        // Embedded touchpad in the top area. The software keyboard stays resident; no tap-to-show.
+        // Embedded touchpad in the top area. The software keyboard stays resident; no tap-to-show
+        // and no tap-to-hide.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .heightIn(min = 56.dp)
+                .heightIn(min = 72.dp)
                 .testTag("phone_keyboard_surface"),
         ) {
-            AndroidView(factory = { inputView }, modifier = Modifier.size(1.dp).alpha(0f))
             if (mouseSender != null) {
                 TouchpadSurface(
                     sender = mouseSender,
@@ -791,233 +578,80 @@ fun PhoneKeyboardView(
             }
         }
 
-        // Input panel controls: layout, typing/voice mode, HID pinyin/text bridge, Android/Mac input.
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PanelTogglePill(
-                text = if (layoutStyle == "t9") {
-                    resourceContext.getString(R.string.phone_layout_t9)
-                } else {
-                    resourceContext.getString(R.string.phone_layout_qwerty)
-                },
-                active = layoutStyle == "t9",
-                modifier = Modifier.testTag("phone_layout_toggle"),
+        // Recent clipboard entries: one tap sends the entry again and triggers paste.
+        if (history.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                layoutStyle = if (layoutStyle == "t9") "qwerty" else "t9"
-                showSymbols = false
-                resetT9()
-                sharedPrefs.edit { putString(PHONE_KEYBOARD_LAYOUT_PREFERENCE, layoutStyle) }
-            }
-            PanelTogglePill(
-                text = if (typingMode == "voice") {
-                    resourceContext.getString(R.string.phone_mode_voice)
-                } else {
-                    resourceContext.getString(R.string.phone_mode_typing)
-                },
-                active = typingMode == "voice",
-                modifier = Modifier.testTag("phone_typing_mode_toggle"),
-            ) {
-                typingMode = if (typingMode == "voice") "typing" else "voice"
-                stopVoice()
-                sharedPrefs.edit { putString(PHONE_KEYBOARD_TYPING_MODE_PREFERENCE, typingMode) }
-            }
-            PanelTogglePill(
-                text = resourceContext.getString(
-                    if (textBridge) R.string.phone_bridge_text else R.string.phone_bridge_hid
-                ),
-                active = textBridge,
-                modifier = Modifier.testTag("phone_text_bridge_toggle"),
-            ) {
-                textBridge = !textBridge
-                resetT9()
-                bridgeBuffer = ""
-                sharedPrefs.edit { putBoolean(PHONE_KEYBOARD_TEXT_BRIDGE_PREFERENCE, textBridge) }
-            }
-            PanelTogglePill(
-                text = resourceContext.getString(
-                    if (macInput) R.string.phone_input_mac else R.string.phone_input_android
-                ),
-                active = macInput,
-                modifier = Modifier.testTag("phone_mac_input_toggle"),
-            ) {
-                macInput = !macInput
-                sharedPrefs.edit { putBoolean(PHONE_KEYBOARD_MAC_INPUT_PREFERENCE, macInput) }
-            }
-            if (textBridge && bridgeBuffer.isNotEmpty()) {
-                Text(
-                    text = bridgeBuffer,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    modifier = Modifier.testTag("phone_bridge_buffer"),
-                )
+                history.forEach { entry ->
+                    ToolbarPill(
+                        onClick = {
+                            sendClipboardText(entry)
+                            feedback()
+                        },
+                        modifier = Modifier.testTag("phone_clipboard_history_item"),
+                    ) {
+                        Text(
+                            entry.replace('\n', ' ').take(24),
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
 
-        // Built-in 26-key / 9-key panel. HID pinyin is the default; Text bridge composes locally.
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+        // Lightweight text bridge status: open this HTTPS address on the host browser when needed.
+        bridgeAddress?.let { address ->
+            Text(
+                text = resourceContext.getString(
+                    R.string.phone_text_bridge_status,
+                    address,
+                    resourceContext.getString(
+                        if (bridgeConnected) R.string.phone_text_bridge_connected
+                        else R.string.phone_text_bridge_not_connected
+                    ),
+                ),
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 10.sp,
+                maxLines = 1,
+                modifier = Modifier.testTag("phone_text_bridge_status"),
+            )
+        }
+
+        // Focused input area: opens the phone's own system keyboard (candidates, symbols, 9-key).
+        val inputShape = RoundedCornerShape(10.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(inputShape)
+                .background(Color(0xFF2A2A30))
+                .border(1.dp, Color.White.copy(alpha = 0.15f), inputShape)
+                .clickable { inputView.showKeyboard() }
+                .testTag("phone_input_area"),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            if (showSymbols) {
-                SPECIAL_SYMBOLS.forEach { rowSymbols ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        rowSymbols.forEach { symbol ->
-                            PhonePanelKey(
-                                label = symbol.toString(),
-                                modifier = Modifier.weight(1f),
-                                fontSize = 13.sp,
-                            ) { onPanelSymbol(symbol) }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    PhonePanelKey(
-                        label = resourceContext.getString(R.string.phone_symbols),
-                        modifier = Modifier.weight(1.4f),
-                        fontSize = 10.sp,
-                        background = Color(0xFF2B3A55),
-                    ) { showSymbols = false }
-                    PhonePanelKey(
-                        label = resourceContext.getString(R.string.phone_enter),
-                        modifier = Modifier.weight(1f),
-                        fontSize = 11.sp,
-                    ) { onPanelEnter() }
-                }
-            } else if (layoutStyle == "t9") {
-                val enterLabel = resourceContext.getString(R.string.phone_enter)
-                val spaceLabel = resourceContext.getString(R.string.phone_space)
-                val symbolsLabel = resourceContext.getString(R.string.phone_symbols)
-                val confirmLabel = resourceContext.getString(R.string.phone_confirm_hold)
-                val t9Rows = listOf(
-                    listOf("1", "2", "3", "⌫"),
-                    listOf("4", "5", "6", enterLabel),
-                    listOf("7", "8", "9", spaceLabel),
-                    listOf(symbolsLabel, "0", "。", confirmLabel),
-                )
-                t9Rows.forEach { rowKeys ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        rowKeys.forEach { key ->
-                            val digit = key.toIntOrNull()
-                            val label = when {
-                                digit != null && digit in T9_GROUPS -> "$digit ${T9_GROUPS[digit]}"
-                                else -> key
-                            }
-                            val isConfirm = key == confirmLabel
-                            PhonePanelKey(
-                                label = label,
-                                modifier = Modifier
-                                    .weight(if (isConfirm) 1.6f else 1f)
-                                    .testTag(
-                                        when {
-                                            digit != null -> "phone_t9_$digit"
-                                            key == "⌫" -> "phone_backspace"
-                                            key == enterLabel -> "phone_enter"
-                                            key == spaceLabel -> "phone_space"
-                                            key == symbolsLabel -> "phone_symbols"
-                                            key == "。" -> "phone_period"
-                                            isConfirm -> "phone_confirm_hold"
-                                            else -> "phone_t9_key"
-                                        }
-                                    ),
-                                fontSize = if (label.contains(' ')) 9.sp else 12.sp,
-                                holdToTalk = isConfirm,
-                                onHoldStart = {
-                                    if (typingMode == "voice") startVoice() else confirmTyping()
-                                },
-                                onHoldEnd = {
-                                    if (typingMode == "voice") stopVoice()
-                                },
-                            ) {
-                                when {
-                                    digit != null -> onPanelDigit(digit)
-                                    key == "⌫" -> onPanelBackspace()
-                                    key == enterLabel -> onPanelEnter()
-                                    key == spaceLabel -> onPanelSpace()
-                                    key == symbolsLabel -> {
-                                        resetT9()
-                                        showSymbols = true
-                                    }
-                                    key == "。" -> onPanelSymbol('。')
-                                    else -> confirmTyping()
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { rowIndex, rowLetters ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        rowLetters.forEach { letter ->
-                            PhonePanelKey(
-                                label = letter.toString(),
-                                modifier = Modifier.weight(1f).testTag("phone_key_$letter"),
-                                fontSize = 13.sp,
-                            ) { onPanelLetter(letter) }
-                        }
-                        if (rowIndex == 2) {
-                            PhonePanelKey(
-                                label = "⌫",
-                                modifier = Modifier.weight(1f).testTag("phone_backspace"),
-                                fontSize = 12.sp,
-                            ) { onPanelBackspace() }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    PhonePanelKey(
-                        label = resourceContext.getString(R.string.phone_symbols),
-                        modifier = Modifier.weight(1f).testTag("phone_symbols"),
-                        fontSize = 10.sp,
-                    ) {
-                        resetT9()
-                        showSymbols = true
-                    }
-                    PhonePanelKey(
-                        label = resourceContext.getString(R.string.phone_space),
-                        modifier = Modifier.weight(1.3f).testTag("phone_space"),
-                        fontSize = 11.sp,
-                    ) { onPanelSpace() }
-                    PhonePanelKey(
-                        label = resourceContext.getString(R.string.phone_confirm_hold),
-                        modifier = Modifier.weight(1.7f).testTag("phone_confirm_hold"),
-                        fontSize = 11.sp,
-                        background = Color(0xFF2B3A55),
-                        holdToTalk = true,
-                        onHoldStart = {
-                            if (typingMode == "voice") startVoice() else confirmTyping()
-                        },
-                        onHoldEnd = {
-                            if (typingMode == "voice") stopVoice()
-                        },
-                    ) {}
-                    PhonePanelKey(
-                        label = resourceContext.getString(R.string.phone_enter),
-                        modifier = Modifier.weight(1f).testTag("phone_enter"),
-                        fontSize = 11.sp,
-                    ) { onPanelEnter() }
-                }
-            }
+            AndroidView(factory = { inputView }, modifier = Modifier.size(1.dp).alpha(0f))
+            Text(
+                text = if (composing.isEmpty()) {
+                    resourceContext.getString(R.string.phone_input_hint)
+                } else {
+                    composing
+                },
+                color = if (composing.isEmpty()) Color.White.copy(alpha = 0.55f) else MaterialTheme.colorScheme.primary,
+                fontSize = 12.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .padding(horizontal = 12.dp)
+                    .testTag("phone_input_hint"),
+            )
         }
 
         // Everything here goes to the *host*: "Back" is the host's back navigation (Alt+Left),
@@ -1077,85 +711,6 @@ fun PhoneKeyboardView(
                     Text(stringResource(R.string.ui_got_it))
                 }
             },
-        )
-    }
-}
-
-@Composable
-private fun PanelTogglePill(
-    text: String,
-    active: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .height(28.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (active) Color(0xFF2B5FBA) else Color.White.copy(alpha = 0.14f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-    }
-}
-
-@Composable
-private fun PhonePanelKey(
-    label: String,
-    modifier: Modifier = Modifier,
-    fontSize: TextUnit = 12.sp,
-    background: Color = Color(0xFF2A2A30),
-    holdToTalk: Boolean = false,
-    onHoldStart: () -> Unit = {},
-    onHoldEnd: () -> Unit = {},
-    onClick: () -> Unit = {},
-) {
-    var pressed by remember { mutableStateOf(false) }
-    val currentOnClick by rememberUpdatedState(onClick)
-    val currentOnHoldStart by rememberUpdatedState(onHoldStart)
-    val currentOnHoldEnd by rememberUpdatedState(onHoldEnd)
-    Box(
-        modifier = modifier
-            .height(33.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (pressed) Color(0xFF3B5C9C) else background)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
-            .then(
-                if (holdToTalk) {
-                    Modifier.pointerInput(Unit) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            pressed = true
-                            currentOnHoldStart()
-                            try {
-                                while (true) {
-                                    val event = withTimeoutOrNull(100L) { awaitPointerEvent() } ?: continue
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) break
-                                }
-                            } finally {
-                                pressed = false
-                                currentOnHoldEnd()
-                            }
-                        }
-                    }
-                } else {
-                    Modifier.clickable(onClick = currentOnClick)
-                }
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = fontSize,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            lineHeight = fontSize,
         )
     }
 }
