@@ -32,6 +32,7 @@ fun KeyboardView(
     selectedStyleId: String? = null,
     onKeySelected: ((KeyLayoutInfo) -> Unit)? = null,
     hostOs: TargetHostOs? = null,
+    shortcutHints: Map<Int, String> = emptyMap(),
     onKeyPressChange: (Int, Boolean) -> Unit
 ) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -209,7 +210,8 @@ fun KeyboardView(
                                 x = baseUnitWidth * keyX,
                                 y = baseUnitWidth * keyY
                             ),
-                        glowColor = finalGlowColor
+                        glowColor = finalGlowColor,
+                        shortcutHint = shortcutHints[key.keyCode],
                     )
                 }
             }

@@ -1,5 +1,6 @@
 package dev.arnv.bluke
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.res.stringResource
 import android.content.Intent
 import android.os.Bundle
@@ -19,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Settings
@@ -35,6 +37,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,6 +59,7 @@ import dev.arnv.bluke.ui.KeyboardCharacterLayout
 import dev.arnv.bluke.ui.SettingsCardGroup
 import dev.arnv.bluke.ui.SettingsGroup
 import dev.arnv.bluke.ui.SettingsItemData
+import dev.arnv.bluke.ui.ShortcutOverviewPage
 import dev.arnv.bluke.ui.UNICODE_ENTRY_MODE_PREFERENCE
 import dev.arnv.bluke.ui.UnicodeEntry
 import dev.arnv.bluke.ui.theme.MyApplicationTheme
@@ -99,23 +103,47 @@ class KeyboardSettingsActivity : BlukeActivity() {
                     mutableStateOf(preferences.getBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, true))
                 }
                 var dialog by remember { mutableStateOf<KeyboardDialog?>(null) }
+                var showShortcutOverview by remember { mutableStateOf(false) }
+                BackHandler(enabled = showShortcutOverview) { showShortcutOverview = false }
                 val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
                 Scaffold(
-                    modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+                    modifier = if (showShortcutOverview) {
+                        Modifier
+                    } else {
+                        Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
+                    },
                     topBar = {
-                        LargeTopAppBar(
-                            title = { Text(stringResource(R.string.ui_keyboard)) },
-                            navigationIcon = {
-                                IconButton(onClick = ::finish) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = resourceContext.getString(R.string.ui_back))
-                                }
-                            },
-                            scrollBehavior = scrollBehavior,
-                        )
+                        if (showShortcutOverview) {
+                            TopAppBar(
+                                title = { Text(stringResource(R.string.ui_shortcut_overview)) },
+                                navigationIcon = {
+                                    IconButton(onClick = { showShortcutOverview = false }) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = resourceContext.getString(R.string.ui_back))
+                                    }
+                                },
+                            )
+                        } else {
+                            LargeTopAppBar(
+                                title = { Text(stringResource(R.string.ui_keyboard)) },
+                                navigationIcon = {
+                                    IconButton(onClick = ::finish) {
+                                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = resourceContext.getString(R.string.ui_back))
+                                    }
+                                },
+                                scrollBehavior = scrollBehavior,
+                            )
+                        }
                     },
                 ) { padding ->
-                    Column(
+                    if (showShortcutOverview) {
+                        ShortcutOverviewPage(
+                            keyboardScheme = keyboardScheme,
+                            targetHostOs = targetHostOs,
+                            autoTranslate = autoTranslateShortcuts,
+                            modifier = Modifier.fillMaxSize().padding(padding),
+                        )
+                    } else Column(
                         modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -219,6 +247,12 @@ class KeyboardSettingsActivity : BlukeActivity() {
                                             putBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, autoTranslateShortcuts)
                                         }
                                     },
+                                ),
+                                SettingsItemData(
+                                    title = resourceContext.getString(R.string.ui_shortcut_overview),
+                                    subtitle = resourceContext.getString(R.string.ui_shortcut_overview_subtitle),
+                                    icon = { Icon(Icons.Default.Lightbulb, null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = { showShortcutOverview = true },
                                 ),
                             ),
                         )

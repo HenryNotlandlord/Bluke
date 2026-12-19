@@ -14,17 +14,8 @@ class TouchpadGesturePolicyTest {
     }
 
     @Test
-    fun secondTapTimeEligibilityIsBounded() {
-        assertTrue(TouchpadGesturePolicy.isSecondTap(300))
-        assertFalse(TouchpadGesturePolicy.isSecondTap(301))
-        assertFalse(TouchpadGesturePolicy.isSecondTap(-1))
-    }
-
-    @Test
-    fun timingHelperAcceptsAQuickSecondTap() {
-        assertTrue(
-            TouchpadGesturePolicy.isSecondTap(elapsedSinceReleaseMillis = 120)
-        )
+    fun longPressDragThresholdIs350Millis() {
+        assertEquals(350L, TouchpadGesturePolicy.LONG_PRESS_DRAG_MILLIS)
     }
 
     @Test

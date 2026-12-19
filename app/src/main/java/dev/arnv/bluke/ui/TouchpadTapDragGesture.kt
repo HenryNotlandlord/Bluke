@@ -5,87 +5,93 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** The delayed-click/tap-drag sequence from main, isolated for report-order tests. */
+/**
+ * Single-finger touchpad gesture: a short tap is a left click, movement is plain relative movement,
+ * and holding still for [LONG_PRESS_MILLIS] presses the left button for a drag until release.
+ * A quick second tap no longer starts a drag.
+ */
 internal class TouchpadTapDragGesture(
     private val scope: CoroutineScope,
     private val sendButton: (Byte) -> Unit,
     private val vibrate: (Long) -> Unit,
+    private val longPressMillis: Long = TouchpadGesturePolicy.LONG_PRESS_DRAG_MILLIS,
 ) {
     companion object {
-        // Preserve main's single-click delay and second-landing tolerance.
-        const val SINGLE_CLICK_DELAY_MILLIS = 180L
-        private const val SECOND_TAP_DISTANCE_SQUARED = 10_000f
+        const val LONG_PRESS_MILLIS = 350L
     }
 
-    private var pendingClick: Job? = null
-    private var lastReleaseTime: Long? = null
-    private var lastX = 0f
-    private var lastY = 0f
-    var isArmed = false
-        private set
+    private var longPressJob: Job? = null
+    private var down = false
+    private var downX = 0f
+    private var downY = 0f
+    private var slopPx = 0f
     private var moved = false
+    private var dragging = false
 
-    fun down(timeMillis: Long, x: Float, y: Float) {
-        val release = lastReleaseTime
-        val dx = x - lastX
-        val dy = y - lastY
-        val secondTap = release != null && TouchpadGesturePolicy.isSecondTap(timeMillis - release) &&
-            dx * dx + dy * dy < SECOND_TAP_DISTANCE_SQUARED
-        pendingClick?.cancel()
-        pendingClick = null
-        lastReleaseTime = null
-        // An unrelated landing must not silently swallow the pending first click.
-        if (release != null && !secondTap) click()
-        isArmed = secondTap
+    fun down(timeMillis: Long, x: Float, y: Float, slopPx: Float = 0f) {
+        cancel()
+        down = true
+        downX = x
+        downY = y
+        this.slopPx = slopPx
         moved = false
-        if (secondTap) vibrate(15)
-    }
-
-    fun queueClick(timeMillis: Long, x: Float, y: Float) {
-        pendingClick?.cancel()
-        lastReleaseTime = timeMillis
-        lastX = x
-        lastY = y
-        pendingClick = scope.launch {
-            delay(SINGLE_CLICK_DELAY_MILLIS)
-            click()
-            pendingClick = null
-            lastReleaseTime = null
+        dragging = false
+        longPressJob = scope.launch {
+            delay(longPressMillis)
+            if (down && !moved && !dragging) {
+                dragging = true
+                sendButton(1)
+                vibrate(20)
+            }
         }
     }
 
-    /** Call before the movement report, so button-down precedes the first drag delta. */
-    fun move(): Boolean {
-        if (!isArmed) return false
+    /** Call before sending a movement report. Returns true while the drag button is held. */
+    fun move(x: Float, y: Float): Boolean {
+        if (!down) return false
+        if (dragging) return true
         if (!moved) {
-            sendButton(1)
-            moved = true
+            val dx = x - downX
+            val dy = y - downY
+            if (dx * dx + dy * dy > slopPx * slopPx) {
+                moved = true
+                longPressJob?.cancel()
+                longPressJob = null
+            }
         }
-        return true
+        return dragging
     }
 
+    /**
+     * Ends the gesture. Returns true when it was a tap (click sent) or a drag release (left
+     * released); false when the finger only moved.
+     */
     fun release(): Boolean {
-        if (!isArmed) return false
-        if (moved) {
+        if (!down) return false
+        down = false
+        longPressJob?.cancel()
+        longPressJob = null
+        if (dragging) {
+            dragging = false
             sendButton(0)
             vibrate(15)
-        } else {
-            click()
-            click()
-            vibrate(20)
+            return true
         }
-        isArmed = false
-        moved = false
-        return true
+        if (!moved) {
+            click()
+            vibrate(15)
+            return true
+        }
+        return false
     }
 
     fun cancel() {
-        pendingClick?.cancel()
-        pendingClick = null
-        lastReleaseTime = null
-        if (moved) sendButton(0)
-        isArmed = false
+        longPressJob?.cancel()
+        longPressJob = null
+        if (dragging) sendButton(0)
+        dragging = false
         moved = false
+        down = false
     }
 
     private fun click() {

@@ -13,14 +13,14 @@ import android.view.inputmethod.InputMethodManager
 
 /**
  * A focused input view that owns the phone's system soft keyboard and forwards everything it
- * types to [bridge]. It keeps no copy of the host text: composing text is held only until the
- * IME commits it, then sent once. The text lives on the host only.
+ * types to [bridge] over pure HID. The local editable only holds the IME's composing text for
+ * display; pinyin letters are streamed to the host and diffed there, and the host owns the text.
  */
 @SuppressLint("ViewConstructor")
 class HidInputView(
     context: Context,
     private val bridge: PhoneKeyboardBridge,
-    /** Text the IME is still composing (some IMEs compose even for raw input), for display only. */
+    /** Text the IME is still composing, for display only. */
     private val onComposingChanged: (String) -> Unit,
     /** Called once per user-visible keystroke, for sound and vibration feedback. */
     private val onKeystroke: () -> Unit,
@@ -39,7 +39,7 @@ class HidInputView(
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         // A real text input type lets the phone's system IME show its own keyboard, pinyin
-        // candidates and symbols. Committed text is handled in RawConnection.commitText.
+        // candidates and symbols. Composing text is handled in RawConnection.setComposingText.
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_FLAG_NO_FULLSCREEN or
@@ -83,47 +83,60 @@ class HidInputView(
     }
 
     /**
-     * The editable here only ever holds text the IME is composing and has not committed. Committed
-     * text is sent and cleared immediately, so deletes against an empty editable belong to the host.
+     * The editable only ever holds text the IME is composing. Nothing is buffered and replayed:
+     * pinyin letters go to the host as they appear, and deletes are sent as HID Backspaces.
      */
     private inner class RawConnection : BaseInputConnection(this@HidInputView, true) {
 
-        private fun flush() {
-            val editable = editable ?: return
-            val text = editable.toString()
-            editable.clear()
-            onComposingChanged("")
-            if (text.isNotEmpty()) {
-                bridge.typeText(text)
-                onKeystroke()
-            }
-        }
+        /** The IME's composing text as last reported, also used for host diffs on deletes. */
+        private var currentComposing = ""
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            // Replaces any composing region, which was never sent, so the editable now holds
-            // exactly the committed text.
-            super.commitText(text, newCursorPosition)
-            flush()
+            val committed = text?.toString().orEmpty()
+            currentComposing = ""
+            super.commitText(text ?: "", newCursorPosition)
+            editable?.clear()
+            onComposingChanged("")
+            if (bridge.commitText(committed)) onKeystroke()
             return true
         }
 
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-            super.setComposingText(text, newCursorPosition)
-            onComposingChanged(editable?.toString().orEmpty())
+            val raw = text?.toString().orEmpty()
+            currentComposing = raw
+            super.setComposingText(text ?: "", newCursorPosition)
+            onComposingChanged(raw)
+            if (bridge.updateComposing(raw)) onKeystroke()
             return true
         }
 
         override fun finishComposingText(): Boolean {
+            currentComposing = ""
             super.finishComposingText()
-            flush()
+            editable?.clear()
+            onComposingChanged("")
+            bridge.finishComposing()
             return true
         }
 
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-            val editable = editable
-            if (editable != null && editable.isNotEmpty()) {
-                super.deleteSurroundingText(beforeLength, afterLength)
-                onComposingChanged(editable.toString())
+            if (currentComposing.isNotEmpty()) {
+                // The composing text was already streamed to the host. Apply the same deletion to
+                // the local preview and send the difference to the host as Backspace.
+                var remaining = currentComposing
+                if (beforeLength > 0) {
+                    remaining = remaining.dropLast(beforeLength.coerceAtMost(remaining.length))
+                }
+                if (afterLength > 0) {
+                    remaining = remaining.drop(afterLength.coerceAtMost(remaining.length))
+                }
+                currentComposing = remaining
+                try {
+                    super.deleteSurroundingText(beforeLength, afterLength)
+                } catch (_: Exception) {
+                }
+                onComposingChanged(remaining)
+                if (bridge.updateComposingAfterDelete(remaining, beforeLength)) onKeystroke()
                 return true
             }
             bridge.deleteBefore(beforeLength)
@@ -136,14 +149,37 @@ class HidInputView(
             deleteSurroundingText(beforeLength, afterLength)
 
         override fun sendKeyEvent(event: KeyEvent): Boolean {
-            // Anything still composing goes out first, so it lands before this key on the host.
-            if (event.action == KeyEvent.ACTION_DOWN) flush()
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.keyCode == KeyEvent.KEYCODE_DEL && bridge.hasComposing()) {
+                    currentComposing = currentComposing.dropLast(1)
+                    try {
+                        super.deleteSurroundingText(1, 0)
+                    } catch (_: Exception) {
+                    }
+                    onComposingChanged(currentComposing)
+                    if (bridge.deleteComposingLast()) onKeystroke()
+                    return true
+                }
+                val endsComposition = PhoneKeyboardBridge.androidKeyToHid(event.keyCode) != null ||
+                    event.unicodeChar != 0
+                if (bridge.hasComposing() && endsComposition) {
+                    bridge.finishComposing()
+                    currentComposing = ""
+                    editable?.clear()
+                    onComposingChanged("")
+                }
+            }
             handleKey(event)
             return true
         }
 
         override fun performEditorAction(actionCode: Int): Boolean {
-            flush()
+            if (bridge.hasComposing()) {
+                bridge.finishComposing()
+                currentComposing = ""
+                editable?.clear()
+                onComposingChanged("")
+            }
             bridge.tapKey(KeyboardLayouts.KEY_ENTER)
             onKeystroke()
             return true
@@ -157,7 +193,10 @@ class HidInputView(
         // local to act on.
         override fun performContextMenuAction(id: Int): Boolean {
             if (id != android.R.id.paste && id != android.R.id.pasteAsPlainText) return false
-            flush()
+            bridge.finishComposing()
+            currentComposing = ""
+            editable?.clear()
+            onComposingChanged("")
             onPaste()
             return true
         }

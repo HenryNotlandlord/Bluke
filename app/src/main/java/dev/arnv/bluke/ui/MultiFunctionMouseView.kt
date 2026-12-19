@@ -8,6 +8,7 @@ import android.os.Vibrator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -56,19 +57,59 @@ const val MF_SIDE_BUTTON_1_KEY = "mf_side_button_1"
 const val MF_SIDE_BUTTON_2_KEY = "mf_side_button_2"
 
 enum class SideButtonAction(val prefValue: String) {
-    BACK("back"),
-    FORWARD("forward"),
+    LEFT("left"),
+    RIGHT("right"),
     NONE("none");
 
     fun next(): SideButtonAction = entries[(ordinal + 1) % entries.size]
 
     companion object {
-        fun fromPref(value: String?): SideButtonAction =
-            entries.firstOrNull { it.prefValue == value } ?: BACK
+        fun fromPref(value: String?, fallback: SideButtonAction = LEFT): SideButtonAction = when (value) {
+            "back" -> LEFT
+            "forward" -> RIGHT
+            null -> fallback
+            else -> entries.firstOrNull { it.prefValue == value } ?: fallback
+        }
     }
 }
 
-private const val LONG_PRESS_MS = 420L
+private const val LONG_PRESS_MS = TouchpadGesturePolicy.LONG_PRESS_DRAG_MILLIS
+
+private data class MouseUiPalette(
+    val background: Color,
+    val chrome: Color,
+    val key: Color,
+    val keyPressed: Color,
+    val keyBorder: Color,
+    val surface: Color,
+    val surfaceLabel: Color,
+    val sideKey: Color,
+    val sideKeyPressed: Color,
+)
+
+private val LightMousePalette = MouseUiPalette(
+    background = Color(0xFFE9E4DB),
+    chrome = Color(0xFF35353A),
+    key = Color(0xFF3A3A40),
+    keyPressed = Color(0xFF55565F),
+    keyBorder = Color.White.copy(alpha = 0.16f),
+    surface = Color(0xFF33343A),
+    surfaceLabel = Color.White.copy(alpha = 0.55f),
+    sideKey = Color(0xFF3A3A40),
+    sideKeyPressed = Color(0xFF55565F),
+)
+
+private val DarkMousePalette = MouseUiPalette(
+    background = Color(0xFF121214),
+    chrome = Color(0xFF1E1E22),
+    key = Color(0xFF232329),
+    keyPressed = Color(0xFF34405A),
+    keyBorder = Color.White.copy(alpha = 0.14f),
+    surface = Color(0xFF1C1C20),
+    surfaceLabel = Color.White.copy(alpha = 0.45f),
+    sideKey = Color(0xFF232329),
+    sideKeyPressed = Color(0xFF34405A),
+)
 
 @Composable
 fun MultiFunctionMouseView(
@@ -88,14 +129,21 @@ fun MultiFunctionMouseView(
     var touchSensitivity by remember {
         mutableFloatStateOf(sharedPrefs.getFloat(MF_TOUCHPAD_SENSITIVITY_KEY, 1.4f))
     }
+    val palette = if (isSystemInDarkTheme()) DarkMousePalette else LightMousePalette
     var side1 by remember {
-        mutableStateOf(SideButtonAction.fromPref(sharedPrefs.getString(MF_SIDE_BUTTON_1_KEY, null)))
+        mutableStateOf(
+            SideButtonAction.fromPref(
+                sharedPrefs.getString(MF_SIDE_BUTTON_1_KEY, null),
+                SideButtonAction.LEFT,
+            ),
+        )
     }
     var side2 by remember {
         mutableStateOf(
-            sharedPrefs.getString(MF_SIDE_BUTTON_2_KEY, null)
-                ?.let { value -> SideButtonAction.entries.firstOrNull { it.prefValue == value } }
-                ?: SideButtonAction.FORWARD,
+            SideButtonAction.fromPref(
+                sharedPrefs.getString(MF_SIDE_BUTTON_2_KEY, null),
+                SideButtonAction.RIGHT,
+            ),
         )
     }
     var showSettings by remember { mutableStateOf(false) }
@@ -130,7 +178,7 @@ fun MultiFunctionMouseView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF2EEE6))
+            .background(palette.background)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(8.dp),
@@ -142,7 +190,7 @@ fun MultiFunctionMouseView(
                 .fillMaxWidth()
                 .height(40.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color.Black.copy(alpha = 0.35f))
+                .background(palette.chrome)
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -212,22 +260,27 @@ fun MultiFunctionMouseView(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MouseButtonArea(
-                label = str(context, R.string.mf_left),
                 mask = MouseEventSender.LEFT,
+                allowDrag = true,
                 sender = sender,
+                sensitivity = touchSensitivity,
                 vibrate = vibrate,
+                palette = palette,
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("mf_left_btn"),
             )
             WheelButton(
                 sender = sender,
                 vibrate = vibrate,
-                modifier = Modifier.width(66.dp).fillMaxHeight().testTag("mf_wheel"),
+                palette = palette,
+                modifier = Modifier.width(60.dp).fillMaxHeight().testTag("mf_wheel"),
             )
             MouseButtonArea(
-                label = str(context, R.string.mf_right),
                 mask = MouseEventSender.RIGHT,
+                allowDrag = false,
                 sender = sender,
+                sensitivity = touchSensitivity,
                 vibrate = vibrate,
+                palette = palette,
                 modifier = Modifier.weight(1f).fillMaxHeight().testTag("mf_right_btn"),
             )
         }
@@ -237,33 +290,37 @@ fun MultiFunctionMouseView(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1.5f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
                 modifier = Modifier
-                    .width(46.dp)
+                    .width(24.dp)
                     .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 SideButton(
                     action = side1,
-                    label = sideActionLabel(context, side1),
                     sender = sender,
-                    modifier = Modifier.width(40.dp).height(40.dp),
+                    vibrate = vibrate,
+                    palette = palette,
+                    modifier = Modifier.fillMaxWidth().weight(1f).testTag("mf_side_1"),
                 )
                 SideButton(
                     action = side2,
-                    label = sideActionLabel(context, side2),
                     sender = sender,
-                    modifier = Modifier.width(40.dp).height(40.dp),
+                    vibrate = vibrate,
+                    palette = palette,
+                    modifier = Modifier.fillMaxWidth().weight(1f).testTag("mf_side_2"),
                 )
             }
             TouchpadSurface(
                 sender = sender,
                 sensitivity = touchSensitivity,
                 vibrate = vibrate,
+                surfaceColor = palette.surface,
+                borderColor = palette.keyBorder,
+                labelColor = palette.surfaceLabel,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
@@ -351,14 +408,14 @@ private fun SideMappingRow(
 }
 
 private fun sideActionLabel(context: Context, action: SideButtonAction): String = when (action) {
-    SideButtonAction.BACK -> str(context, R.string.mf_back)
-    SideButtonAction.FORWARD -> str(context, R.string.mf_forward)
+    SideButtonAction.LEFT -> str(context, R.string.mf_left)
+    SideButtonAction.RIGHT -> str(context, R.string.mf_right)
     SideButtonAction.NONE -> str(context, R.string.mf_none)
 }
 
 private fun sideActionMask(action: SideButtonAction): Int? = when (action) {
-    SideButtonAction.BACK -> MouseEventSender.BACK
-    SideButtonAction.FORWARD -> MouseEventSender.FORWARD
+    SideButtonAction.LEFT -> MouseEventSender.LEFT
+    SideButtonAction.RIGHT -> MouseEventSender.RIGHT
     SideButtonAction.NONE -> null
 }
 
@@ -397,23 +454,26 @@ private fun CompactPill(
 @Composable
 private fun SideButton(
     action: SideButtonAction,
-    label: String,
     sender: MouseEventSender,
+    vibrate: (Long) -> Unit,
+    palette: MouseUiPalette,
     modifier: Modifier = Modifier,
 ) {
     val mask = sideActionMask(action)
     var pressed by remember { mutableStateOf(false) }
+    val currentVibrate by rememberUpdatedState(vibrate)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (pressed) Color(0xFF3B5C9C) else Color(0xFF2A2931))
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (pressed) palette.sideKeyPressed else palette.sideKey)
+            .border(1.dp, palette.keyBorder, RoundedCornerShape(12.dp))
             .pointerInput(mask, sender) {
                 detectTapGestures(
                     onPress = {
                         if (mask != null) {
                             pressed = true
                             sender.setButton(mask, true)
+                            currentVibrate(12)
                             try {
                                 tryAwaitRelease()
                             } finally {
@@ -424,81 +484,114 @@ private fun SideButton(
                     },
                 )
             },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = if (mask == null) Color.White.copy(alpha = 0.35f) else Color.White,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-        )
-    }
+    ) {}
 }
 
+/**
+ * Large mouse button that also works as a flat touch area: sliding sends relative movement,
+ * a tap clicks the button, and (left only) holding still starts a left-button drag.
+ */
 @Composable
 private fun MouseButtonArea(
-    label: String,
     mask: Int,
+    allowDrag: Boolean,
     sender: MouseEventSender,
+    sensitivity: Float,
     vibrate: (Long) -> Unit,
+    palette: MouseUiPalette,
     modifier: Modifier = Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val currentVibrate by rememberUpdatedState(vibrate)
+    val currentSensitivity by rememberUpdatedState(sensitivity)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (pressed) Color(0xFF34405A) else Color(0xFF232229))
-            .border(1.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-            .pointerInput(mask, sender) {
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (pressed) palette.keyPressed else palette.key)
+            .border(1.5.dp, palette.keyBorder, RoundedCornerShape(20.dp))
+            .pointerInput(mask, allowDrag, sender) {
+                val tapSlop = 10.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    val downPosition = down.position
+                    var lastPosition = down.position
+                    var moved = false
+                    var dragging = false
+                    var residualX = 0f
+                    var residualY = 0f
+                    var timeout = if (allowDrag) LONG_PRESS_MS else 1_000_000L
+                    var timedOut = false
+                    var upChange: PointerInputChange? = null
                     pressed = true
-                    sender.setButton(mask, true)
                     currentVibrate(12)
                     try {
                         while (true) {
-                            val event = withTimeoutOrNull(100L) { awaitPointerEvent() } ?: continue
+                            val event = withTimeoutOrNull(timeout) { awaitPointerEvent() }
+                            if (event == null) {
+                                if (!timedOut && allowDrag && !moved && !dragging) {
+                                    timedOut = true
+                                    dragging = true
+                                    sender.setButton(MouseEventSender.LEFT, true)
+                                    currentVibrate(20)
+                                }
+                                timeout = 1_000_000L
+                                continue
+                            }
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
+                            if (!change.pressed) {
+                                upChange = change
+                                break
+                            }
+                            val delta = change.position - lastPosition
+                            lastPosition = change.position
+                            if (!moved && (change.position - downPosition).getDistance() > tapSlop) {
+                                moved = true
+                                if (!dragging) timeout = 1_000_000L
+                            }
+                            if (dragging || moved) {
+                                val dx = delta.x * currentSensitivity + residualX
+                                val dy = delta.y * currentSensitivity + residualY
+                                val ix = dx.roundToInt()
+                                val iy = dy.roundToInt()
+                                residualX = dx - ix
+                                residualY = dy - iy
+                                if (ix != 0 || iy != 0) sender.move(ix, iy)
+                            }
                             change.consume()
                         }
                     } finally {
-                        sender.setButton(mask, false)
+                        if (dragging) {
+                            sender.setButton(MouseEventSender.LEFT, false)
+                        } else if (upChange != null && upChange.changedToUp() && !moved) {
+                            sender.click(mask)
+                        }
                         pressed = false
                     }
                 }
             },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = Color.White.copy(alpha = 0.7f),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-        )
-    }
+    ) {}
 }
 
 @Composable
 private fun WheelButton(
     sender: MouseEventSender,
     vibrate: (Long) -> Unit,
+    palette: MouseUiPalette,
     modifier: Modifier = Modifier,
 ) {
     var pressed by remember { mutableStateOf(false) }
     val currentVibrate by rememberUpdatedState(vibrate)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (pressed) Color(0xFF32435F) else Color(0xFF22252C))
-            .border(1.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (pressed) palette.keyPressed else palette.key)
+            .border(1.5.dp, palette.keyBorder, RoundedCornerShape(20.dp))
             .pointerInput(sender) {
                 val scrollStep = 14.dp.toPx()
                 val slop = 8.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
                     var last = down.position
                     var total = 0f
                     var mode = 0 // 0 = pending, 1 = scroll, 2 = middle button held
@@ -510,7 +603,6 @@ private fun WheelButton(
                             if (event == null) {
                                 if (mode == 0) {
                                     mode = 2
-                                    pressed = true
                                     sender.setButton(MouseEventSender.MIDDLE, true)
                                     currentVibrate(25)
                                 }
@@ -551,17 +643,7 @@ private fun WheelButton(
                     }
                 }
             },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            androidx.compose.ui.res.stringResource(R.string.mf_wheel),
-            color = Color.White.copy(alpha = 0.7f),
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            textAlign = TextAlign.Center,
-        )
-    }
+    ) {}
 }
 
 /**
@@ -577,14 +659,17 @@ internal fun TouchpadSurface(
     vibrate: (Long) -> Unit,
     modifier: Modifier = Modifier,
     label: String = androidx.compose.ui.res.stringResource(R.string.mf_touch),
+    surfaceColor: Color = Color(0xFF1E1E1E),
+    borderColor: Color = Color.White.copy(alpha = 0.15f),
+    labelColor: Color = Color.White.copy(alpha = 0.45f),
 ) {
     val currentSensitivity by rememberUpdatedState(sensitivity)
     val currentVibrate by rememberUpdatedState(vibrate)
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF1E1E1E))
-            .border(1.5.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(20.dp))
+            .background(surfaceColor)
+            .border(1.5.dp, borderColor, RoundedCornerShape(20.dp))
             .pointerInput(sender) {
                 val tapSlop = 12.dp.toPx()
                 val scrollStep = 18.dp.toPx()
@@ -596,6 +681,7 @@ internal fun TouchpadSurface(
                     var lastSingle = firstDown.position
                     var residualX = 0f
                     var residualY = 0f
+                    var lastMoveSendAt = 0L
                     var singleMoved = false
                     var singleDragging = false
                     var longPressFired = false
@@ -610,7 +696,14 @@ internal fun TouchpadSurface(
                     var finished = false
                     try {
                         while (!finished) {
-                            val event = withTimeoutOrNull(40L) { awaitPointerEvent() }
+                            val waitingForLongPress = !gestureHadMulti && !longPressFired &&
+                                !singleMoved && singleId != null && !singleDragging
+                            val waitMs = if (waitingForLongPress) {
+                                (LONG_PRESS_MS - (SystemClock.uptimeMillis() - gestureStartAt)).coerceAtLeast(1L)
+                            } else {
+                                1_000_000L
+                            }
+                            val event = withTimeoutOrNull(waitMs) { awaitPointerEvent() }
                             if (event == null) {
                                 if (!gestureHadMulti && !longPressFired && singleId != null && !singleMoved) {
                                     val now = SystemClock.uptimeMillis()
@@ -643,6 +736,8 @@ internal fun TouchpadSurface(
                                 }
                                 singleId = null
                                 singleMoved = false
+                                residualX = 0f
+                                residualY = 0f
                                 val average = Offset(
                                     pressed.sumOf { it.position.x.toDouble() }.toFloat() / downCount,
                                     pressed.sumOf { it.position.y.toDouble() }.toFloat() / downCount,
@@ -686,6 +781,7 @@ internal fun TouchpadSurface(
                                         lastSingle = pointer.position
                                         residualX = 0f
                                         residualY = 0f
+                                        lastMoveSendAt = 0L
                                         singleMoved = false
                                         singleDragging = false
                                         longPressFired = false
@@ -701,13 +797,19 @@ internal fun TouchpadSurface(
                                         }
                                         val allowMove = singleDragging || (singleMoved && !longPressFired)
                                         if (allowMove) {
-                                            val dx = delta.x * currentSensitivity + residualX
-                                            val dy = delta.y * currentSensitivity + residualY
-                                            val ix = dx.roundToInt()
-                                            val iy = dy.roundToInt()
-                                            residualX = dx - ix
-                                            residualY = dy - iy
-                                            if (ix != 0 || iy != 0) sender.move(ix, iy)
+                                            residualX += delta.x * currentSensitivity
+                                            residualY += delta.y * currentSensitivity
+                                            val now = SystemClock.uptimeMillis()
+                                            if (now - lastMoveSendAt >= TouchpadGesturePolicy.MOVE_REPORT_INTERVAL_MILLIS) {
+                                                val ix = residualX.roundToInt()
+                                                val iy = residualY.roundToInt()
+                                                if (ix != 0 || iy != 0) {
+                                                    sender.move(ix, iy)
+                                                    residualX -= ix
+                                                    residualY -= iy
+                                                }
+                                                lastMoveSendAt = now
+                                            }
                                         }
                                     }
                                 }
@@ -715,6 +817,13 @@ internal fun TouchpadSurface(
 
                             event.changes.forEach { change ->
                                 if (!finished && change.changedToUp()) {
+                                    if (change.id == singleId && (residualX != 0f || residualY != 0f)) {
+                                        val ix = residualX.roundToInt()
+                                        val iy = residualY.roundToInt()
+                                        if (ix != 0 || iy != 0) sender.move(ix, iy)
+                                        residualX = 0f
+                                        residualY = 0f
+                                    }
                                     val info = downInfo.remove(change.id)
                                     val remainingPressed = event.changes.count { it.pressed }
                                     if (remainingPressed == 0) {
@@ -748,11 +857,12 @@ internal fun TouchpadSurface(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            label,
-            color = Color.White.copy(alpha = 0.45f),
+            text = label,
+            color = labelColor,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 2,
+            letterSpacing = 4.sp,
+            maxLines = 1,
             textAlign = TextAlign.Center,
         )
     }

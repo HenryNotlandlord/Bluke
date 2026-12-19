@@ -63,6 +63,9 @@ import dev.arnv.bluke.keyboard.keyboardSchemeFromId
 import dev.arnv.bluke.keyboard.KeyboardStyle
 import dev.arnv.bluke.keyboard.keyboardLabelHostOs
 import dev.arnv.bluke.keyboard.keyboardSourceStyle
+import dev.arnv.bluke.keyboard.CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE
+import dev.arnv.bluke.keyboard.KEYBOARD_HINT_MODE_PREFERENCE
+import dev.arnv.bluke.keyboard.KeyboardShortcuts
 import dev.arnv.bluke.HelpActivity
 import dev.arnv.bluke.QuickCycleActivity
 import dev.arnv.bluke.SoundPacksActivity
@@ -136,6 +139,9 @@ fun HomeScreen(
     } else {
         KeyboardLayouts.MOD_LCTRL
     }
+    var shortcutHintMode by remember {
+        mutableStateOf(sharedPrefs.getBoolean(KEYBOARD_HINT_MODE_PREFERENCE, false))
+    }
     var isKeyboardActive by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(isKeyboardActive) {
         // The Bluetooth manager owns the translator; clear held keys when the keyboard closes.
@@ -190,6 +196,7 @@ fun HomeScreen(
                 )
                 targetHostOs = TargetHostOs.fromId(sharedPrefs.getString(TARGET_HOST_OS_PREFERENCE, null))
                 keyboardScheme = keyboardSchemeFromId(sharedPrefs.getString(KEYBOARD_SCHEME_PREFERENCE, null))
+                shortcutHintMode = sharedPrefs.getBoolean(KEYBOARD_HINT_MODE_PREFERENCE, false)
                 selectedGeometry = KeyboardGeometry.fromPreference(
                     sharedPrefs.getString(KEYBOARD_GEOMETRY_PREFERENCE, null)
                 )
@@ -232,6 +239,20 @@ fun HomeScreen(
     
     // Active pressed keys set for visually pressing keycaps
     val activePressedKeys = remember { mutableStateListOf<Int>() }
+    // Active modifier keys decide which keycap shortcut hints show while hint mode is on.
+    val heldModifierKeys = activePressedKeys.filter {
+        it in KeyboardLayouts.MOD_LCTRL..KeyboardLayouts.MOD_RWIN
+    }
+    val shortcutHints = if (shortcutHintMode && heldModifierKeys.isNotEmpty()) {
+        KeyboardShortcuts.hintMap(
+            keyboardScheme = keyboardScheme,
+            targetHostOs = targetHostOs,
+            heldModifierKeys = heldModifierKeys,
+            autoTranslate = sharedPrefs.getBoolean(CROSS_PLATFORM_SHORTCUT_TRANSLATION_PREFERENCE, true),
+        )
+    } else {
+        emptyMap()
+    }
     var isFnActive by remember { mutableStateOf(false) }
     var activeConsumerKey by remember { mutableStateOf<Int?>(null) }
     val fnConsumedKeys = remember { mutableSetOf<Int>() }
@@ -1177,7 +1198,36 @@ fun HomeScreen(
                                     )
                                 }
 
-                                // 5. Mute Speaker Button (Squarish, height 28dp, radius 6dp)
+                                // 5. Shortcut hint mode toggle (lightbulb, small and compact)
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(
+                                            if (shortcutHintMode) Color(0xFFFFC857).copy(alpha = 0.32f)
+                                            else Color.White.copy(alpha = 0.15f)
+                                        )
+                                        .clickable {
+                                            shortcutHintMode = !shortcutHintMode
+                                            sharedPrefs.edit {
+                                                putBoolean(KEYBOARD_HINT_MODE_PREFERENCE, shortcutHintMode)
+                                            }
+                                            if (isHapticsEnabled) {
+                                                view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                                            }
+                                        }
+                                        .testTag("keyboard_hint_mode_toggle"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Lightbulb,
+                                        contentDescription = resourceContext.getString(R.string.ui_shortcut_hint_mode),
+                                        tint = if (shortcutHintMode) Color(0xFFFFD54F) else Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+
+                                // 6. Mute Speaker Button (Squarish, height 28dp, radius 6dp)
                                 Box(
                                     modifier = Modifier
                                         .size(28.dp)
@@ -1222,6 +1272,7 @@ fun HomeScreen(
                                     isFnActive = isFnActive,
                                     keySensitivity = keySensitivity,
                                     hostOs = keyboardLegendHostOs,
+                                    shortcutHints = shortcutHints,
                                     modifier = Modifier.fillMaxSize(),
                                     onKeyPressChange = { code, press -> handleLocalKeyPress(code, press) }
                                 )
@@ -1238,6 +1289,7 @@ fun HomeScreen(
                                     isFnActive = isFnActive,
                                     keySensitivity = keySensitivity,
                                     hostOs = keyboardLegendHostOs,
+                                    shortcutHints = shortcutHints,
                                     onKeyPressChange = { code, press -> handleLocalKeyPress(code, press) }
                                 )
                             }

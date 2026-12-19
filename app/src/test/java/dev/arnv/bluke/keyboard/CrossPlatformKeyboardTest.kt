@@ -221,7 +221,7 @@ class CrossPlatformKeyboardTest {
             pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_COMMA),
         )
         assertEquals(
-            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_E),
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_N),
             pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_N),
         )
         assertEquals(
@@ -261,6 +261,271 @@ class CrossPlatformKeyboardTest {
         assertEquals(
             setOf(KeyboardLayouts.KEY_END),
             pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_RIGHT),
+        )
+        assertNoStuckKeys()
+    }
+
+    private fun modifiersWhileHolding(vararg physical: Int): Set<Int> {
+        events.clear()
+        physical.forEach { translator.onKey(it, true) }
+        val held = mutableSetOf<Int>()
+        events.forEach { (code, press) -> if (press) held += code else held -= code }
+        physical.reversed().forEach { translator.onKey(it, false) }
+        return held
+    }
+
+    @Test
+    fun windowsLinuxAndroidKeepNativeInputMethodShortcuts() {
+        for (host in listOf(TargetHostOs.WINDOWS, TargetHostOs.LINUX, TargetHostOs.ANDROID)) {
+            translator.configure(KeyboardStyle.PC, host, autoTranslate = true)
+            assertEquals(
+                setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_SPACE),
+                pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_SPACE),
+            )
+            assertEquals(
+                setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+                modifiersWhileHolding(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+            )
+            assertEquals(
+                setOf(KeyboardLayouts.MOD_LALT, KeyboardLayouts.MOD_LSHIFT),
+                modifiersWhileHolding(KeyboardLayouts.MOD_LALT, KeyboardLayouts.MOD_LSHIFT),
+            )
+            assertNoStuckKeys()
+        }
+    }
+
+    @Test
+    fun appleHostMapsWinSpaceToControlSpaceAndKeepsSpotlightOnCommandSpace() {
+        translator.configure(KeyboardStyle.PC, TargetHostOs.MACOS, autoTranslate = true)
+        // Win+Space is input source switch: Control+Space, never Command+Space.
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_SPACE),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_SPACE),
+        )
+        // Ctrl+Shift acts as the backup input method switch on the Apple host.
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+            modifiersWhileHolding(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+        )
+        assertNoStuckKeys()
+
+        translator.configure(KeyboardStyle.APPLE, TargetHostOs.MACOS, autoTranslate = true)
+        // Native Apple semantics stay: Control+Space switches input, Command+Space is Spotlight.
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_SPACE),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_SPACE),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_SPACE),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_SPACE),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+            modifiersWhileHolding(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+        )
+        assertNoStuckKeys()
+    }
+
+    @Test
+    fun appleKeyboardMapsControlSpaceAndControlShiftBackToPcInputMethodShortcuts() {
+        translator.configure(KeyboardStyle.APPLE, TargetHostOs.WINDOWS, autoTranslate = true)
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_SPACE),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_SPACE),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+            modifiersWhileHolding(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+        )
+        assertNoStuckKeys()
+    }
+
+    @Test
+    fun wordMovementAndBrowserShortcutsMapBothWays() {
+        translator.configure(KeyboardStyle.PC, TargetHostOs.IPADOS, autoTranslate = true)
+        // Word movement is Option+Left/Right on Apple, separate from Home/End.
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_LEFT),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_LEFT),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_RIGHT),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_RIGHT),
+        )
+        // Browser back/forward is Command+[ / ].
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_LBRACKET),
+            pressedDuring(KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_LEFT),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_RBRACKET),
+            pressedDuring(KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_RIGHT),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_L),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_L),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_D),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_D),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_F),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_F),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_T),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_T),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_N),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_N),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_W),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_W),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_TAB),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_TAB),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_P),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_P),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_U),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_U),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_EQUAL),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_EQUAL),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_MINUS),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_MINUS),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_0),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_0),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_F),
+            pressedDuring(KeyboardLayouts.KEY_F11),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_I),
+            pressedDuring(KeyboardLayouts.KEY_F12),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_UP),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_HOME),
+        )
+        assertNoStuckKeys()
+
+        translator.configure(KeyboardStyle.APPLE, TargetHostOs.WINDOWS, autoTranslate = true)
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_LEFT),
+            pressedDuring(KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_LEFT),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.KEY_HOME),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_LEFT),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_LEFT),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_LBRACKET),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_RIGHT),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_RBRACKET),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_L),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_L),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_D),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_D),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_F),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_F),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_R),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_R),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_F5),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_R),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_T),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_T),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_N),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_N),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_W),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_W),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_TAB),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_TAB),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_TAB),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.KEY_TAB),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_P),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_P),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_U),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_U),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_EQUAL),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_EQUAL),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_MINUS),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_MINUS),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_0),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_0),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.KEY_F11),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_F),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.KEY_F12),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_I),
+        )
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_HOME),
+            pressedDuring(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_UP),
+        )
+        assertNoStuckKeys()
+    }
+
+    @Test
+    fun autoTranslateOffKeepsCtrlShiftAsBaseModifierMapping() {
+        translator.configure(KeyboardStyle.PC, TargetHostOs.MACOS, autoTranslate = false)
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LSHIFT),
+            modifiersWhileHolding(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LSHIFT),
+        )
+        // Extended combos stay off: Ctrl+Left is not remapped to Option+Left.
+        assertEquals(
+            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_LEFT),
+            pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_LEFT),
         )
         assertNoStuckKeys()
     }

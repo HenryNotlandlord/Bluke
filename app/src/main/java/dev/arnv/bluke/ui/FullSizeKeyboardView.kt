@@ -63,6 +63,7 @@ fun FullSizeKeyboardView(
     isFnActive: Boolean = false,
     keySensitivity: Float = 6f,
     hostOs: TargetHostOs? = null,
+    shortcutHints: Map<Int, String> = emptyMap(),
     modifier: Modifier = Modifier,
     onKeyPressChange: (Int, Boolean) -> Unit,
 ) {
@@ -288,6 +289,7 @@ fun FullSizeKeyboardView(
                                     y = baseUnitWidth * key.y,
                                 ),
                                 glowColor = glowColor,
+                                shortcutHint = shortcutHints[key.keyCode],
                             )
                         }
                     }

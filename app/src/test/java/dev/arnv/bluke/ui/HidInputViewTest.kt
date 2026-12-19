@@ -15,8 +15,8 @@ import org.robolectric.annotation.Config
 /**
  * Drives the real InputConnection the way soft keyboards do.
  *
- * The earlier text-field design replayed text when the IME rewrote or re-committed a word; these
- * pin down that each committed character reaches the host exactly once.
+ * Pinyin composing is streamed live over HID with diffs, deletes go out as Backspace, and a
+ * Chinese commit confirms the host input method with Space instead of sending Han characters.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -26,6 +26,7 @@ class HidInputViewTest {
     private val composing = mutableListOf<String>()
     private var keystrokes = 0
     private var pastes = 0
+    private var hints = 0
 
     private val connection: InputConnection
     private val editorInfo = EditorInfo()
@@ -37,6 +38,8 @@ class HidInputViewTest {
             unicodeMode = { UnicodeEntry.UnicodeEntryMode.OFF },
             modifiers = ModifierLatch(),
             emit = { sent += it },
+            nonAsciiToPinyin = { text -> if (text == "大家好") "da'jia'hao" else "" },
+            onFallbackHint = { hints++ },
         )
         val view = HidInputView(
             context,
@@ -78,32 +81,40 @@ class HidInputViewTest {
     }
 
     @Test
-    fun composingTextIsHeldUntilCommittedThenSentOnce() {
-        connection.setComposingText("he", 1)
-        connection.setComposingText("hel", 1)
-        assertEquals(emptyList<Int>(), taps())
-        assertEquals("hel", composing.last())
+    fun composingPinyinStreamsLiveAndSelectedChineseCandidateSendsSpace() {
+        connection.setComposingText("da'jia'hao", 1)
+        assertEquals(keys("dajiahao"), taps())
+        assertEquals("da'jia'hao", composing.last())
 
-        // The IME replaces its composing word with the final one.
-        connection.commitText("help", 1)
-        connection.finishComposingText()
-        assertEquals(keys("help"), taps())
+        // A shorter composing string deletes the removed suffix on the host.
+        connection.setComposingText("da'jia'ha", 1)
+        assertEquals(keys("dajiahao") + KeyboardLayouts.KEY_BACKSPACE, taps())
+
+        connection.setComposingText("da'jia'hao", 1)
+        connection.commitText("大家好", 1)
+        assertEquals(
+            keys("dajiahao") + KeyboardLayouts.KEY_BACKSPACE + KeyboardLayouts.KEY_O +
+                KeyboardLayouts.KEY_SPACE,
+            taps(),
+        )
         assertEquals("", composing.last())
     }
 
     @Test
-    fun finishingAComposingWordSendsItOnce() {
+    fun finishingAComposingWordDoesNotDuplicateLetters() {
         connection.setComposingText("hi", 1)
         connection.finishComposingText()
         connection.finishComposingText()
         assertEquals(keys("hi"), taps())
+        assertEquals("", composing.last())
     }
 
     @Test
-    fun deletingInsideAComposingWordStaysLocal() {
+    fun deletingInsideComposingPinyinSendsBackspaceToHost() {
         connection.setComposingText("hel", 1)
         connection.deleteSurroundingText(1, 0)
-        assertEquals(emptyList<Int>(), taps())
+        assertEquals(keys("hel") + KeyboardLayouts.KEY_BACKSPACE, taps())
+        assertEquals("he", composing.last())
     }
 
     @Test
@@ -115,6 +126,15 @@ class HidInputViewTest {
     }
 
     @Test
+    fun keyEventDeleteRemovesComposingPinyin() {
+        connection.setComposingText("hi", 1)
+        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+        connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+        assertEquals(keys("hi") + KeyboardLayouts.KEY_BACKSPACE, taps())
+        assertEquals("h", composing.last())
+    }
+
+    @Test
     fun keyEventsFireOnPressOnly() {
         connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
         connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
@@ -123,7 +143,7 @@ class HidInputViewTest {
     }
 
     @Test
-    fun keyEventFlushesComposingTextFirst() {
+    fun keyEventEndsComposingWithoutRepeatingLetters() {
         connection.setComposingText("ab", 1)
         connection.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
         assertEquals(keys("ab") + KeyboardLayouts.KEY_ENTER, taps())
@@ -133,5 +153,21 @@ class HidInputViewTest {
     fun editorActionSendsEnter() {
         connection.performEditorAction(EditorInfo.IME_ACTION_DONE)
         assertEquals(listOf(KeyboardLayouts.KEY_ENTER), taps())
+    }
+
+    @Test
+    fun directChineseCommitUsesLocalPinyinThenSpace() {
+        connection.commitText("大家好", 1)
+        assertEquals(keys("dajiahao") + KeyboardLayouts.KEY_SPACE, taps())
+    }
+
+    @Test
+    fun unsupportedDirectNonAsciiCommitShowsOneHint() {
+        connection.commitText("😀", 1)
+        connection.commitText("😀", 1)
+        assertEquals(1, hints)
+        assertEquals(emptyList<Int>(), taps())
+        connection.commitText("a", 1)
+        assertEquals(listOf(KeyboardLayouts.KEY_A), taps())
     }
 }

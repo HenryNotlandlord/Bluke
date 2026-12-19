@@ -668,7 +668,7 @@
     <string name="mf_left">左键</string>
     <string name="mf_right">右键</string>
     <string name="mf_wheel">滚轮 / 中键</string>
-    <string name="mf_touch">TOUCH 触控板</string>
+    <string name="mf_touch">TOUCH</string>
     <string name="ui_host_keyboard_layout">主机键盘布局</string>
     <string name="ui_unicode_entry_fallback">Unicode 输入备用方式</string>
     <string name="ui_extra_keys">附加按键</string>
@@ -701,7 +701,7 @@
     <string name="phone_paste_host_btn">粘贴到主机</string>
     <string name="phone_keyboard_help">说明</string>
     <string name="phone_keyboard_help_title">手机键盘说明</string>
-    <string name="phone_keyboard_help_text">使用手机自带系统输入法：九宫格/26 键、中文候选、标点和特殊符号全部由手机输入法处理。\nASCII 文本逐字符通过跨平台翻译器发送 HID 键。\n中文等非 ASCII 文本走轻量文本桥并发送主机粘贴快捷键，需先在主机浏览器打开文本桥地址。\n点按触控板不会收起系统软键盘，只有系统软键盘自带的收起箭头才会收起。</string>
+    <string name="phone_keyboard_help_text">使用手机自带系统输入法：九宫格/26 键、中文候选、标点和特殊符号全部由手机输入法处理。\n拼音组合字母通过纯蓝牙 HID 直接发送，不需要网页、文本桥或剪贴板。选中中文候选后发送 Space 或 Enter，让主机自己的输入法提交候选词。\n语音输入同样走纯 HID：英文直接发送，中文在手机本地转拼音后发送，再自动发送 Space 或 Enter 确认。\n点按触控板不会收起系统软键盘，只有系统软键盘自带的收起箭头才会收起。</string>
     <string name="phone_layout_qwerty">26 键</string>
     <string name="phone_layout_t9">九宫格</string>
     <string name="phone_mode_typing">输入-打字</string>
@@ -730,11 +730,23 @@
     <string name="phone_paste_sent">已发送粘贴快捷键</string>
     <string name="ui_keyboard_scheme">键盘系统方案</string>
     <string name="ui_keyboard_scheme_explanation">修饰键标签所跟随的系统方案。快捷键翻译仍使用目标主机系统。</string>
+    <string name="ui_shortcut_hint_mode">提示模式</string>
+    <string name="ui_shortcut_overview">快捷键一览</string>
+    <string name="ui_shortcut_overview_subtitle">查看当前键盘方案与目标主机下的快捷键</string>
+    <string name="ui_shortcut_overview_summary">键盘方案：%1$s · 目标主机：%2$s</string>
+    <string name="ui_not_selected_short">未选择</string>
+    <string name="shortcut_cat_text_editing">文本编辑</string>
+    <string name="shortcut_cat_navigation">导航 / 编辑键</string>
+    <string name="shortcut_cat_window_system">窗口 / 系统</string>
+    <string name="shortcut_cat_browser">浏览器</string>
+    <string name="shortcut_cat_screenshot">截图</string>
+    <string name="shortcut_cat_input_method">输入法切换</string>
     <string name="phone_send_clipboard_btn">发送剪贴板/粘贴到主机</string>
     <string name="phone_text_needs_bridge">中文需连接轻量文本桥或使用主机输入法</string>
     <string name="phone_text_bridge_status">文本桥：%1$s（%2$s）</string>
     <string name="phone_text_bridge_connected">已连接</string>
     <string name="phone_text_bridge_not_connected">未连接，请在主机浏览器打开</string>
     <string name="phone_input_hint">点按此处输入（使用系统输入法）</string>
+    <string name="phone_pinyin_fallback_hint">建议手机输入法使用拼音/英文直出模式</string>
     <string name="phone_clipboard_hid_typed">已通过 HID 输入 ASCII 文本</string>
 </resources>

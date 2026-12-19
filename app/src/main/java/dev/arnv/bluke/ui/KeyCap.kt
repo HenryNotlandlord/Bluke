@@ -8,9 +8,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -30,7 +34,8 @@ fun KeyCap(
     isSelected: Boolean = false,
     baseUnitWidth: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,
-    glowColor: Color? = null
+    glowColor: Color? = null,
+    shortcutHint: String? = null,
 ) {
     val keyBorderColor = keyBgColor.darker()
     
@@ -103,15 +108,60 @@ fun KeyCap(
                 else -> 1f
             }
             val mainFontSize = (
-                (baseUnitWidth.value * 0.24f).coerceIn(3f, 13f) *
+                (baseUnitWidth.value * 0.31f).coerceIn(7f, 16f) *
                     legendScale * legendLengthScale
                 ).sp
             val shiftFontSize = (
-                (baseUnitWidth.value * 0.17f).coerceIn(2.5f, 9f) *
+                (baseUnitWidth.value * 0.19f).coerceIn(3.5f, 10.5f) *
                     legendScale * shiftedLengthScale
                 ).sp
 
-            if (shiftedLegend.isNotEmpty()) {
+            if (shortcutHint != null) {
+                // Hint mode: compact legend plus a small function label that shrinks to fit the key.
+                val hintFontSize = (
+                    (width.value / shortcutHint.length.coerceAtLeast(1)) * 0.46f
+                    ).coerceIn(3.2f, 8.5f)
+                val hintColor = if (keyBgColor.luminance() < 0.5f) Color(0xFFFFD28A) else Color(0xFF8A3A08)
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = legend,
+                        fontSize = mainFontSize,
+                        lineHeight = mainFontSize * 1.05f,
+                        color = legendColor,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.SansSerif,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    )
+                    Spacer(Modifier.height((baseUnitWidth.value * 0.03f).coerceIn(0.5f, 1.5f).dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(hintColor.copy(alpha = 0.18f))
+                            .padding(horizontal = 1.5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = shortcutHint,
+                            fontSize = hintFontSize.sp,
+                            lineHeight = (hintFontSize * 1.08f).sp,
+                            color = hintColor,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.SansSerif,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip,
+                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                        )
+                    }
+                }
+            } else if (shiftedLegend.isNotEmpty()) {
                 // Stack legends inside a column so the secondary text sits exactly slightly above the primary with perfect alignment
                 Column(
                     modifier = Modifier

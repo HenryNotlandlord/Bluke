@@ -9,87 +9,90 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TouchpadTapDragGestureTest {
-    @Test fun singleClickWaitsForMainDelay() = runTest {
+    @Test
+    fun shortTapClicksOnRelease() = runTest {
         val reports = mutableListOf<Byte>()
         val gesture = TouchpadTapDragGesture(this, reports::add, {})
-        gesture.queueClick(100, 20f, 20f)
-        advanceTimeBy(179)
+        gesture.down(100, 20f, 20f, 12f)
+        advanceTimeBy(100)
+        assertTrue(reports.isEmpty())
+        assertTrue(gesture.release())
+        assertEquals(listOf<Byte>(1, 0), reports)
+    }
+
+    @Test
+    fun movingFingerDoesNotClickOrPressLeft() = runTest {
+        val reports = mutableListOf<Byte>()
+        val gesture = TouchpadTapDragGesture(this, reports::add, {})
+        gesture.down(100, 20f, 20f, 12f)
+        assertFalse(gesture.move(35f, 20f))
+        advanceTimeBy(500) // Movement cancels the long press.
+        assertFalse(gesture.move(60f, 20f))
+        assertFalse(gesture.release())
+        assertTrue(reports.isEmpty())
+    }
+
+    @Test
+    fun holdingStillStartsDragAfterThresholdAndReleasesOnUp() = runTest {
+        val reports = mutableListOf<Byte>()
+        val gesture = TouchpadTapDragGesture(this, reports::add, {})
+        gesture.down(100, 20f, 20f, 12f)
+        advanceTimeBy(349)
+        runCurrent()
         assertTrue(reports.isEmpty())
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf<Byte>(1, 0), reports)
-    }
-
-    @Test fun tapHoldAndDragDoesNotSendAnInitialClickOrEarlyRelease() = runTest {
-        val reports = mutableListOf<Byte>()
-        val gesture = TouchpadTapDragGesture(this, reports::add, {})
-        gesture.queueClick(100, 20f, 20f)
-        advanceTimeBy(100)
-        gesture.down(200, 22f, 22f)
-        advanceTimeBy(1_000) // Holding the second touch must cancel the queued click.
-        assertTrue(reports.isEmpty())
-        assertTrue(gesture.move())
         assertEquals(listOf<Byte>(1), reports)
-        assertTrue(gesture.move())
+        assertTrue(gesture.move(24f, 24f))
+        assertTrue(gesture.move(80f, 60f))
         assertEquals(listOf<Byte>(1), reports)
         assertTrue(gesture.release())
         assertEquals(listOf<Byte>(1, 0), reports)
     }
 
-    @Test fun doubleTapWithoutMovementSendsTwoCompleteClicks() = runTest {
+    @Test
+    fun quickDoubleTapDoesNotEnterDrag() = runTest {
         val reports = mutableListOf<Byte>()
         val gesture = TouchpadTapDragGesture(this, reports::add, {})
-        gesture.queueClick(100, 20f, 20f)
+        gesture.down(100, 20f, 20f, 12f)
+        gesture.release()
         advanceTimeBy(100)
-        gesture.down(200, 20f, 20f)
+        gesture.down(200, 20f, 20f, 12f)
+        assertFalse(gesture.move(35f, 20f))
+        assertFalse(gesture.move(60f, 20f))
+        assertFalse(gesture.release())
+        assertEquals(listOf<Byte>(1, 0), reports)
+    }
+
+    @Test
+    fun quickDoubleTapWithoutMovementSendsTwoClicks() = runTest {
+        val reports = mutableListOf<Byte>()
+        val gesture = TouchpadTapDragGesture(this, reports::add, {})
+        gesture.down(100, 20f, 20f, 12f)
         assertTrue(gesture.release())
-        advanceTimeBy(1_000)
+        advanceTimeBy(100)
+        gesture.down(200, 20f, 20f, 12f)
+        assertTrue(gesture.release())
         assertEquals(listOf<Byte>(1, 0, 1, 0), reports)
     }
 
-    @Test fun landingAfterClickHasFiredDoesNotArmDrag() = runTest {
+    @Test
+    fun cancellationReleasesActiveDragAndDropsPendingLongPress() = runTest {
         val reports = mutableListOf<Byte>()
         val gesture = TouchpadTapDragGesture(this, reports::add, {})
-        gesture.queueClick(100, 20f, 20f)
-        advanceTimeBy(181)
-        gesture.down(281, 20f, 20f)
-        assertFalse(gesture.move())
+        gesture.down(100, 20f, 20f, 12f)
+        advanceTimeBy(350)
+        runCurrent()
+        assertEquals(listOf<Byte>(1), reports)
+        gesture.cancel()
+        gesture.cancel()
+        assertEquals(listOf<Byte>(1, 0), reports)
+        assertFalse(gesture.move(40f, 40f))
         assertFalse(gesture.release())
-        assertEquals(listOf<Byte>(1, 0), reports)
-    }
 
-    @Test fun distantSecondLandingDoesNotDragOrLoseFirstClick() = runTest {
-        val reports = mutableListOf<Byte>()
-        val gesture = TouchpadTapDragGesture(this, reports::add, {})
-        gesture.queueClick(100, 20f, 20f)
-        gesture.down(150, 200f, 200f)
-        assertFalse(gesture.move())
-        advanceTimeBy(1_000)
-        assertEquals(listOf<Byte>(1, 0), reports)
-    }
-
-    @Test fun cancellationDropsDeferredClickAndReleasesActiveDrag() = runTest {
-        val reports = mutableListOf<Byte>()
-        val gesture = TouchpadTapDragGesture(this, reports::add, {})
-        gesture.queueClick(100, 20f, 20f)
+        gesture.down(500, 20f, 20f, 12f)
         gesture.cancel()
         advanceTimeBy(1_000)
-        assertTrue(reports.isEmpty())
-        gesture.queueClick(1_100, 20f, 20f)
-        gesture.down(1_150, 20f, 20f)
-        assertTrue(gesture.move())
-        gesture.cancel()
-        gesture.cancel()
         assertEquals(listOf<Byte>(1, 0), reports)
-        assertFalse(gesture.release())
-    }
-
-    @Test fun movementWithoutFirstTapDoesNotPressMouseButton() = runTest {
-        val reports = mutableListOf<Byte>()
-        val gesture = TouchpadTapDragGesture(this, reports::add, {})
-        gesture.down(100, 20f, 20f)
-        assertFalse(gesture.move())
-        assertFalse(gesture.release())
-        assertTrue(reports.isEmpty())
     }
 }

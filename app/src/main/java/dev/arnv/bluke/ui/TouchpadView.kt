@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.Intent
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.compose.animation.*
@@ -600,7 +601,7 @@ internal fun MouseWheelStrip(
     }
 }
 
-private const val MOUSE_WHEEL_DIRECTION = 1
+private const val MOUSE_WHEEL_DIRECTION = -1
 private const val TRACKPAD_BUTTON_MODE_PREFERENCE = "trackpad_button_mode"
 
 @Composable
@@ -877,6 +878,7 @@ fun TouchGestureLayer(
 
     // Rate limiting to prevent Bluetooth L2CAP packet flooding
     var lastReportTime by remember { mutableLongStateOf(0L) }
+    var lastIndicatorUpdate by remember { mutableLongStateOf(0L) }
 
     // Visual pointer (touchpad thumb) tracking states
     var isTouchActive by remember { mutableStateOf(false) }
@@ -918,26 +920,62 @@ fun TouchGestureLayer(
                         if (showNumpadLed) {
                             isTouchActive = false
                             touchCount = 0
+                            if (activeTouchPoints.isNotEmpty()) activeTouchPoints = emptyList()
                             continue
                         }
 
                         // Determine active pointers
                         val pressedChanges = changes.filter { it.pressed }
                         val downCount = pressedChanges.size
+                        val eventNow = SystemClock.uptimeMillis()
                         touchCount = downCount
                         isTouchActive = downCount > 0
-                        activeTouchPoints = pressedChanges.map { it.position }
+                        // Indicator positions are UI-only: update at a low rate instead of every move event.
+                        if (downCount == 0) {
+                            if (activeTouchPoints.isNotEmpty()) activeTouchPoints = emptyList()
+                            lastIndicatorUpdate = 0L
+                        } else if (activeTouchPoints.size != downCount ||
+                            eventNow - lastIndicatorUpdate >= TouchpadGesturePolicy.TOUCH_INDICATOR_INTERVAL_MILLIS
+                        ) {
+                            activeTouchPoints = pressedChanges.map { it.position }
+                            lastIndicatorUpdate = eventNow
+                        }
                         if (downCount > maxPointersInTap) {
                             maxPointersInTap = downCount
                         }
 
-                        // 1. Process Down Events for Taps
+                        // 1. Process Down Events for Taps and physical button zones.
                         changes.forEach { change ->
                             if (change.pressed && !change.previousPressed) {
                                 pointerDownInfo[change.id] = change.uptimeMillis to change.position
-                                
                                 if (pointerDownInfo.size == 1) {
-                                    tapDrag.down(change.uptimeMillis, change.position.x, change.position.y)
+                                    val height = size.height
+                                    val width = size.width
+                                    val inButtonZone = buttonMode != TrackpadButtonMode.CLICKPAD &&
+                                        change.position.y > height * 0.82f
+                                    if (inButtonZone) {
+                                        triggerVibration(25)
+                                        val btnMask = when (buttonMode) {
+                                            TrackpadButtonMode.TWO_BUTTONS ->
+                                                if (change.position.x < width / 2f) 1 else 2
+                                            TrackpadButtonMode.THREE_BUTTONS -> when {
+                                                change.position.x < width * 0.35f -> 1
+                                                change.position.x < width * 0.65f -> 4
+                                                else -> 2
+                                            }
+                                            TrackpadButtonMode.CLICKPAD -> 1
+                                        }
+                                        activeMouseButton = btnMask.toByte()
+                                        btManager.sendMouseReport(btnMask.toByte(), 0, 0, 0)
+                                        mouseSoundPlayer?.playButton(buttonForMask(btnMask), true)
+                                    } else {
+                                        tapDrag.down(
+                                            change.uptimeMillis,
+                                            change.position.x,
+                                            change.position.y,
+                                            tapSlopPx,
+                                        )
+                                    }
                                 } else {
                                     tapDrag.cancel()
                                 }
@@ -956,20 +994,18 @@ fun TouchGestureLayer(
                                 lastPointX = pointer.position.x
                                 lastPointY = pointer.position.y
                             } else {
+                                val dragging = tapDrag.move(pointer.position.x, pointer.position.y)
                                 accumulatedX += (pointer.position.x - lastPointX) * sensitivity
                                 accumulatedY += (pointer.position.y - lastPointY) * sensitivity
 
-                                val now = System.currentTimeMillis()
-                                if (now - lastReportTime >= 10L) {
+                                val now = SystemClock.uptimeMillis()
+                                if (now - lastReportTime >= TouchpadGesturePolicy.MOVE_REPORT_INTERVAL_MILLIS) {
                                     val sendX = accumulatedX.roundToInt().coerceIn(-127, 127)
                                     val sendY = accumulatedY.roundToInt().coerceIn(-127, 127)
 
                                     if (sendX != 0 || sendY != 0) {
-                                        if (tapDrag.move()) {
-                                            btManager.sendMouseReport(1, sendX.toByte(), sendY.toByte(), 0)
-                                        } else {
-                                            btManager.sendMouseReport(activeMouseButton, sendX.toByte(), sendY.toByte(), 0)
-                                        }
+                                        val button = if (dragging) 1 else activeMouseButton.toInt()
+                                        btManager.sendMouseReport(button.toByte(), sendX.toByte(), sendY.toByte(), 0)
                                         accumulatedX -= sendX
                                         accumulatedY -= sendY
                                         lastReportTime = now
@@ -978,33 +1014,6 @@ fun TouchGestureLayer(
 
                                 lastPointX = pointer.position.x
                                 lastPointY = pointer.position.y
-                            }
-
-                            if (!pointer.previousPressed) {
-                                val touchYVal = pointer.position.y
-                                val touchXVal = pointer.position.x
-                                val height = size.height
-                                val width = size.width
-
-                                if (buttonMode != TrackpadButtonMode.CLICKPAD && touchYVal > height * 0.82f && !tapDrag.isArmed) {
-                                    triggerVibration(25)
-                                    val btnMask = when (buttonMode) {
-                                        TrackpadButtonMode.TWO_BUTTONS -> {
-                                            if (touchXVal < width / 2f) 1 else 2
-                                        }
-                                        TrackpadButtonMode.THREE_BUTTONS -> {
-                                            when {
-                                                touchXVal < width * 0.35f -> 1
-                                                touchXVal < width * 0.65f -> 4
-                                                else -> 2
-                                            }
-                                        }
-                                        TrackpadButtonMode.CLICKPAD -> 1
-                                    }
-                                    activeMouseButton = btnMask.toByte()
-                                    btManager.sendMouseReport(btnMask.toByte(), 0, 0, 0)
-                                    mouseSoundPlayer?.playButton(buttonForMask(btnMask), true)
-                                }
                             }
 
                         } else if (downCount == 2) {
@@ -1017,14 +1026,12 @@ fun TouchGestureLayer(
                                     lastTwoFingerY = currentYAverage
                                 } else {
                                     accumulatedScrollY += (currentYAverage - lastTwoFingerY) * 0.06f * scrollSensitivity
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastReportTime >= 10L) {
+                                    val now = SystemClock.uptimeMillis()
+                                    if (now - lastReportTime >= TouchpadGesturePolicy.MOVE_REPORT_INTERVAL_MILLIS) {
                                         val sendScroll = accumulatedScrollY.roundToInt().coerceIn(-127, 127)
                                         if (sendScroll != 0) {
                                             btManager.sendMouseReport(0, 0, 0, sendScroll.toByte())
-                                            repeat(kotlin.math.abs(sendScroll)) {
-                                                mouseSoundPlayer?.playWheel(up = sendScroll > 0)
-                                            }
+                                            mouseSoundPlayer?.playWheel(up = sendScroll > 0)
                                             accumulatedScrollY -= sendScroll
                                             lastReportTime = now
                                         }
@@ -1039,18 +1046,12 @@ fun TouchGestureLayer(
                             val sendX = accumulatedX.roundToInt().coerceIn(-127, 127)
                             val sendY = accumulatedY.roundToInt().coerceIn(-127, 127)
                             if (sendX != 0 || sendY != 0) {
-                                if (tapDrag.move()) {
-                                    btManager.sendMouseReport(1, sendX.toByte(), sendY.toByte(), 0)
-                                } else {
-                                    btManager.sendMouseReport(activeMouseButton, sendX.toByte(), sendY.toByte(), 0)
-                                }
+                                btManager.sendMouseReport(activeMouseButton, sendX.toByte(), sendY.toByte(), 0)
                             }
                             val sendScroll = accumulatedScrollY.roundToInt().coerceIn(-127, 127)
                             if (sendScroll != 0) {
                                 btManager.sendMouseReport(0, 0, 0, sendScroll.toByte())
-                                repeat(kotlin.math.abs(sendScroll)) {
-                                    mouseSoundPlayer?.playWheel(up = sendScroll > 0)
-                                }
+                                mouseSoundPlayer?.playWheel(up = sendScroll > 0)
                             }
                             accumulatedX = 0f
                             accumulatedY = 0f
@@ -1078,28 +1079,20 @@ fun TouchGestureLayer(
                                         val dy = change.position.y - downInfo.second.y
                                         val distanceSq = dx * dx + dy * dy
                                         
-                                        if (TouchpadGesturePolicy.isTap(
+                                        if (maxPointersInTap >= 2 && TouchpadGesturePolicy.isTap(
                                             durationMillis = duration,
                                             distanceSquaredPx = distanceSq,
                                             tapSlopPx = tapSlopPx,
                                         )) {
                                             if (downCount == 0) {
                                                 triggerVibration(20)
-                                                
-                                                val clickButton = if (maxPointersInTap >= 3) 4 else if (maxPointersInTap == 2) 2 else 1
-                                                
-                                                if (clickButton == 1) {
-                                                    // Match main: defer the click so tap-then-drag holds a
-                                                    // single press instead of starting with a double-click.
-                                                    tapDrag.queueClick(change.uptimeMillis, change.position.x, change.position.y)
-                                                } else {
-                                                    // Multi-finger click (Right/Middle click): send immediately
-                                                    btManager.sendMouseReport(clickButton.toByte(), 0, 0, 0)
-                                                    btManager.sendMouseReport(0, 0, 0, 0)
-                                                    val button = buttonForMask(clickButton)
-                                                    mouseSoundPlayer?.playButton(button, true)
-                                                    mouseSoundPlayer?.playButton(button, false)
-                                                }
+                                                // Multi-finger click (Right/Middle click): send immediately.
+                                                val clickButton = if (maxPointersInTap >= 3) 4 else 2
+                                                btManager.sendMouseReport(clickButton.toByte(), 0, 0, 0)
+                                                btManager.sendMouseReport(0, 0, 0, 0)
+                                                val button = buttonForMask(clickButton)
+                                                mouseSoundPlayer?.playButton(button, true)
+                                                mouseSoundPlayer?.playButton(button, false)
                                             }
                                         }
                                     }
@@ -1128,6 +1121,8 @@ fun TouchGestureLayer(
                     isTouchActive = false
                     touchCount = 0
                     activeTouchPoints = emptyList()
+                    lastIndicatorUpdate = 0L
+                    lastReportTime = 0L
                 }
             }
     ) {

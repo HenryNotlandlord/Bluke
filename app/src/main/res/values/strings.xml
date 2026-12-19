@@ -701,7 +701,7 @@
     <string name="phone_paste_host_btn">Paste to host</string>
     <string name="phone_keyboard_help">Help</string>
     <string name="phone_keyboard_help_title">Phone Keyboard Help</string>
-    <string name="phone_keyboard_help_text">Uses your phone\'s own system keyboard: 9-key or 26-key layouts, pinyin candidates, punctuation and symbols all come from the phone IME.\nASCII text is sent as HID keys through the cross-platform translator.\nChinese and other non-ASCII text uses the lightweight text bridge page and the host paste shortcut; open the text bridge address on the host browser first.\nThe touchpad does not hide the system keyboard; only the system keyboard\'s own hide arrow does that.</string>
+    <string name="phone_keyboard_help_text">Uses your phone\'s own system keyboard: 9-key or 26-key layouts, pinyin candidates, punctuation and symbols all come from the phone IME.\nPinyin letters are sent directly as pure Bluetooth HID keys with no webpage, text bridge or clipboard needed. Choosing a Chinese candidate sends Space or Enter so the host input method commits its own candidate.\nVoice input also uses pure HID: English goes out directly and Chinese is converted to pinyin on the phone, then confirmed with Space or Enter.\nThe touchpad does not hide the system keyboard; only the system keyboard\'s own hide arrow does that.</string>
     <string name="phone_layout_qwerty">26-key</string>
     <string name="phone_layout_t9">9-key</string>
     <string name="phone_mode_typing">Type</string>
@@ -730,11 +730,23 @@
     <string name="phone_paste_sent">Paste shortcut sent.</string>
     <string name="ui_keyboard_scheme">Keyboard system scheme</string>
     <string name="ui_keyboard_scheme_explanation">What the modifier key labels follow. Shortcut translation still uses the target host system.</string>
+    <string name="ui_shortcut_hint_mode">Shortcut hint mode</string>
+    <string name="ui_shortcut_overview">Shortcut overview</string>
+    <string name="ui_shortcut_overview_subtitle">View shortcuts for the current keyboard scheme and target host</string>
+    <string name="ui_shortcut_overview_summary">Keyboard scheme: %1$s · Target host: %2$s</string>
+    <string name="ui_not_selected_short">Not selected</string>
+    <string name="shortcut_cat_text_editing">Text editing</string>
+    <string name="shortcut_cat_navigation">Navigation / editing keys</string>
+    <string name="shortcut_cat_window_system">Window / system</string>
+    <string name="shortcut_cat_browser">Browser</string>
+    <string name="shortcut_cat_screenshot">Screenshots</string>
+    <string name="shortcut_cat_input_method">Input method switch</string>
     <string name="phone_send_clipboard_btn">Send clipboard / Paste to host</string>
     <string name="phone_text_needs_bridge">Chinese text needs the lightweight text bridge or a host input method.</string>
     <string name="phone_text_bridge_status">Text bridge: %1$s (%2$s)</string>
     <string name="phone_text_bridge_connected">connected</string>
     <string name="phone_text_bridge_not_connected">not connected - open this address in the host browser</string>
     <string name="phone_input_hint">Tap here to type with the system keyboard</string>
+    <string name="phone_pinyin_fallback_hint">For Chinese input, set your phone keyboard to pinyin or English direct mode.</string>
     <string name="phone_clipboard_hid_typed">ASCII text typed over HID.</string>
 </resources>

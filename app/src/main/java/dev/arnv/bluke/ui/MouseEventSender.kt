@@ -19,6 +19,9 @@ class MouseEventSender(
         const val BACK = 0x08
         const val FORWARD = 0x10
         private const val SHIFT_KEY = 0xE1
+
+        /** Inverts the vertical wheel report so finger-up/down match the user's scroll direction. */
+        private const val WHEEL_REPORT_SIGN = -1
     }
 
     private val lock = Any()
@@ -64,13 +67,17 @@ class MouseEventSender(
         }
     }
 
+    /**
+     * Sends vertical wheel steps. Positive [steps] means one direction and negative the other;
+     * the HID wheel byte is inverted here so every caller shares the same scroll direction.
+     */
     fun wheel(steps: Int) {
         if (steps == 0) return
         synchronized(lock) {
-            val direction = if (steps > 0) 1 else -1
+            val direction = (if (steps > 0) 1 else -1) * WHEEL_REPORT_SIGN
             repeat(kotlin.math.abs(steps)) {
                 btManager.sendMouseReport(buttons.toByte(), 0, 0, direction.toByte())
-                soundPlayer?.playWheel(up = steps > 0)
+                soundPlayer?.playWheel(up = direction > 0)
             }
         }
     }

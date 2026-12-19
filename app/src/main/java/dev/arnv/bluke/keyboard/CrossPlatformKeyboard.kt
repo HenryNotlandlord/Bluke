@@ -43,6 +43,84 @@ fun keyboardSchemeFromId(id: String?): KeyboardScheme? = KeyboardScheme.fromId(i
 /** Key style of a keyboard: PC (Ctrl/Alt/Win) or Apple (Command/Option/Control). */
 enum class KeyboardStyle { PC, APPLE }
 
+/** Logical modifier roles used by shortcut translation and shortcut hints. */
+enum class ModRole { PRIMARY, ALT, SHIFT, CONTROL, SYSTEM }
+
+internal data class ExplicitCombo(
+    val outRoles: Set<ModRole>,
+    val outKeys: List<Int>,
+)
+
+/** Maps a physical modifier key code to its logical role for a keyboard style. */
+fun modifierRoleOf(modifierKeyCode: Int, style: KeyboardStyle): ModRole? = when (modifierKeyCode) {
+    KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.MOD_RSHIFT -> ModRole.SHIFT
+    KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_RCTRL ->
+        if (style == KeyboardStyle.APPLE) ModRole.CONTROL else ModRole.PRIMARY
+    KeyboardLayouts.MOD_LALT, KeyboardLayouts.MOD_RALT -> ModRole.ALT
+    KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_RWIN ->
+        if (style == KeyboardStyle.APPLE) ModRole.PRIMARY else ModRole.SYSTEM
+    else -> null
+}
+
+/** Maps a logical modifier role to the physical key code for a keyboard style. */
+fun modifierKeyForRole(role: ModRole, style: KeyboardStyle): Int = when (style) {
+    KeyboardStyle.PC -> when (role) {
+        ModRole.PRIMARY -> KeyboardLayouts.MOD_LCTRL
+        ModRole.ALT -> KeyboardLayouts.MOD_LALT
+        ModRole.SHIFT -> KeyboardLayouts.MOD_LSHIFT
+        ModRole.CONTROL -> KeyboardLayouts.MOD_LCTRL
+        ModRole.SYSTEM -> KeyboardLayouts.MOD_LWIN
+    }
+    KeyboardStyle.APPLE -> when (role) {
+        ModRole.PRIMARY -> KeyboardLayouts.MOD_LWIN
+        ModRole.ALT -> KeyboardLayouts.MOD_LALT
+        ModRole.SHIFT -> KeyboardLayouts.MOD_LSHIFT
+        ModRole.CONTROL -> KeyboardLayouts.MOD_LCTRL
+        ModRole.SYSTEM -> KeyboardLayouts.MOD_LWIN
+    }
+}
+
+/** Result of applying the translator rules to one shortcut combo. */
+data class ShortcutTranslation(
+    val outputRoles: Set<ModRole>,
+    val outputKeys: List<Int>,
+)
+
+/**
+ * Applies the same rules as [CrossPlatformKeyboardTranslator] to one combo without side effects.
+ * Used by the read-only shortcut overview and by keycap hints.
+ */
+fun translateShortcut(
+    sourceStyle: KeyboardStyle,
+    targetHostOs: TargetHostOs?,
+    sourceRoles: Set<ModRole>,
+    keyCode: Int?,
+    autoTranslate: Boolean = true,
+): ShortcutTranslation {
+    val targetStyle = keyboardTargetStyle(targetHostOs)
+    if (targetStyle == null || targetStyle == sourceStyle) {
+        return ShortcutTranslation(sourceRoles, listOfNotNull(keyCode))
+    }
+    if (autoTranslate) {
+        if (keyCode != null) {
+            val table = if (sourceStyle == KeyboardStyle.PC) {
+                CrossPlatformKeyboardTranslator.pcToAppleCombos
+            } else {
+                CrossPlatformKeyboardTranslator.appleToPcCombos
+            }
+            table[sourceRoles to keyCode]?.let { combo ->
+                return ShortcutTranslation(combo.outRoles, combo.outKeys)
+            }
+        } else if (sourceStyle == KeyboardStyle.PC && targetStyle == KeyboardStyle.APPLE &&
+            sourceRoles == setOf(ModRole.PRIMARY, ModRole.SHIFT)
+        ) {
+            // Modifier-only PC Ctrl+Shift input-method switch stays Control+Shift on Apple hosts.
+            return ShortcutTranslation(setOf(ModRole.CONTROL, ModRole.SHIFT), emptyList())
+        }
+    }
+    return ShortcutTranslation(sourceRoles, listOfNotNull(keyCode))
+}
+
 /** Style of the host the keys are sent to, or null when no target host is selected. */
 fun keyboardTargetStyle(targetHostOs: TargetHostOs?): KeyboardStyle? = when {
     targetHostOs == null -> null
@@ -121,13 +199,6 @@ fun modifierLegendForKey(keyCode: Int, hostOs: TargetHostOs?): String? = when (k
 class CrossPlatformKeyboardTranslator(
     private val emit: (keyCode: Int, isPress: Boolean) -> Unit,
 ) {
-    private enum class ModRole { PRIMARY, ALT, SHIFT, CONTROL, SYSTEM }
-
-    private data class ExplicitCombo(
-        val outRoles: Set<ModRole>,
-        val outKeys: List<Int>,
-    )
-
     private data class ActiveKey(
         val emittedKeys: List<Int>,
         val explicitCombo: ExplicitCombo? = null,
@@ -231,37 +302,24 @@ class CrossPlatformKeyboardTranslator(
         return ActiveKey(listOf(keyCode))
     }
 
-    private fun roleOf(modifier: Int, style: KeyboardStyle): ModRole? = when (modifier) {
-        KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.MOD_RSHIFT -> ModRole.SHIFT
-        KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_RCTRL ->
-            if (style == KeyboardStyle.APPLE) ModRole.CONTROL else ModRole.PRIMARY
-        KeyboardLayouts.MOD_LALT, KeyboardLayouts.MOD_RALT -> ModRole.ALT
-        KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_RWIN ->
-            if (style == KeyboardStyle.APPLE) ModRole.PRIMARY else ModRole.SYSTEM
-        else -> null
-    }
+    private fun roleOf(modifier: Int, style: KeyboardStyle): ModRole? = modifierRoleOf(modifier, style)
 
-    private fun modifierForRole(role: ModRole, target: KeyboardStyle): Int = when (target) {
-        KeyboardStyle.PC -> when (role) {
-            ModRole.PRIMARY -> KeyboardLayouts.MOD_LCTRL
-            ModRole.ALT -> KeyboardLayouts.MOD_LALT
-            ModRole.SHIFT -> KeyboardLayouts.MOD_LSHIFT
-            ModRole.CONTROL -> KeyboardLayouts.MOD_LCTRL
-            ModRole.SYSTEM -> KeyboardLayouts.MOD_LWIN
-        }
-        KeyboardStyle.APPLE -> when (role) {
-            ModRole.PRIMARY -> KeyboardLayouts.MOD_LWIN
-            ModRole.ALT -> KeyboardLayouts.MOD_LALT
-            ModRole.SHIFT -> KeyboardLayouts.MOD_LSHIFT
-            ModRole.CONTROL -> KeyboardLayouts.MOD_LCTRL
-            ModRole.SYSTEM -> KeyboardLayouts.MOD_LWIN
-        }
-    }
+    private fun modifierForRole(role: ModRole, target: KeyboardStyle): Int = modifierKeyForRole(role, target)
 
     private fun desiredModifiers(): Set<Int> {
         val target = targetStyle ?: return physicalModifiers.toSet()
         val source = effectiveSourceStyle ?: target
         if (source == target) return physicalModifiers.toSet()
+
+        // PC Ctrl+Shift is a common input-method switch on Apple hosts too. Only remap it while
+        // no other key is held, so Ctrl+Shift+<key> keeps its normal Command+Shift+<key> mapping.
+        if (autoTranslate && source == KeyboardStyle.PC && target == KeyboardStyle.APPLE &&
+            activeKeys.isEmpty() &&
+            physicalModifiers.mapNotNull { roleOf(it, source) }.toSet() ==
+            setOf(ModRole.PRIMARY, ModRole.SHIFT)
+        ) {
+            return setOf(modifierForRole(ModRole.CONTROL, target), modifierForRole(ModRole.SHIFT, target))
+        }
 
         val desired = mutableSetOf<Int>()
         val consumedByCombos = mutableSetOf<Int>()
@@ -303,7 +361,7 @@ class CrossPlatformKeyboardTranslator(
         DeveloperLogManager.log("CrossPlatformKeyboard", message)
     }
 
-    private companion object {
+    internal companion object {
         private fun c(
             mods: Set<ModRole>,
             key: Int,
@@ -321,11 +379,12 @@ class CrossPlatformKeyboardTranslator(
         private val PRIMARY_ALT = setOf(ModRole.PRIMARY, ModRole.ALT)
         private val PRIMARY_SHIFT = setOf(ModRole.PRIMARY, ModRole.SHIFT)
         private val PRIMARY_CONTROL = setOf(ModRole.PRIMARY, ModRole.CONTROL)
+        private val CONTROL_SHIFT = setOf(ModRole.CONTROL, ModRole.SHIFT)
         private val ALT_PRIMARY_SHIFT = setOf(ModRole.ALT, ModRole.PRIMARY, ModRole.SHIFT)
         private val SYSTEM_SHIFT = setOf(ModRole.SYSTEM, ModRole.SHIFT)
 
         /** Source PC keyboard -> Apple host. */
-        private val pcToAppleCombos: Map<Pair<Set<ModRole>, Int>, ExplicitCombo> = mapOf(
+        internal val pcToAppleCombos: Map<Pair<Set<ModRole>, Int>, ExplicitCombo> = mapOf(
             // Text editing.
             c(ZERO, KeyboardLayouts.KEY_F2, ZERO, KeyboardLayouts.KEY_ENTER),
             c(ZERO, KeyboardLayouts.KEY_DELETE, PRIMARY, KeyboardLayouts.KEY_DELETE),
@@ -352,13 +411,45 @@ class CrossPlatformKeyboardTranslator(
             c(ZERO, KeyboardLayouts.KEY_PRINTSCREEN, PRIMARY_SHIFT, KeyboardLayouts.KEY_3),
             c(ALT, KeyboardLayouts.KEY_PRINTSCREEN, PRIMARY_SHIFT, KeyboardLayouts.KEY_4),
             c(SYSTEM_SHIFT, KeyboardLayouts.KEY_S, PRIMARY_SHIFT, KeyboardLayouts.KEY_4),
-            // Navigation.
+            // Input method switch: PC Win+Space -> Apple Control+Space (not Command+Space).
+            c(SYSTEM, KeyboardLayouts.KEY_SPACE, CONTROL, KeyboardLayouts.KEY_SPACE),
+            // Navigation and word movement.
             c(ZERO, KeyboardLayouts.KEY_HOME, PRIMARY, KeyboardLayouts.KEY_LEFT),
             c(ZERO, KeyboardLayouts.KEY_END, PRIMARY, KeyboardLayouts.KEY_RIGHT),
+            c(PRIMARY, KeyboardLayouts.KEY_HOME, PRIMARY, KeyboardLayouts.KEY_UP),
+            c(PRIMARY, KeyboardLayouts.KEY_END, PRIMARY, KeyboardLayouts.KEY_DOWN),
+            c(PRIMARY, KeyboardLayouts.KEY_LEFT, ALT, KeyboardLayouts.KEY_LEFT),
+            c(PRIMARY, KeyboardLayouts.KEY_RIGHT, ALT, KeyboardLayouts.KEY_RIGHT),
+            // Browser back/forward.
+            c(ALT, KeyboardLayouts.KEY_LEFT, PRIMARY, KeyboardLayouts.KEY_LBRACKET),
+            c(ALT, KeyboardLayouts.KEY_RIGHT, PRIMARY, KeyboardLayouts.KEY_RBRACKET),
+            // Common browser / editor shortcuts.
+            c(PRIMARY, KeyboardLayouts.KEY_L, PRIMARY, KeyboardLayouts.KEY_L),
+            c(PRIMARY, KeyboardLayouts.KEY_D, PRIMARY, KeyboardLayouts.KEY_D),
+            c(PRIMARY, KeyboardLayouts.KEY_F, PRIMARY, KeyboardLayouts.KEY_F),
+            c(PRIMARY, KeyboardLayouts.KEY_T, PRIMARY, KeyboardLayouts.KEY_T),
+            c(PRIMARY, KeyboardLayouts.KEY_N, PRIMARY, KeyboardLayouts.KEY_N),
+            c(PRIMARY, KeyboardLayouts.KEY_W, PRIMARY, KeyboardLayouts.KEY_W),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_T, PRIMARY_SHIFT, KeyboardLayouts.KEY_T),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_N, PRIMARY_SHIFT, KeyboardLayouts.KEY_N),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_W, PRIMARY_SHIFT, KeyboardLayouts.KEY_W),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_TAB, CONTROL_SHIFT, KeyboardLayouts.KEY_TAB),
+            c(PRIMARY, KeyboardLayouts.KEY_P, PRIMARY, KeyboardLayouts.KEY_P),
+            c(PRIMARY, KeyboardLayouts.KEY_U, PRIMARY_ALT, KeyboardLayouts.KEY_U),
+            c(PRIMARY, KeyboardLayouts.KEY_EQUAL, PRIMARY, KeyboardLayouts.KEY_EQUAL),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_EQUAL, PRIMARY, KeyboardLayouts.KEY_EQUAL),
+            c(PRIMARY, KeyboardLayouts.KEY_MINUS, PRIMARY, KeyboardLayouts.KEY_MINUS),
+            c(PRIMARY, KeyboardLayouts.KEY_0, PRIMARY, KeyboardLayouts.KEY_0),
+            // Fullscreen and developer tools.
+            c(ZERO, KeyboardLayouts.KEY_F11, PRIMARY_CONTROL, KeyboardLayouts.KEY_F),
+            c(ZERO, KeyboardLayouts.KEY_F12, PRIMARY_ALT, KeyboardLayouts.KEY_I),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_I, PRIMARY_ALT, KeyboardLayouts.KEY_I),
+            // Find next.
+            c(ZERO, KeyboardLayouts.KEY_F3, PRIMARY, KeyboardLayouts.KEY_G),
         )
 
         /** Source Apple keyboard -> PC host. */
-        private val appleToPcCombos: Map<Pair<Set<ModRole>, Int>, ExplicitCombo> = mapOf(
+        internal val appleToPcCombos: Map<Pair<Set<ModRole>, Int>, ExplicitCombo> = mapOf(
             // Text editing.
             c(PRIMARY_SHIFT, KeyboardLayouts.KEY_Z, PRIMARY, KeyboardLayouts.KEY_Y),
             c(ALT_PRIMARY_SHIFT, KeyboardLayouts.KEY_V, PRIMARY_SHIFT, KeyboardLayouts.KEY_V),
@@ -379,12 +470,42 @@ class CrossPlatformKeyboardTranslator(
             c(PRIMARY, KeyboardLayouts.KEY_F3, SYSTEM, KeyboardLayouts.KEY_D),
             c(CONTROL, KeyboardLayouts.KEY_UP, SYSTEM, KeyboardLayouts.KEY_TAB),
             c(PRIMARY, KeyboardLayouts.KEY_COMMA, SYSTEM, KeyboardLayouts.KEY_I),
-            c(PRIMARY, KeyboardLayouts.KEY_N, SYSTEM, KeyboardLayouts.KEY_E),
             c(PRIMARY_CONTROL, KeyboardLayouts.KEY_SPACE, SYSTEM, KeyboardLayouts.KEY_PERIOD),
             c(PRIMARY, KeyboardLayouts.KEY_SPACE, SYSTEM),
-            // Navigation.
+            // Input method switch: Apple Control+Space -> PC Win+Space.
+            c(CONTROL, KeyboardLayouts.KEY_SPACE, SYSTEM, KeyboardLayouts.KEY_SPACE),
+            // Navigation and word movement.
             c(PRIMARY, KeyboardLayouts.KEY_LEFT, ZERO, KeyboardLayouts.KEY_HOME),
             c(PRIMARY, KeyboardLayouts.KEY_RIGHT, ZERO, KeyboardLayouts.KEY_END),
+            c(PRIMARY, KeyboardLayouts.KEY_UP, PRIMARY, KeyboardLayouts.KEY_HOME),
+            c(PRIMARY, KeyboardLayouts.KEY_DOWN, PRIMARY, KeyboardLayouts.KEY_END),
+            c(ALT, KeyboardLayouts.KEY_LEFT, PRIMARY, KeyboardLayouts.KEY_LEFT),
+            c(ALT, KeyboardLayouts.KEY_RIGHT, PRIMARY, KeyboardLayouts.KEY_RIGHT),
+            // Browser back/forward.
+            c(PRIMARY, KeyboardLayouts.KEY_LBRACKET, ALT, KeyboardLayouts.KEY_LEFT),
+            c(PRIMARY, KeyboardLayouts.KEY_RBRACKET, ALT, KeyboardLayouts.KEY_RIGHT),
+            // Common browser / editor shortcuts.
+            c(PRIMARY, KeyboardLayouts.KEY_L, PRIMARY, KeyboardLayouts.KEY_L),
+            c(PRIMARY, KeyboardLayouts.KEY_D, PRIMARY, KeyboardLayouts.KEY_D),
+            c(PRIMARY, KeyboardLayouts.KEY_F, PRIMARY, KeyboardLayouts.KEY_F),
+            c(PRIMARY, KeyboardLayouts.KEY_T, PRIMARY, KeyboardLayouts.KEY_T),
+            c(PRIMARY, KeyboardLayouts.KEY_N, PRIMARY, KeyboardLayouts.KEY_N),
+            c(PRIMARY, KeyboardLayouts.KEY_W, PRIMARY, KeyboardLayouts.KEY_W),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_T, PRIMARY_SHIFT, KeyboardLayouts.KEY_T),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_N, PRIMARY_SHIFT, KeyboardLayouts.KEY_N),
+            c(PRIMARY_SHIFT, KeyboardLayouts.KEY_W, PRIMARY_SHIFT, KeyboardLayouts.KEY_W),
+            c(CONTROL, KeyboardLayouts.KEY_TAB, PRIMARY, KeyboardLayouts.KEY_TAB),
+            c(CONTROL_SHIFT, KeyboardLayouts.KEY_TAB, PRIMARY_SHIFT, KeyboardLayouts.KEY_TAB),
+            c(PRIMARY, KeyboardLayouts.KEY_P, PRIMARY, KeyboardLayouts.KEY_P),
+            c(PRIMARY_ALT, KeyboardLayouts.KEY_U, PRIMARY, KeyboardLayouts.KEY_U),
+            c(PRIMARY, KeyboardLayouts.KEY_EQUAL, PRIMARY, KeyboardLayouts.KEY_EQUAL),
+            c(PRIMARY, KeyboardLayouts.KEY_MINUS, PRIMARY, KeyboardLayouts.KEY_MINUS),
+            c(PRIMARY, KeyboardLayouts.KEY_0, PRIMARY, KeyboardLayouts.KEY_0),
+            // Fullscreen and developer tools.
+            c(PRIMARY_CONTROL, KeyboardLayouts.KEY_F, ZERO, KeyboardLayouts.KEY_F11),
+            c(PRIMARY_ALT, KeyboardLayouts.KEY_I, ZERO, KeyboardLayouts.KEY_F12),
+            // Find next.
+            c(PRIMARY, KeyboardLayouts.KEY_G, ZERO, KeyboardLayouts.KEY_F3),
         )
     }
 }

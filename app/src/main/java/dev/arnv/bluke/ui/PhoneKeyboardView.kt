@@ -1,10 +1,16 @@
 package dev.arnv.bluke.ui
 
+import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Vibration
@@ -65,6 +72,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -121,10 +129,10 @@ private fun loadClipboardHistory(prefs: SharedPreferences): List<String> {
  *
  * The top area is a flat touchpad (mouse movement, left click, drag, two-finger scroll). Below it
  * sits a focused input area that opens the phone's system soft keyboard, so 9-key / 26-key
- * layouts, pinyin candidates, punctuation and symbols are all handled by the phone IME. ASCII
- * committed text is sent as HID keystrokes through the unified cross-platform translator.
- * Non-ASCII text (Chinese, emoji) goes through the lightweight LAN text bridge and the host
- * paste shortcut; when the bridge is not connected the user is told so.
+ * layouts, pinyin candidates, punctuation and symbols are all handled by the phone IME. Pinyin
+ * composing letters are streamed as pure HID keystrokes; a chosen Chinese candidate sends the
+ * host's own confirm key (Space/Enter) so the host input method commits its candidate. Nothing in
+ * the typing or voice path needs a webpage, text bridge, projection or clipboard.
  */
 @Composable
 fun PhoneKeyboardView(
@@ -178,8 +186,6 @@ fun PhoneKeyboardView(
     var droppedNotice by remember { mutableStateOf<String?>(null) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
     var composing by remember { mutableStateOf("") }
-    var bridgeAddress by remember { mutableStateOf<String?>(null) }
-    var bridgeConnected by remember { mutableStateOf(false) }
 
     // ModifierLatch is plain state mutated from the InputConnection too; bumping this after every
     // keystroke is what lets the key bar redraw when a one-shot modifier is used up.
@@ -230,16 +236,8 @@ fun PhoneKeyboardView(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Lightweight LAN text bridge: starts with this mode, no projection or video cast needed.
-    LaunchedEffect(Unit) {
-        TextBridgeServer.start(context)
-        bridgeAddress = TextBridgeServer.address()
-        while (true) {
-            bridgeConnected = TextBridgeServer.hasClient() || WebCastBrowserServer.hasActiveClient()
-            if (bridgeAddress == null) bridgeAddress = TextBridgeServer.address()
-            delay(1000)
-        }
-    }
+    // Existing clipboard support keeps its local bridge server; typing and voice never use it.
+    LaunchedEffect(Unit) { TextBridgeServer.start(context) }
     DisposableEffect(Unit) {
         onDispose { TextBridgeServer.stop() }
     }
@@ -332,19 +330,9 @@ fun PhoneKeyboardView(
             },
             onDropped = { droppedNotice = it },
             echo = echo,
-            onBridgeText = { text ->
-                if (hasTextBridgeClient() && pushTextToBridge(text)) {
-                    rememberHistory(text)
-                    statusNotice = resourceContext.getString(R.string.phone_clipboard_sent)
-                    schedulePaste()
-                    true
-                } else {
-                    false
-                }
-            },
-            onTextBridgeUnavailable = {
-                droppedNotice = null
-                statusNotice = resourceContext.getString(R.string.phone_text_needs_bridge)
+            nonAsciiToPinyin = { text -> PinyinSupport.toPinyin(text) },
+            onFallbackHint = {
+                statusNotice = resourceContext.getString(R.string.phone_pinyin_fallback_hint)
             },
         ).also { bridgeRef = it }
     }
@@ -379,6 +367,102 @@ fun PhoneKeyboardView(
                 feedback()
             },
         )
+    }
+
+    // Pure-HID voice input: the recognized English goes out directly, Chinese is converted to
+    // pinyin locally and confirmed with Space/Enter on the host's own input method.
+    var voiceListening by remember { mutableStateOf(false) }
+    var voiceHintShown by remember { mutableStateOf(false) }
+    val speechRecognizer: SpeechRecognizer? = remember(context) {
+        try {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } catch (_: Exception) {
+            null
+        }
+    }
+    fun showVoiceNoticeOnce(message: String) {
+        if (!voiceHintShown) {
+            voiceHintShown = true
+            statusNotice = message
+        }
+    }
+    fun startVoiceListening() {
+        val recognizer = speechRecognizer
+        if (recognizer == null || !SpeechRecognizer.isRecognitionAvailable(context)) {
+            showVoiceNoticeOnce(resourceContext.getString(R.string.phone_voice_unavailable))
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            recognizer.startListening(intent)
+            voiceListening = true
+            statusNotice = resourceContext.getString(R.string.phone_voice_listening)
+        } catch (_: Exception) {
+            voiceListening = false
+            showVoiceNoticeOnce(resourceContext.getString(R.string.phone_voice_failed))
+        }
+    }
+    DisposableEffect(speechRecognizer) {
+        val recognizer = speechRecognizer
+        if (recognizer != null) {
+            val listener = object : android.speech.RecognitionListener {
+                override fun onReadyForSpeech(params: android.os.Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    voiceListening = false
+                    statusNotice = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> resourceContext.getString(R.string.phone_voice_empty)
+                        else -> resourceContext.getString(R.string.phone_voice_failed)
+                    }
+                }
+                override fun onResults(results: android.os.Bundle?) {
+                    voiceListening = false
+                    val text = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        .orEmpty()
+                    if (text.isBlank()) {
+                        statusNotice = resourceContext.getString(R.string.phone_voice_empty)
+                    } else if (bridge.typeVoiceText(text)) {
+                        statusNotice = null
+                        feedback()
+                    }
+                }
+                override fun onPartialResults(partialResults: android.os.Bundle?) {}
+                override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+            }
+            try {
+                recognizer.setRecognitionListener(listener)
+            } catch (_: Exception) {
+            }
+        }
+        onDispose {
+            voiceListening = false
+            if (recognizer != null) {
+                try {
+                    recognizer.setRecognitionListener(null)
+                    recognizer.destroy()
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+    val voicePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startVoiceListening()
+        } else {
+            showVoiceNoticeOnce(resourceContext.getString(R.string.phone_voice_permission_needed))
+        }
     }
 
     // The system keyboard is always shown in this mode. Touching the touchpad or empty space does
@@ -488,6 +572,46 @@ fun PhoneKeyboardView(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(stringResource(R.string.phone_send_clipboard_btn), color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            ToolbarPill(
+                onClick = {
+                    val recognizer = speechRecognizer
+                    if (voiceListening) {
+                        try {
+                            recognizer?.stopListening()
+                        } catch (_: Exception) {
+                        }
+                        voiceListening = false
+                    } else if (recognizer == null || !SpeechRecognizer.isRecognitionAvailable(context)) {
+                        showVoiceNoticeOnce(resourceContext.getString(R.string.phone_voice_unavailable))
+                    } else {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            startVoiceListening()
+                        } else {
+                            voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    }
+                    feedback()
+                },
+                modifier = Modifier.testTag("phone_keyboard_voice_btn"),
+            ) {
+                Icon(
+                    Icons.Default.Mic,
+                    resourceContext.getString(R.string.phone_mode_voice),
+                    tint = if (voiceListening) MaterialTheme.colorScheme.primary else Color.White,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    stringResource(R.string.phone_mode_voice),
+                    color = if (voiceListening) MaterialTheme.colorScheme.primary else Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                )
             }
             ToolbarPill(onClick = {
                 isSoundEnabled = !isSoundEnabled
@@ -605,24 +729,6 @@ fun PhoneKeyboardView(
                     }
                 }
             }
-        }
-
-        // Lightweight text bridge status: open this HTTPS address on the host browser when needed.
-        bridgeAddress?.let { address ->
-            Text(
-                text = resourceContext.getString(
-                    R.string.phone_text_bridge_status,
-                    address,
-                    resourceContext.getString(
-                        if (bridgeConnected) R.string.phone_text_bridge_connected
-                        else R.string.phone_text_bridge_not_connected
-                    ),
-                ),
-                color = Color.White.copy(alpha = 0.65f),
-                fontSize = 10.sp,
-                maxLines = 1,
-                modifier = Modifier.testTag("phone_text_bridge_status"),
-            )
         }
 
         // Focused input area: opens the phone's own system keyboard (candidates, symbols, 9-key).
@@ -782,7 +888,7 @@ private fun KeyBarKey(
     modifier: Modifier = Modifier,
     /** Distinguishes keys that share a label. */
     testTagSuffix: String,
-    fontSize: TextUnit = 11.sp,
+    fontSize: TextUnit = 13.sp,
     onClick: () -> Unit,
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -796,6 +902,11 @@ private fun KeyBarKey(
         else -> accent
     }
     val textColor = if (latchState == ModifierLatch.State.LOCKED) MaterialTheme.colorScheme.onPrimary else Color.White
+    val effectiveFontSize = when {
+        label.length >= 7 -> (fontSize.value * 0.82f).sp
+        label.length >= 6 -> (fontSize.value * 0.9f).sp
+        else -> fontSize
+    }
     Box(
         modifier = modifier
             .height(40.dp)
@@ -809,7 +920,7 @@ private fun KeyBarKey(
         Text(
             text = label,
             color = textColor,
-            fontSize = fontSize,
+            fontSize = effectiveFontSize,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
         )

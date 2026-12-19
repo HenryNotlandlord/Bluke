@@ -40,14 +40,13 @@ class ModifierLatch {
 }
 
 /**
- * Turns what the phone IME does into HID keystrokes, with no local copy of the text.
+ * Turns what the phone IME does into pure HID keystrokes, with no local copy of the host text and
+ * no webpage, text bridge, projection or clipboard dependency.
  *
- * The host owns the text and the caret. Earlier versions mirrored the IME's text field and diffed
- * it against what had been sent, which drifted out of step as soon as the host changed the text on
- * its own - shell tab completion, history recall, clicking the caret elsewhere - and from then on
- * every backspace or autocorrect landed in the wrong place. Here every IME action becomes a
- * keystroke the moment it happens, the same way a hardware keyboard behaves, so there is nothing to
- * fall out of sync.
+ * Pinyin is streamed live: the letters of the IME composing string are sent through HID, and only
+ * the difference from what was already sent is typed or deleted. When the phone IME commits a
+ * chosen Chinese candidate, no Han character is sent: the host already has the pinyin, so a Space
+ * (or Enter for multi-line) confirms the host IME's own candidate. ASCII commits are typed directly.
  *
  * Android-free apart from key code constants so it can be unit-tested directly; [HidInputView]
  * feeds it from a real InputConnection.
@@ -62,72 +61,144 @@ class PhoneKeyboardBridge(
     private val onDropped: (String) -> Unit = {},
     /** Told what each keystroke means, for the on-screen record of what was sent. */
     private val echo: KeystrokeEcho? = null,
-    /** When the lightweight text bridge is connected, returns true if the text was sent over it. */
-    private val onBridgeText: ((String) -> Boolean)? = null,
-    /** Called for non-ASCII text when the text bridge is not connected. */
-    private val onTextBridgeUnavailable: (String) -> Unit = onDropped,
+    /** Converts a non-ASCII commit to pinyin letters (a-z). Empty when unavailable. */
+    private val nonAsciiToPinyin: (String) -> String = { "" },
+    /** One-time, non-blocking hint when a direct non-ASCII commit cannot be handled. */
+    private val onFallbackHint: () -> Unit = {},
 ) {
+    /** The pinyin/ASCII letters already sent to the host for the live composing string. */
+    var lastSentComposing: String = ""
+        private set
+
+    private var fallbackHintShown = false
+
+    fun hasComposing(): Boolean = lastSentComposing.isNotEmpty()
 
     /**
-     * Types [text] on the host, applying any latched modifiers per character.
-     *
-     * ASCII text is sent as HID keystrokes through the unified translator. Non-ASCII text
-     * (Chinese, emoji and so on) cannot be sent as HID keys: it goes through the lightweight
-     * text bridge and host paste shortcut first, and is reported when the bridge is missing.
+     * Streams the pinyin/ASCII letters of the phone IME's composing text over HID.
+     * Separators such as ' are dropped; letters already sent are not repeated and a shorter
+     * composing string sends Backspace for the removed suffix.
+     */
+    fun updateComposing(text: CharSequence?): Boolean {
+        val raw = text?.toString().orEmpty()
+        val letters = extractLetters(raw)
+        // Some IMEs show the chosen Han characters as the composing text. Keep the pinyin
+        // already sent to the host for that preview instead of deleting it.
+        if (letters.isEmpty() && raw.any { it.code > 0x7F }) return false
+        return syncComposing(letters)
+    }
+
+    /** Keeps the host pinyin in sync after the IME deletes part of its composing text. */
+    fun updateComposingAfterDelete(text: CharSequence?, deletedCount: Int): Boolean {
+        val raw = text?.toString().orEmpty()
+        val letters = extractLetters(raw)
+        if (letters.isEmpty() && raw.any { it.code > 0x7F }) {
+            val remove = deletedCount.coerceAtLeast(0).coerceAtMost(lastSentComposing.length)
+            if (remove == 0) return false
+            repeat(remove) { sendPlainTap(KeyboardLayouts.KEY_BACKSPACE) }
+            lastSentComposing = lastSentComposing.dropLast(remove)
+            return true
+        }
+        return syncComposing(letters)
+    }
+
+    /** Sends one Backspace for the last streamed composing letter, if any. */
+    fun deleteComposingLast(): Boolean {
+        if (lastSentComposing.isEmpty()) return false
+        sendPlainTap(KeyboardLayouts.KEY_BACKSPACE)
+        lastSentComposing = lastSentComposing.dropLast(1)
+        return true
+    }
+
+    /** Ends composing tracking without sending anything extra, so letters are never duplicated. */
+    fun finishComposing() {
+        lastSentComposing = ""
+    }
+
+    /**
+     * Types [text] on the host. ASCII text is sent as HID keystrokes through the unified
+     * translator. Non-ASCII text is never sent as Han characters and never needs a text bridge:
+     * it is converted locally to pinyin letters and confirmed with Space/Enter.
      */
     fun typeText(text: CharSequence) {
         if (text.isEmpty()) return
-        val out = mutableListOf<Pair<Int, Boolean>>()
+        val s = text.toString()
         val dropped = StringBuilder()
+        val ascii = StringBuilder()
         val nonAscii = StringBuilder()
 
-        fun flushAsciiStrokes() {
-            if (out.isNotEmpty()) {
-                emit(out.toList())
-                out.clear()
-            }
+        fun flushAscii() {
+            if (ascii.isEmpty()) return
+            val segment = ascii.toString()
+            ascii.clear()
+            emitAsciiText(segment, applyLatchedModifiers = true, droppedOut = dropped)
         }
 
         fun flushNonAscii() {
             if (nonAscii.isEmpty()) return
             val segment = nonAscii.toString()
             nonAscii.clear()
-            flushAsciiStrokes()
-            val sent = onBridgeText?.invoke(segment) == true
-            if (sent) {
-                echo?.typed(segment, modifiers.active())
-            } else {
-                onTextBridgeUnavailable(segment)
-            }
+            flushAscii()
+            sendDirectNonAscii(segment)
         }
 
-        // Code points, not chars, so an emoji is one unit for one-shot modifiers alike.
-        val s = text.toString()
         var i = 0
         while (i < s.length) {
             val end = s.offsetByCodePoints(i, 1)
             val unit = s.substring(i, end)
             i = end
             val isAscii = unit.all { it.code in 0x20..0x7E || it == '\n' || it == '\r' || it == '\t' }
-            if (!isAscii) {
+            if (isAscii) {
+                flushNonAscii()
+                ascii.append(unit)
+            } else {
+                flushAscii()
                 nonAscii.append(unit)
-                continue
             }
-            flushNonAscii()
-            val mods = modifiers.active()
-            // A shortcut needs a real key. Unicode entry is a key sequence of its own, and held
-            // modifiers would turn it into a string of unrelated shortcuts.
-            val mode = if (mods.isEmpty()) unicodeMode() else UnicodeEntry.UnicodeEntryMode.OFF
-            val translation = HidCharMap.translate(unit, hostLayout(), mode)
-            dropped.append(translation.droppedChars)
-            if (translation.events.isEmpty()) continue
-            out += withModifiers(mods, translation.events.map { it.keyCode to it.isPress })
-            echo?.typed(unit, modifiers.active())
-            modifiers.consumeOnce()
         }
         flushNonAscii()
-        flushAsciiStrokes()
+        flushAscii()
         if (dropped.isNotEmpty()) onDropped(dropped.toString())
+    }
+
+    /**
+     * Handles one IME commit. ASCII text is diffed against the streamed composing letters and
+     * typed over HID; a non-ASCII candidate confirms the host IME with Space/Enter. Returns true
+     * when at least one key was sent.
+     */
+    fun commitText(text: CharSequence?): Boolean {
+        val s = text?.toString().orEmpty()
+        if (s.isEmpty()) {
+            finishComposing()
+            return false
+        }
+        val hasNonAscii = s.any { it.code > 0x7E }
+        return if (hasNonAscii) commitNonAscii(s) else commitAscii(s)
+    }
+
+    /**
+     * Types a voice recognition result over pure HID. ASCII goes out directly; Chinese is
+     * converted locally to pinyin letters and followed by Space/Enter so the host IME selects
+     * its candidate. Never uses a webpage or text bridge.
+     */
+    fun typeVoiceText(text: CharSequence): Boolean {
+        val s = text?.toString().orEmpty()
+        if (s.isEmpty()) return false
+        val isAscii = s.all { it.code in 0x20..0x7E || it == '\n' || it == '\r' || it == '\t' }
+        if (isAscii) {
+            lastSentComposing = ""
+            typeText(s)
+        } else {
+            val pinyin = normalizePinyin(nonAsciiToPinyin(s))
+            if (pinyin.isEmpty()) {
+                showFallbackHint()
+                return false
+            }
+            lastSentComposing = ""
+            emitAsciiText(pinyin, applyLatchedModifiers = true)
+        }
+        sendPlainTap(confirmKeyFor(s))
+        return true
     }
 
     /** Taps a non-text key (Enter, arrows, F-keys...) with latched and [extraModifiers] held. */
@@ -179,6 +250,121 @@ class PhoneKeyboardBridge(
             modifiers.consumeOnce()
         }
         return true
+    }
+
+    private fun extractLetters(text: String): String = buildString {
+        for (c in text) {
+            if (c in 'a'..'z' || c in 'A'..'Z') append(c)
+        }
+    }
+
+    private fun normalizePinyin(raw: String): String =
+        raw.filter { it in 'a'..'z' || it in 'A'..'Z' }.lowercase()
+
+    private fun syncComposing(target: String): Boolean {
+        val previous = lastSentComposing
+        if (previous == target) return false
+        var common = 0
+        val maxCommon = minOf(previous.length, target.length)
+        while (common < maxCommon && previous[common] == target[common]) common++
+        val remove = previous.length - common
+        val add = target.substring(common)
+        if (remove > 0) repeat(remove) { sendPlainTap(KeyboardLayouts.KEY_BACKSPACE) }
+        if (add.isNotEmpty()) emitAsciiText(add, applyLatchedModifiers = false)
+        lastSentComposing = target
+        return remove > 0 || add.isNotEmpty()
+    }
+
+    private fun commitAscii(target: String): Boolean {
+        val previous = lastSentComposing
+        var common = 0
+        val maxCommon = minOf(previous.length, target.length)
+        while (common < maxCommon && previous[common] == target[common]) common++
+        val remove = previous.length - common
+        val add = target.substring(common)
+        var emitted = false
+        if (remove > 0) {
+            repeat(remove) { sendPlainTap(KeyboardLayouts.KEY_BACKSPACE) }
+            emitted = true
+        }
+        if (add.isNotEmpty()) {
+            val dropped = StringBuilder()
+            emitAsciiText(add, applyLatchedModifiers = true, droppedOut = dropped)
+            if (dropped.isNotEmpty()) onDropped(dropped.toString())
+            emitted = true
+        }
+        lastSentComposing = ""
+        return emitted
+    }
+
+    private fun commitNonAscii(s: String): Boolean {
+        if (lastSentComposing.isNotEmpty()) {
+            lastSentComposing = ""
+            sendPlainTap(confirmKeyFor(s))
+            return true
+        }
+        // The IME skipped composing and committed Chinese directly. Convert locally to pinyin,
+        // type it over HID, and let the host IME pick its candidate.
+        val pinyin = normalizePinyin(nonAsciiToPinyin(s))
+        if (pinyin.isEmpty()) {
+            showFallbackHint()
+            return false
+        }
+        emitAsciiText(pinyin, applyLatchedModifiers = false)
+        sendPlainTap(confirmKeyFor(s))
+        return true
+    }
+
+    private fun sendDirectNonAscii(text: String) {
+        val pinyin = normalizePinyin(nonAsciiToPinyin(text))
+        if (pinyin.isEmpty()) {
+            showFallbackHint()
+            return
+        }
+        emitAsciiText(pinyin, applyLatchedModifiers = false)
+        sendPlainTap(confirmKeyFor(text))
+    }
+
+    private fun emitAsciiText(
+        text: String,
+        applyLatchedModifiers: Boolean,
+        droppedOut: StringBuilder? = null,
+    ) {
+        val out = mutableListOf<Pair<Int, Boolean>>()
+        var i = 0
+        while (i < text.length) {
+            val end = text.offsetByCodePoints(i, 1)
+            val unit = text.substring(i, end)
+            i = end
+            val mods = if (applyLatchedModifiers) modifiers.active() else emptyList()
+            // A shortcut needs a real key. Unicode entry is a key sequence of its own, and held
+            // modifiers would turn it into a string of unrelated shortcuts.
+            val mode = if (mods.isEmpty()) unicodeMode() else UnicodeEntry.UnicodeEntryMode.OFF
+            val translation = HidCharMap.translate(unit, hostLayout(), mode)
+            droppedOut?.append(translation.droppedChars)
+            if (translation.events.isEmpty()) continue
+            out += withModifiers(mods, translation.events.map { it.keyCode to it.isPress })
+            echo?.typed(unit, mods)
+            if (applyLatchedModifiers) modifiers.consumeOnce()
+        }
+        if (out.isNotEmpty()) emit(out.toList())
+    }
+
+    private fun sendPlainTap(keyCode: Int) {
+        emit(listOf(keyCode to true, keyCode to false))
+        echo?.pressed(keyCode, emptyList())
+    }
+
+    private fun confirmKeyFor(text: String): Int {
+        val multiSentence = text.contains('\n') || text.contains('\r') ||
+            text.count { it in ".!?。！？" } >= 2
+        return if (multiSentence) KeyboardLayouts.KEY_ENTER else KeyboardLayouts.KEY_SPACE
+    }
+
+    private fun showFallbackHint() {
+        if (fallbackHintShown) return
+        fallbackHintShown = true
+        onFallbackHint()
     }
 
     companion object {
