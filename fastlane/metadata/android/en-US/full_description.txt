@@ -1,15 +1,14 @@
-Bluke lets you use your Android phone as a wireless keyboard, mouse trackpad, game controller, and media remote.
+Bluke 可以把 Android 手机当作蓝牙键盘、触控板、多功能鼠标、多媒体遥控器和投屏工具使用。
 
-It utilizes your phone's built-in Bluetooth HID profile and acts like how a typical input device would work.
+它使用手机自带的蓝牙 HID 功能，主机不需要安装软件，配对连接后即可使用。
 
-No installing server apps or background clients, just pair, connect and it works.
+功能：
+* 键盘模式：12 种内置机械键盘音效，可导入 Mechvibes 音效包；支持 QWERTY、AZERTY、QWERTZ、Dvorak、Colemak 和俄语 ЙЦУКЕН 配列；支持 60%、65%、75% 和 108 键布局；支持自定义主题；支持跨平台快捷键翻译、键帽提示模式和快捷键一览。
+* 触控板模式：单指移动、轻点单击、长按拖动、双指滚动、双指右键；支持 LED 数字小键盘和滚轮条。
+* 多功能鼠标模式：左键、滚轮/中键、右键和 TOUCH 触控区；左右键区域可滑动移动光标，左键区域可长按拖动；左侧拇指键默认绑定左键和右键。
+* 多媒体遥控模式：媒体播放控制和演示翻页，带触控板和鼠标按键。
+* 手机键盘模式：使用手机系统输入法打字，拼音和语音识别文字通过蓝牙 HID 直接发送；可添加 Ctrl、Alt、Esc、方向键、F 键等扩展键；带触控板。
+* 浮动投屏：支持手机/平板投屏、浏览器网页投屏（含 iPad）和电脑端服务投屏，可显示在浮窗中；支持系统音频或麦克风音频。
+* 支持震动反馈和动态取色主题。
 
-Features:
-* Keyboard mode with real mechanical typing sounds (12 built-in switches, custom Mechvibes pack import, Fn media shortcuts, and international layouts).
-* Trackpad mode with smooth cursor control, natural two-finger scrolling, tap-and-drag, and an LED numpad overlay.
-* Gamepad mode with dual analog sticks, Xbox/PS5 button styles, stick inversion, and Native/Web/Android controller profiles.
-* Multimedia remote mode for media playback and slideshow presentations, with optional phone volume rocker control.
-* Stays connected in the background and with the screen locked while in use.
-* Material You dynamic themes, custom color palettes, adjustable haptic feedback, and auto-reconnect on launch.
-
-Bluke is 100% offline, everything stays local, no tracking, and it is fully open source. Source code can be accessed at: https://github.com/arnav-kr/Bluke
+Bluke 是开源项目，源代码：https://github.com/arnav-kr/Bluke
