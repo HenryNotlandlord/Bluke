@@ -49,13 +49,13 @@ fun KeyboardView(
         val platePadding = 6.dp
         val outerBoxPadding = 6.dp
 
-        // Adjust constraints perfectly to take up absolutely maximum available space without dead zones
-        val usableWidthDp = maxWidth - (outerBoxPadding * 2) - (platePadding * 2)
-        val usableHeightDp = maxHeight - (outerBoxPadding * 2) - (platePadding * 2)
+        // Adjust constraints so the plate always stays inside the container on every side.
+        val usableWidthDp = (maxWidth - (outerBoxPadding * 2) - (platePadding * 2)).coerceAtLeast(0.dp)
+        val usableHeightDp = (maxHeight - (outerBoxPadding * 2) - (platePadding * 2)).coerceAtLeast(0.dp)
 
-        val widthBasedUnit = usableWidthDp / totalLayoutWidthInUnits
-        val heightBasedUnit = usableHeightDp / totalLayoutHeightInUnits
-        val baseUnitWidth = minOf(widthBasedUnit, heightBasedUnit)
+        val widthBasedUnit = usableWidthDp / totalLayoutWidthInUnits.coerceAtLeast(1f)
+        val heightBasedUnit = usableHeightDp / totalLayoutHeightInUnits.coerceAtLeast(1f)
+        val baseUnitWidth = minOf(widthBasedUnit, heightBasedUnit).coerceAtLeast(0.dp)
 
         val plateWidth = baseUnitWidth * totalLayoutWidthInUnits
         val plateHeight = baseUnitWidth * totalLayoutHeightInUnits
@@ -155,6 +155,9 @@ fun KeyboardView(
                         }
                     }
             ) {
+                if (theme.pixelBlocks) {
+                    PixelBlocksPlatePattern(modifier = Modifier.matchParentSize())
+                }
                 allKeys.forEach { key ->
                     val keyX = key.x
                     val keyY = key.y
@@ -212,6 +215,9 @@ fun KeyboardView(
                             ),
                         glowColor = finalGlowColor,
                         shortcutHint = shortcutHints[key.keyCode],
+                        pixelBlocks = theme.pixelBlocks,
+                        owlLetter = theme.owlLetter,
+                        keyInfo = key,
                     )
                 }
             }

@@ -20,8 +20,11 @@ class KeyboardThemeMigrationTest {
             KeyboardLayoutType.entries.mapTo(mutableSetOf()) { it.name },
         )
 
+        val legacyThemeIds = BuiltinKeyboardTheme.entries
+            .filter { it.legacySource != null }
+            .mapTo(mutableSetOf()) { it.id }
         assertEquals(KeyboardGeometry.entries.mapTo(mutableSetOf()) { it.name }, migration.geometryNames)
-        assertEquals(BuiltinKeyboardTheme.entries.mapTo(mutableSetOf()) { it.id }, migration.themeIds)
+        assertEquals(legacyThemeIds, migration.themeIds)
         assertEquals(8, migration.geometryNames.size)
         assertEquals(KeyboardLayoutType.entries.size, migration.themeIds.size)
         assertEquals(KeyboardGeometry.COMPACT_75, migration.selectedGeometry)
@@ -48,7 +51,10 @@ class KeyboardThemeMigrationTest {
         val empty = legacyKeyboardCustomizationMigration(emptySet())
 
         assertEquals(KeyboardGeometry.entries.size, invalid.geometryNames.size)
-        assertEquals(BuiltinKeyboardTheme.entries.size, invalid.themeIds.size)
+        assertEquals(
+            BuiltinKeyboardTheme.entries.count { it.legacySource != null },
+            invalid.themeIds.size,
+        )
         assertEquals(invalid, empty)
     }
 

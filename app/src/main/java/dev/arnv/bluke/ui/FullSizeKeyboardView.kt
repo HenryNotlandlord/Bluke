@@ -41,7 +41,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private const val KEY_ACTIVATION_DELAY_MILLIS = 70L
-private const val EDGE_SHADOW_WIDTH_DP = 22f
+private const val EDGE_SHADOW_WIDTH_DP = 14f
 
 /**
  * Runtime view for the full-size 108-key layout.
@@ -83,12 +83,13 @@ fun FullSizeKeyboardView(
             val outerPadding = 6.dp
             val usableHeightDp = (maxHeight - outerPadding * 2 - platePadding * 2).coerceAtLeast(24.dp)
             // Height based scale matches the original keyboards instead of shrinking all 108 keys to fit width.
-            val baseUnitWidth = (usableHeightDp / FullSizeKeyboardLayout.HEIGHT_UNITS).coerceAtMost(54.dp)
+            val baseUnitWidth = (usableHeightDp / FullSizeKeyboardLayout.HEIGHT_UNITS).coerceAtMost(54.dp).coerceAtLeast(1.dp)
             val plateWidth = baseUnitWidth * FullSizeKeyboardLayout.WIDTH_UNITS
             val plateHeight = baseUnitWidth * FullSizeKeyboardLayout.HEIGHT_UNITS
             val totalWidth = plateWidth + platePadding * 2
             val totalHeight = plateHeight + platePadding * 2
-            val sidePadding = ((maxWidth - totalWidth) / 2).coerceAtLeast(0.dp)
+            // Equal breathing room at both scroll ends so first/last keys are never cut in half.
+            val sidePadding = ((maxWidth - totalWidth) / 2).coerceAtLeast(4.dp)
 
             Box(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -242,6 +243,9 @@ fun FullSizeKeyboardView(
                                 }
                             },
                     ) {
+                        if (theme.pixelBlocks) {
+                            PixelBlocksPlatePattern(modifier = Modifier.matchParentSize())
+                        }
                         allKeys.forEach { key ->
                             val keyStyle = theme.styleFor(key)
                             val keyColor = Color(keyStyle.backgroundArgb)
@@ -290,6 +294,10 @@ fun FullSizeKeyboardView(
                                 ),
                                 glowColor = glowColor,
                                 shortcutHint = shortcutHints[key.keyCode],
+                                pixelBlocks = theme.pixelBlocks,
+                                owlLetter = theme.owlLetter,
+                                owlFullSize = theme.owlLetter,
+                                keyInfo = key,
                             )
                         }
                     }
@@ -306,7 +314,7 @@ fun FullSizeKeyboardView(
                             if (scrollState.value > 0) {
                                 drawRect(
                                     brush = Brush.horizontalGradient(
-                                        colors = listOf(Color.Black.copy(alpha = 0.38f), Color.Transparent),
+                                        colors = listOf(Color.Black.copy(alpha = 0.26f), Color.Transparent),
                                         startX = 0f,
                                         endX = shadowWidth,
                                     ),
@@ -317,7 +325,7 @@ fun FullSizeKeyboardView(
                             if (scrollState.value < scrollState.maxValue) {
                                 drawRect(
                                     brush = Brush.horizontalGradient(
-                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.38f)),
+                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.26f)),
                                         startX = size.width - shadowWidth,
                                         endX = size.width,
                                     ),
