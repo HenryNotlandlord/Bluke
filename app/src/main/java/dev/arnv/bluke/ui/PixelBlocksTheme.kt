@@ -1067,14 +1067,87 @@ private val PIXEL_FONT: Map<Char, List<String>> = mapOf(
     '№' to listOf("##.##", "#.#.#", "##.##", "...#.", "..#..", ".#.##", "#..##"),
 )
 
+// Lowercase glyphs: x-height sits in rows 2..6 so they line up with the 7-row uppercase grid.
+// Descender glyphs (g, j, p, q, y, ...) add one extra row below the baseline.
+private val PIXEL_LOWER_FONT: Map<Char, List<String>> = mapOf(
+    'a' to listOf(".....", ".....", ".###.", "....#", ".####", "#...#", ".####"),
+    'b' to listOf("#....", "#....", "####.", "#...#", "#...#", "#...#", "####."),
+    'c' to listOf(".....", ".....", ".###.", "#...#", "#....", "#...#", ".###."),
+    'd' to listOf("....#", "....#", ".####", "#...#", "#...#", "#...#", ".####"),
+    'e' to listOf(".....", ".....", ".###.", "#...#", "#####", "#....", ".###."),
+    'f' to listOf("..##.", ".#...", "###..", ".#...", ".#...", ".#...", ".#..."),
+    'g' to listOf(".....", ".....", ".####", "#...#", "#...#", ".####", "....#", ".###."),
+    'h' to listOf("#....", "#....", "####.", "#...#", "#...#", "#...#", "#...#"),
+    'i' to listOf("..#..", ".....", "..#..", "..#..", "..#..", "..#..", ".###."),
+    'j' to listOf("...#.", ".....", "...#.", "...#.", "...#.", "...#.", "#..#.", ".###."),
+    'k' to listOf("#....", "#....", "#..#.", "#.#..", "##...", "#.#..", "#..#."),
+    'l' to listOf(".#...", ".#...", ".#...", ".#...", ".#...", ".#...", "..##."),
+    'm' to listOf(".....", ".....", "#####", "#.#.#", "#.#.#", "#.#.#", "#.#.#"),
+    'n' to listOf(".....", ".....", "####.", "#...#", "#...#", "#...#", "#...#"),
+    'o' to listOf(".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###."),
+    'p' to listOf(".....", ".....", "####.", "#...#", "#...#", "####.", "#....", "#...."),
+    'q' to listOf(".....", ".....", ".####", "#...#", "#...#", ".####", "....#", "....#"),
+    'r' to listOf(".....", ".....", "#.##.", "##...", "#....", "#....", "#...."),
+    's' to listOf(".....", ".....", ".###.", "#....", ".###.", "....#", "####."),
+    't' to listOf(".....", ".#...", "###..", ".#...", ".#...", ".#...", "..##."),
+    'u' to listOf(".....", ".....", "#...#", "#...#", "#...#", "#...#", ".####"),
+    'v' to listOf(".....", ".....", "#...#", "#...#", "#...#", ".#.#.", "..#.."),
+    'w' to listOf(".....", ".....", "#...#", "#...#", "#.#.#", "#.#.#", ".#.#."),
+    'x' to listOf(".....", ".....", "#...#", ".#.#.", "..#..", ".#.#.", "#...#"),
+    'y' to listOf(".....", ".....", "#...#", "#...#", "#...#", ".####", "....#", ".###."),
+    'z' to listOf(".....", ".....", "#####", "...#.", "..#..", ".#...", "#####"),
+    // Cyrillic lowercase glyphs for the Russian character layout.
+    'а' to listOf(".....", ".....", ".###.", "....#", ".####", "#...#", ".####"),
+    'б' to listOf(".....", ".....", "..##.", ".#...", "####.", "#...#", "####."),
+    'в' to listOf(".....", ".....", "####.", "#...#", "####.", "#...#", "####."),
+    'г' to listOf(".....", ".....", "#####", "#....", "#....", "#....", "#...."),
+    'д' to listOf(".....", ".....", "..##.", ".#..#", ".#..#", "#####", "#...#"),
+    'е' to listOf(".....", ".....", ".###.", "#...#", "#####", "#....", ".###."),
+    'ё' to listOf(".#.#.", ".....", ".###.", "#...#", "#####", "#....", ".###."),
+    'ж' to listOf(".....", ".....", "#.#.#", ".#.#.", "..#..", ".#.#.", "#.#.#"),
+    'з' to listOf(".....", ".....", "####.", "....#", ".###.", "....#", "####."),
+    'и' to listOf(".....", ".....", "#...#", "#..##", "#.#.#", "##..#", "#...#"),
+    'й' to listOf(".#.#.", ".....", "#...#", "#..##", "#.#.#", "##..#", "#...#"),
+    'к' to listOf(".....", ".....", "#..#.", "#.#..", "##...", "#.#..", "#..#."),
+    'л' to listOf(".....", ".....", ".####", ".#..#", ".#..#", ".#..#", "#...#"),
+    'м' to listOf(".....", ".....", "#...#", "##.##", "#.#.#", "#...#", "#...#"),
+    'н' to listOf(".....", ".....", "#...#", "#...#", "#####", "#...#", "#...#"),
+    'о' to listOf(".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###."),
+    'п' to listOf(".....", ".....", "#####", "#...#", "#...#", "#...#", "#...#"),
+    'р' to listOf(".....", ".....", "####.", "#...#", "#...#", "####.", "#....", "#...."),
+    'с' to listOf(".....", ".....", ".###.", "#...#", "#....", "#...#", ".###."),
+    'т' to listOf(".....", ".....", "#####", "..#..", "..#..", "..#..", "..#.."),
+    'у' to listOf(".....", ".....", "#...#", "#...#", "#...#", ".####", "....#", ".###."),
+    'ф' to listOf("..#..", "..#..", ".###.", "#.#.#", "#.#.#", ".###.", "..#..", "..#.."),
+    'х' to listOf(".....", ".....", "#...#", ".#.#.", "..#..", ".#.#.", "#...#"),
+    'ц' to listOf(".....", ".....", "#...#", "#...#", "#...#", "#...#", "#####", "....#"),
+    'ч' to listOf(".....", ".....", "#...#", "#...#", ".####", "....#", "....#"),
+    'ш' to listOf(".....", ".....", "#.#.#", "#.#.#", "#.#.#", "#.#.#", "#####"),
+    'щ' to listOf(".....", ".....", "#.#.#", "#.#.#", "#.#.#", "#.#.#", "#####", "....#"),
+    'ъ' to listOf(".....", ".....", "##...", ".#...", ".####", ".#..#", ".####"),
+    'ы' to listOf(".....", ".....", "#...#", "#...#", "####.", "#...#", "####."),
+    'ь' to listOf(".....", ".....", "#....", "#....", "####.", "#...#", "####."),
+    'э' to listOf(".....", ".....", "####.", "....#", ".####", "....#", "####."),
+    'ю' to listOf(".....", ".....", "#.###", "#.#.#", "###.#", "#.#.#", "#.###"),
+    'я' to listOf(".....", ".....", ".####", "#...#", ".####", ".#..#", "#...#"),
+)
+
 private fun pixelFontRows(ch: Char): List<String>? {
     val key = when (ch) {
         '−', '–', '—' -> '-'
-        'ё' -> 'Ё'
-        else -> ch.uppercaseChar()
+        else -> ch
     }
-    return PIXEL_FONT[key]
+    PIXEL_FONT[key]?.let { return it }
+    PIXEL_LOWER_FONT[key]?.let { return it }
+    // Fall back to the uppercase form for any lowercase glyph that is not defined.
+    val upper = key.uppercaseChar()
+    return PIXEL_FONT[upper] ?: PIXEL_LOWER_FONT[upper]
 }
+
+private fun pixelLineRows(line: String): Int =
+    line.maxOfOrNull { ch -> pixelFontRows(ch)?.size ?: GLYPH_ROWS }
+        ?.coerceAtLeast(GLYPH_ROWS)
+        ?: GLYPH_ROWS
 
 private fun DrawScope.drawPixelLines(
     lines: List<String>,
@@ -1087,32 +1160,28 @@ private fun DrawScope.drawPixelLines(
     if (visible.isEmpty() || rect.width <= 0f || rect.height <= 0f) return
     // Reserve a small margin for the pixel drop shadow so it stays inside the text area.
     val cols = visible.maxOf { it.length * CHAR_ADVANCE - 1 }.coerceAtLeast(1) + 0.4f
-    val rows = visible.size * GLYPH_ROWS + (visible.size - 1) * gapRows + 0.4f
+    val lineHeights = visible.map { pixelLineRows(it) }
+    val rows = lineHeights.sum() + (visible.size - 1) * gapRows + 0.4f
     val cell = minOf(rect.width / cols, rect.height / rows, maxCell).coerceAtLeast(0.35f)
     val textHeight = rows * cell
     var lineTop = rect.top + (rect.height - textHeight) / 2f
-    val advance = (GLYPH_ROWS + gapRows) * cell
 
-    visible.forEach { line ->
+    visible.forEachIndexed { index, line ->
         val lineCols = (line.length * CHAR_ADVANCE - 1).coerceAtLeast(1)
         val lineWidth = lineCols * cell
         var x = rect.left + (rect.width - lineWidth) / 2f
         line.forEach { ch ->
             val glyph = pixelFontRows(ch)
             if (glyph != null) {
-                val lower = ch in 'a'..'z' || ch in 'а'..'я' || ch == 'ё'
-                val rowHeight = if (lower) cell * 0.80f else cell
-                val glyphHeight = GLYPH_ROWS * rowHeight
-                val glyphTop = lineTop + (GLYPH_ROWS * cell - glyphHeight)
                 glyph.forEachIndexed { gy, row ->
                     row.forEachIndexed { gx, c ->
                         if (c == '#') {
                             val px = x + gx * cell
-                            val py = glyphTop + gy * rowHeight
+                            val py = lineTop + gy * cell
                             drawRect(
                                 color = Color.Black.copy(alpha = 0.48f),
                                 topLeft = Offset(px + cell * 0.22f, py + cell * 0.22f),
-                                size = Size(cell + 0.35f, rowHeight + 0.35f),
+                                size = Size(cell + 0.35f, cell + 0.35f),
                             )
                         }
                     }
@@ -1121,11 +1190,11 @@ private fun DrawScope.drawPixelLines(
                     row.forEachIndexed { gx, c ->
                         if (c == '#') {
                             val px = x + gx * cell
-                            val py = glyphTop + gy * rowHeight
+                            val py = lineTop + gy * cell
                             drawRect(
                                 color = color,
                                 topLeft = Offset(px, py),
-                                size = Size(cell + 0.35f, rowHeight + 0.35f),
+                                size = Size(cell + 0.35f, cell + 0.35f),
                             )
                         }
                     }
@@ -1133,7 +1202,7 @@ private fun DrawScope.drawPixelLines(
             }
             x += CHAR_ADVANCE * cell
         }
-        lineTop += advance
+        lineTop += (lineHeights[index] + gapRows) * cell
     }
 }
 
@@ -1150,7 +1219,9 @@ private fun DrawScope.drawPixelShifted(
     val colsShift = (shifted.length * CHAR_ADVANCE - 1) * shiftScale
     val combinedCols = maxOf(colsMain, colsShift).coerceAtLeast(1f) + 0.4f
     val gapRows = 1.2f
-    val totalRows = GLYPH_ROWS + gapRows + GLYPH_ROWS * shiftScale + 0.4f
+    val shiftRows = pixelLineRows(shifted)
+    val mainRows = pixelLineRows(main)
+    val totalRows = shiftRows * shiftScale + gapRows + mainRows + 0.4f
     val cell = minOf(rect.width / combinedCols, rect.height / totalRows, maxCell).coerceAtLeast(0.35f)
     val totalHeight = totalRows * cell
     val top = rect.top + (rect.height - totalHeight) / 2f
@@ -1158,10 +1229,10 @@ private fun DrawScope.drawPixelShifted(
         rect.left,
         top,
         rect.width,
-        GLYPH_ROWS * cell * shiftScale,
+        shiftRows * cell * shiftScale,
     )
     drawPixelLines(listOf(shifted), shiftRect, color.copy(alpha = 0.82f), cell * shiftScale, gapRows = 0f)
-    val mainTop = top + (GLYPH_ROWS * shiftScale + gapRows) * cell
-    val mainRect = PixelRect(rect.left, mainTop, rect.width, GLYPH_ROWS * cell)
+    val mainTop = top + (shiftRows * shiftScale + gapRows) * cell
+    val mainRect = PixelRect(rect.left, mainTop, rect.width, mainRows * cell)
     drawPixelLines(listOf(main), mainRect, color, cell, gapRows = 0f)
 }

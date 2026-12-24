@@ -35,7 +35,10 @@ fun KeyboardView(
     shortcutHints: Map<Int, String> = emptyMap(),
     onKeyPressChange: (Int, Boolean) -> Unit
 ) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+        LocalOwlArtVariant provides OwlLetterArt.variantFor(geometry),
+    ) {
         BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
@@ -157,6 +160,9 @@ fun KeyboardView(
             ) {
                 if (theme.pixelBlocks) {
                     PixelBlocksPlatePattern(modifier = Modifier.matchParentSize())
+                }
+                if (theme.owlLetter) {
+                    OwlLetterPlatePattern(modifier = Modifier.matchParentSize())
                 }
                 allKeys.forEach { key ->
                     val keyX = key.x

@@ -74,7 +74,10 @@ fun FullSizeKeyboardView(
     val currentOnKeyPressChange by rememberUpdatedState(onKeyPressChange)
     val scrollState = rememberScrollState()
 
-    androidx.compose.runtime.CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+        LocalOwlArtVariant provides OwlArtVariant.FULL,
+    ) {
         BoxWithConstraints(
             modifier = modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
@@ -245,6 +248,9 @@ fun FullSizeKeyboardView(
                     ) {
                         if (theme.pixelBlocks) {
                             PixelBlocksPlatePattern(modifier = Modifier.matchParentSize())
+                        }
+                        if (theme.owlLetter) {
+                            OwlLetterPlatePattern(modifier = Modifier.matchParentSize())
                         }
                         allKeys.forEach { key ->
                             val keyStyle = theme.styleFor(key)

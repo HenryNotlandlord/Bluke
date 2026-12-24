@@ -52,15 +52,8 @@ fun KeyCap(
     } else {
         null
     }
-    val owlVisual = if (owlLetter) {
-        remember(keyInfo?.keyCode, keyInfo?.legend, keyInfo?.category, keyBgColor, legendColor) {
-            OwlLetterSkin.visualFor(keyInfo, legend, keyBgColor, legendColor, fullSize = owlFullSize)
-        }
-    } else {
-        null
-    }
-    val effectiveBgColor = owlVisual?.background ?: pixelVisual?.background ?: keyBgColor
-    val effectiveLegendColor = owlVisual?.legend ?: pixelVisual?.legend ?: legendColor
+    val effectiveBgColor = pixelVisual?.background ?: keyBgColor
+    val effectiveLegendColor = pixelVisual?.legend ?: legendColor
     val keyBorderColor = effectiveBgColor.darker()
     val mediaIcon = PixelBlocksSkin.mediaIconFor(keyInfo?.keyCode)
 
@@ -144,33 +137,18 @@ fun KeyCap(
             )
         }
 
-        if (owlVisual != null) {
-            val innerW = (widthDp - 2f).coerceAtLeast(1f)
-            val innerH = (heightDp - 2f).coerceAtLeast(1f)
-            val seed = keyInfo?.styleId?.takeIf { it.isNotBlank() }?.hashCode()
-                ?: keyInfo?.keyCode
-                ?: legend.hashCode()
-            OwlLetterKeyFace(
-                visual = owlVisual,
+        if (owlLetter) {
+            // Owl Letter: the photo tile carries the complete print. No legend, hint or case overlay is drawn.
+            val owlVariant = LocalOwlArtVariant.current
+            val owlTile = remember(keyInfo?.keyCode, keyInfo?.x, keyWidthRatio, keyHeightRatio, owlVariant) {
+                OwlLetterArt.tileFor(keyInfo, owlVariant, keyWidthRatio, keyHeightRatio)
+            }
+            OwlLetterKeyCap(
+                tileId = owlTile,
+                widthRatio = keyWidthRatio,
+                heightRatio = keyHeightRatio,
                 isPressed = isPressed,
-                seed = seed,
-                widthRatio = keyWidthRatio,
-                heightRatio = keyHeightRatio,
-                modifier = Modifier.fillMaxSize(),
-            )
-            OwlLetterKeyOverlay(
-                visual = owlVisual,
-                widthRatio = keyWidthRatio,
-                heightRatio = keyHeightRatio,
-                innerW = innerW,
-                innerH = innerH,
                 legend = legend,
-                shiftedLegend = shiftedLegend,
-                hintText = shortcutHint,
-                mediaIcon = mediaIcon,
-                legendColor = effectiveLegendColor,
-                legendScale = legendScale,
-                unitDp = unitDp,
                 modifier = Modifier.fillMaxSize(),
             )
         } else if (pixelVisual != null) {

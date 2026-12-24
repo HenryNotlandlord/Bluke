@@ -1,0 +1,4450 @@
+{
+ "sourcePrimary": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+ "sourceSecondary": "image_什么猫头鹰给我写信了在未来世界人..._0.jpg",
+ "sliceCount": 144,
+ "tileHeightPx": 224,
+ "format": "WebP lossless RGBA with rounded 15% corner mask",
+ "tiles": [
+  {
+   "id": "esc",
+   "file": "owl_tiles_hd/esc.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    537,
+    114,
+    837,
+    414
+   ],
+   "sourceSize": [
+    300,
+    300
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "Esc",
+   "art": "navy key, gold compass rose and \"Esc\"",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f1",
+   "file": "owl_tiles_hd/f1.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    1161,
+    114,
+    1461,
+    414
+   ],
+   "sourceSize": [
+    300,
+    300
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "F1",
+   "art": "academy crest: Hufflepuff shield on red/gold",
+   "targets": [
+    "KEY_F1"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f2",
+   "file": "owl_tiles_hd/f2.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    1465,
+    114,
+    1766,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F2",
+   "art": "academy crest: Ravenclaw eagle crest on blue",
+   "targets": [
+    "KEY_F2"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f3",
+   "file": "owl_tiles_hd/f3.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    1769,
+    114,
+    2071,
+    414
+   ],
+   "sourceSize": [
+    302,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F3",
+   "art": "academy crest: Hufflepuff badger crest on gold",
+   "targets": [
+    "KEY_F3"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f4",
+   "file": "owl_tiles_hd/f4.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    2074,
+    114,
+    2375,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F4",
+   "art": "academy crest: Slytherin serpent crest on green",
+   "targets": [
+    "KEY_F4"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f5",
+   "file": "owl_tiles_hd/f5.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    2530,
+    114,
+    2831,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F5",
+   "art": "red flames summoning icon",
+   "targets": [
+    "KEY_F5"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f6",
+   "file": "owl_tiles_hd/f6.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    2835,
+    114,
+    3137,
+    414
+   ],
+   "sourceSize": [
+    302,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F6",
+   "art": "Ravenclaw eagle on dark blue tapestry",
+   "targets": [
+    "KEY_F6"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f7",
+   "file": "owl_tiles_hd/f7.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    3140,
+    114,
+    3441,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F7",
+   "art": "gold Quidditch trophy",
+   "targets": [
+    "KEY_F7"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f8",
+   "file": "owl_tiles_hd/f8.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    3445,
+    114,
+    3745,
+    414
+   ],
+   "sourceSize": [
+    300,
+    300
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "F8",
+   "art": "gold snitch clock on sage/gold",
+   "targets": [
+    "KEY_F8"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f9",
+   "file": "owl_tiles_hd/f9.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    3915,
+    114,
+    4217,
+    414
+   ],
+   "sourceSize": [
+    302,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F9",
+   "art": "Gryffindor lion shield on red plaid",
+   "targets": [
+    "KEY_F9"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f10",
+   "file": "owl_tiles_hd/f10.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    4220,
+    114,
+    4521,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F10",
+   "art": "Ravenclaw eagle on blue plaid",
+   "targets": [
+    "KEY_F10"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f11",
+   "file": "owl_tiles_hd/f11.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    4524,
+    114,
+    4825,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F11",
+   "art": "Hufflepuff badger on gold",
+   "targets": [
+    "KEY_F11"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f12",
+   "file": "owl_tiles_hd/f12.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    4828,
+    114,
+    5129,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "F12",
+   "art": "Slytherin \"S12\" serpent tile",
+   "targets": [
+    "KEY_F12"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "prtsc",
+   "file": "owl_tiles_hd/prtsc.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    5229,
+    114,
+    5530,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "Print",
+   "art": "brown print with plaid strip, \"Print\"",
+   "targets": [
+    "KEY_PRINTSCREEN"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "scrolllock",
+   "file": "owl_tiles_hd/scrolllock.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    5536,
+    114,
+    5837,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "Lock",
+   "art": "cream/brown \"Lock\" with plaid strip",
+   "targets": [
+    "KEY_SCROLLLOCK"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "pause",
+   "file": "owl_tiles_hd/pause.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 0,
+   "box": [
+    5843,
+    114,
+    6144,
+    414
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "Pause",
+   "art": "cream/brown \"Pause\" with plaid strip",
+   "targets": [
+    "KEY_PAUSE"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "grave",
+   "file": "owl_tiles_hd/grave.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    537,
+    501,
+    837,
+    802
+   ],
+   "sourceSize": [
+    300,
+    301
+   ],
+   "tileSize": [
+    223,
+    224
+   ],
+   "units": 1,
+   "printed": "~ / `",
+   "art": "dark round academy badge",
+   "targets": [
+    "KEY_GRAVE"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n1",
+   "file": "owl_tiles_hd/n1.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    843,
+    501,
+    1144,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "1",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_1"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n2",
+   "file": "owl_tiles_hd/n2.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    1150,
+    501,
+    1451,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "2",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_2"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n3",
+   "file": "owl_tiles_hd/n3.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    1457,
+    501,
+    1758,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "3",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_3"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n4",
+   "file": "owl_tiles_hd/n4.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    1764,
+    501,
+    2065,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "4",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_4"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n5",
+   "file": "owl_tiles_hd/n5.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    2071,
+    501,
+    2372,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "5",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_5"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n6",
+   "file": "owl_tiles_hd/n6.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    2378,
+    501,
+    2679,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "6",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_6"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n7",
+   "file": "owl_tiles_hd/n7.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    2685,
+    501,
+    2986,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "7",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_7"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n8",
+   "file": "owl_tiles_hd/n8.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    2992,
+    501,
+    3293,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "8",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_8"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n9",
+   "file": "owl_tiles_hd/n9.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    3299,
+    501,
+    3599,
+    802
+   ],
+   "sourceSize": [
+    300,
+    301
+   ],
+   "tileSize": [
+    223,
+    224
+   ],
+   "units": 1,
+   "printed": "9",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_9"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n0",
+   "file": "owl_tiles_hd/n0.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    3605,
+    501,
+    3906,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "0",
+   "art": "big wizard bust with corner symbols",
+   "targets": [
+    "KEY_0"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "minus",
+   "file": "owl_tiles_hd/minus.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    3912,
+    501,
+    4213,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "_ / -",
+   "art": "grey-green wizard bust, symbol \"-\"",
+   "targets": [
+    "KEY_MINUS"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "equal",
+   "file": "owl_tiles_hd/equal.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    4219,
+    501,
+    4520,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "+ / =",
+   "art": "grey-green wizard bust, symbol \"=\"",
+   "targets": [
+    "KEY_EQUAL"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "backspace",
+   "file": "owl_tiles_hd/backspace.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    4526,
+    501,
+    5134,
+    802
+   ],
+   "sourceSize": [
+    608,
+    301
+   ],
+   "tileSize": [
+    452,
+    224
+   ],
+   "units": 2,
+   "printed": "Backspace",
+   "art": "brick wall with 9 3/4 sign",
+   "targets": [
+    "KEY_BACKSPACE"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "insert",
+   "file": "owl_tiles_hd/insert.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    5229,
+    501,
+    5530,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "Ins",
+   "art": "red lion-shield with \"Ins\"",
+   "targets": [
+    "KEY_INSERT"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "home",
+   "file": "owl_tiles_hd/home.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    5536,
+    501,
+    5837,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "Home",
+   "art": "cream \"Home\" with soft mountain",
+   "targets": [
+    "KEY_HOME"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "pageup",
+   "file": "owl_tiles_hd/pageup.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    5843,
+    501,
+    6144,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "Pg up",
+   "art": "gold honeypot/badger shield with \"Pg up\"",
+   "targets": [
+    "KEY_PAGEUP"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "numlock",
+   "file": "owl_tiles_hd/numlock.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    6227,
+    501,
+    6528,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "Num",
+   "art": "red wizard with staff, \"Num\"",
+   "targets": [
+    "KEY_NUMLOCK"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "np_divide",
+   "file": "owl_tiles_hd/np_divide.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    6534,
+    501,
+    6835,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "/",
+   "art": "blue-grey \"/\" shield and portrait",
+   "targets": [
+    "KEY_NUMPAD_DIVIDE"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np_multiply",
+   "file": "owl_tiles_hd/np_multiply.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    6841,
+    501,
+    7142,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "*",
+   "art": "gold \"*\" cross and portrait",
+   "targets": [
+    "KEY_NUMPAD_MULTIPLY"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np_subtract",
+   "file": "owl_tiles_hd/np_subtract.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 1,
+   "box": [
+    7148,
+    501,
+    7449,
+    802
+   ],
+   "sourceSize": [
+    301,
+    301
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "-",
+   "art": "sage \"-\" and portrait",
+   "targets": [
+    "KEY_NUMPAD_SUBTRACT"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "tab",
+   "file": "owl_tiles_hd/tab.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    537,
+    810,
+    991,
+    1108
+   ],
+   "sourceSize": [
+    454,
+    298
+   ],
+   "tileSize": [
+    341,
+    224
+   ],
+   "units": 1.5,
+   "printed": "Tab",
+   "art": "fog-blue patchwork with gold \"Tab\" and arrows",
+   "targets": [
+    "KEY_TAB"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "q",
+   "file": "owl_tiles_hd/q.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    997,
+    810,
+    1298,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "q",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_Q"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "w",
+   "file": "owl_tiles_hd/w.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    1304,
+    810,
+    1605,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "w",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_W"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "e",
+   "file": "owl_tiles_hd/e.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    1611,
+    810,
+    1912,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "e",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_E"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "r",
+   "file": "owl_tiles_hd/r.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    1918,
+    810,
+    2218,
+    1108
+   ],
+   "sourceSize": [
+    300,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "r",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_R"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "t",
+   "file": "owl_tiles_hd/t.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    2224,
+    810,
+    2525,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "t",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_T"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "y",
+   "file": "owl_tiles_hd/y.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    2531,
+    810,
+    2832,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "y",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_Y"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "u",
+   "file": "owl_tiles_hd/u.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    2838,
+    810,
+    3139,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "u",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_U"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "i",
+   "file": "owl_tiles_hd/i.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    3145,
+    810,
+    3446,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "i",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_I"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "o",
+   "file": "owl_tiles_hd/o.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    3452,
+    810,
+    3753,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "o",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_O"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "p",
+   "file": "owl_tiles_hd/p.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    3759,
+    810,
+    4060,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "p",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_P"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "lbracket",
+   "file": "owl_tiles_hd/lbracket.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    4066,
+    810,
+    4367,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "{ / [",
+   "art": "cream bracket with script quote and shield",
+   "targets": [
+    "KEY_LBRACKET"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "rbracket",
+   "file": "owl_tiles_hd/rbracket.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    4373,
+    810,
+    4674,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "} / ]",
+   "art": "cream bracket with script quote and shield",
+   "targets": [
+    "KEY_RBRACKET"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "backslash",
+   "file": "owl_tiles_hd/backslash.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    4680,
+    810,
+    5134,
+    1108
+   ],
+   "sourceSize": [
+    454,
+    298
+   ],
+   "tileSize": [
+    341,
+    224
+   ],
+   "units": 1.5,
+   "printed": "\\",
+   "art": "fog-blue Hedwig owl with letter",
+   "targets": [
+    "KEY_BACKSLASH"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "delete",
+   "file": "owl_tiles_hd/delete.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    5229,
+    810,
+    5530,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "Del",
+   "art": "steel-blue bird banner with \"Del\"",
+   "targets": [
+    "KEY_DELETE"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "end",
+   "file": "owl_tiles_hd/end.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    5536,
+    810,
+    5837,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "End",
+   "art": "cream \"End\" with soft mountain",
+   "targets": [
+    "KEY_END"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "pagedown",
+   "file": "owl_tiles_hd/pagedown.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    5843,
+    810,
+    6144,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "Pg dn",
+   "art": "sage serpent banner with \"Pg dn\"",
+   "targets": [
+    "KEY_PAGEDOWN"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "np7",
+   "file": "owl_tiles_hd/np7.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    6227,
+    810,
+    6528,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "7",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_7"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np8",
+   "file": "owl_tiles_hd/np8.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    6534,
+    810,
+    6835,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "8",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_8"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np9",
+   "file": "owl_tiles_hd/np9.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    6841,
+    810,
+    7142,
+    1108
+   ],
+   "sourceSize": [
+    301,
+    298
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "9",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_9"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np_add",
+   "file": "owl_tiles_hd/np_add.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 2,
+   "box": [
+    7148,
+    810,
+    7449,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    603
+   ],
+   "tileSize": [
+    112,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "\"plattform 9 3/4\" Hedwig in cage, cream/brick, tall 1x2",
+   "targets": [
+    "KEY_NUMPAD_ADD"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "caps",
+   "file": "owl_tiles_hd/caps.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    537,
+    1114,
+    1068,
+    1413
+   ],
+   "sourceSize": [
+    531,
+    299
+   ],
+   "tileSize": [
+    398,
+    224
+   ],
+   "units": 1.75,
+   "printed": "Caps",
+   "art": "amber: cauldron, books, candle, gold \"Caps\"",
+   "targets": [
+    "KEY_CAPSLOCK"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "a",
+   "file": "owl_tiles_hd/a.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    1074,
+    1114,
+    1374,
+    1413
+   ],
+   "sourceSize": [
+    300,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "a",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_A"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "s",
+   "file": "owl_tiles_hd/s.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    1380,
+    1114,
+    1681,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "s",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_S"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "d",
+   "file": "owl_tiles_hd/d.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    1687,
+    1114,
+    1988,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "d",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_D"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "f",
+   "file": "owl_tiles_hd/f.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    1994,
+    1114,
+    2295,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "f",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_F"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "g",
+   "file": "owl_tiles_hd/g.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    2301,
+    1114,
+    2602,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "g",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_G"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "h",
+   "file": "owl_tiles_hd/h.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    2608,
+    1114,
+    2909,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "h",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_H"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "j",
+   "file": "owl_tiles_hd/j.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    2915,
+    1114,
+    3216,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "j",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_J"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "k",
+   "file": "owl_tiles_hd/k.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    3222,
+    1114,
+    3523,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "k",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_K"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "l",
+   "file": "owl_tiles_hd/l.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    3529,
+    1114,
+    3830,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "l",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_L"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "semicolon",
+   "file": "owl_tiles_hd/semicolon.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    3836,
+    1114,
+    4137,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": ": / ;",
+   "art": "cream punctuation with script quote and shield",
+   "targets": [
+    "KEY_SEMICOLON"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "apostrophe",
+   "file": "owl_tiles_hd/apostrophe.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    4143,
+    1114,
+    4443,
+    1413
+   ],
+   "sourceSize": [
+    300,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "\" / '",
+   "art": "cream apostrophe with script quote and shield",
+   "targets": [
+    "KEY_APOSTROPHE"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "enter",
+   "file": "owl_tiles_hd/enter.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    4449,
+    1114,
+    5134,
+    1413
+   ],
+   "sourceSize": [
+    685,
+    299
+   ],
+   "tileSize": [
+    513,
+    224
+   ],
+   "units": 2.25,
+   "printed": "Enter",
+   "art": "red-brown brick wall, 9 3/4 cart scene",
+   "targets": [
+    "KEY_ENTER"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "np4",
+   "file": "owl_tiles_hd/np4.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    6227,
+    1114,
+    6528,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "4",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_4"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np5",
+   "file": "owl_tiles_hd/np5.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    6534,
+    1114,
+    6835,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "5",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_5"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np6",
+   "file": "owl_tiles_hd/np6.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 3,
+   "box": [
+    6841,
+    1114,
+    7142,
+    1413
+   ],
+   "sourceSize": [
+    301,
+    299
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "6",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_6"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "lshift",
+   "file": "owl_tiles_hd/lshift.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    537,
+    1424,
+    1221,
+    1724
+   ],
+   "sourceSize": [
+    684,
+    300
+   ],
+   "tileSize": [
+    511,
+    224
+   ],
+   "units": 2.25,
+   "printed": "Shift",
+   "art": "dusty pink/blue arched arcade building",
+   "targets": [
+    "MOD_LSHIFT"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "z",
+   "file": "owl_tiles_hd/z.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    1227,
+    1424,
+    1528,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "z",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_Z"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "x",
+   "file": "owl_tiles_hd/x.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    1534,
+    1424,
+    1835,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "x",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_X"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "c",
+   "file": "owl_tiles_hd/c.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    1841,
+    1424,
+    2142,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "c",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_C"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "v",
+   "file": "owl_tiles_hd/v.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    2148,
+    1424,
+    2449,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "v",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_V"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "b",
+   "file": "owl_tiles_hd/b.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    2455,
+    1424,
+    2756,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "b",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_B"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "n",
+   "file": "owl_tiles_hd/n.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    2762,
+    1424,
+    3062,
+    1724
+   ],
+   "sourceSize": [
+    300,
+    300
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "n",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_N"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "m",
+   "file": "owl_tiles_hd/m.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    3068,
+    1424,
+    3369,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "m",
+   "art": "cream lowercase gold serif with script quote and small shield",
+   "targets": [
+    "KEY_M"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "comma",
+   "file": "owl_tiles_hd/comma.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    3375,
+    1424,
+    3676,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "< / ,",
+   "art": "cream comma with script quote and shield",
+   "targets": [
+    "KEY_COMMA"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "period",
+   "file": "owl_tiles_hd/period.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    3682,
+    1424,
+    3983,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "> / .",
+   "art": "cream period with script quote and shield",
+   "targets": [
+    "KEY_PERIOD"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "slash",
+   "file": "owl_tiles_hd/slash.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    3989,
+    1424,
+    4290,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "? / /",
+   "art": "cream slash with script quote and shield",
+   "targets": [
+    "KEY_SLASH"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "rshift",
+   "file": "owl_tiles_hd/rshift.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    4296,
+    1424,
+    4827,
+    1724
+   ],
+   "sourceSize": [
+    531,
+    300
+   ],
+   "tileSize": [
+    396,
+    224
+   ],
+   "units": 1.75,
+   "printed": "Shift",
+   "art": "grey/white fine checker with small chess piece",
+   "targets": [
+    "MOD_RSHIFT"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "up_75",
+   "file": "owl_tiles_hd/up_75.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    4833,
+    1424,
+    5134,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "navy night Hogwarts castle with moon (up-arrow position in 65/75%)",
+   "targets": [
+    "KEY_UP"
+   ],
+   "pools": [
+    "primary_65_75"
+   ]
+  },
+  {
+   "id": "broom_up",
+   "file": "owl_tiles_hd/broom_up.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    5536,
+    1424,
+    5837,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "cream with vertical broom/wand (up-arrow position in 108)",
+   "targets": [
+    "KEY_UP"
+   ],
+   "pools": [
+    "primary_108"
+   ]
+  },
+  {
+   "id": "np1",
+   "file": "owl_tiles_hd/np1.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    6227,
+    1424,
+    6528,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "1",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_1"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np2",
+   "file": "owl_tiles_hd/np2.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    6534,
+    1424,
+    6835,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "2",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_2"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np3",
+   "file": "owl_tiles_hd/np3.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    6841,
+    1424,
+    7142,
+    1724
+   ],
+   "sourceSize": [
+    301,
+    300
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "3",
+   "art": "cream gold digit with script quote",
+   "targets": [
+    "KEY_NUMPAD_3"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np_enter",
+   "file": "owl_tiles_hd/np_enter.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 4,
+   "box": [
+    7148,
+    1424,
+    7449,
+    2035
+   ],
+   "sourceSize": [
+    301,
+    611
+   ],
+   "tileSize": [
+    110,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "dark navy knight armor on checkerboard, tall 1x2",
+   "targets": [
+    "KEY_NUMPAD_ENTER"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "lctrl",
+   "file": "owl_tiles_hd/lctrl.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    537,
+    1738,
+    914,
+    2035
+   ],
+   "sourceSize": [
+    377,
+    297
+   ],
+   "tileSize": [
+    284,
+    224
+   ],
+   "units": 1.25,
+   "printed": "Ctrl",
+   "art": "red key, golden snitch with wings, gold \"Ctrl\"",
+   "targets": [
+    "MOD_LCTRL"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "lwin",
+   "file": "owl_tiles_hd/lwin.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    920,
+    1738,
+    1298,
+    2035
+   ],
+   "sourceSize": [
+    378,
+    297
+   ],
+   "tileSize": [
+    285,
+    224
+   ],
+   "units": 1.25,
+   "printed": "Win / Meta",
+   "art": "blue argyle with white eagle shield",
+   "targets": [
+    "MOD_LWIN"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "lalt",
+   "file": "owl_tiles_hd/lalt.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    1304,
+    1738,
+    1681,
+    2035
+   ],
+   "sourceSize": [
+    377,
+    297
+   ],
+   "tileSize": [
+    284,
+    224
+   ],
+   "units": 1.25,
+   "printed": "Alt",
+   "art": "sage key, potion bottle and test tubes, \"Alt\"",
+   "targets": [
+    "MOD_LALT"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "space",
+   "file": "owl_tiles_hd/space.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    1687,
+    1738,
+    3599,
+    2035
+   ],
+   "sourceSize": [
+    1912,
+    297
+   ],
+   "tileSize": [
+    1442,
+    224
+   ],
+   "units": 6.25,
+   "printed": "Space",
+   "art": "cream envelopes and Harry reaching, brown base",
+   "targets": [
+    "KEY_SPACE"
+   ],
+   "pools": [
+    "primary_625"
+   ]
+  },
+  {
+   "id": "shield_slytherin",
+   "file": "owl_tiles_hd/shield_slytherin.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    3605,
+    1738,
+    3983,
+    2035
+   ],
+   "sourceSize": [
+    378,
+    297
+   ],
+   "tileSize": [
+    285,
+    224
+   ],
+   "units": 1.25,
+   "printed": null,
+   "art": "green argyle with white serpent shield (right Ctrl)",
+   "targets": [
+    "MOD_RCTRL"
+   ],
+   "pools": [
+    "primary_rc",
+    "pool_ctrl125"
+   ]
+  },
+  {
+   "id": "alt2",
+   "file": "owl_tiles_hd/alt2.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    3989,
+    1738,
+    4367,
+    2035
+   ],
+   "sourceSize": [
+    378,
+    297
+   ],
+   "tileSize": [
+    285,
+    224
+   ],
+   "units": 1.25,
+   "printed": "Alt",
+   "art": "gold key, \"Alt\" bottle with notes",
+   "targets": [
+    "MOD_RALT"
+   ],
+   "pools": [
+    "primary_ralt"
+   ]
+  },
+  {
+   "id": "win2",
+   "file": "owl_tiles_hd/win2.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    4373,
+    1738,
+    4750,
+    2035
+   ],
+   "sourceSize": [
+    377,
+    297
+   ],
+   "tileSize": [
+    284,
+    224
+   ],
+   "units": 1.25,
+   "printed": "Win",
+   "art": "blue-grey with dark hexagon \"Win\" key",
+   "targets": [
+    "MOD_RWIN"
+   ],
+   "pools": [
+    "primary_rwin",
+    "pool_win125"
+   ]
+  },
+  {
+   "id": "shield_lion",
+   "file": "owl_tiles_hd/shield_lion.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    4756,
+    1738,
+    5134,
+    2035
+   ],
+   "sourceSize": [
+    378,
+    297
+   ],
+   "tileSize": [
+    285,
+    224
+   ],
+   "units": 1.25,
+   "printed": null,
+   "art": "red/gold argyle with lion shield (Menu)",
+   "targets": [
+    "KEY_MENU"
+   ],
+   "pools": [
+    "primary_menu"
+   ]
+  },
+  {
+   "id": "broom_left",
+   "file": "owl_tiles_hd/broom_left.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    5229,
+    1738,
+    5530,
+    2035
+   ],
+   "sourceSize": [
+    301,
+    297
+   ],
+   "tileSize": [
+    227,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "cream with broom pointing right",
+   "targets": [
+    "KEY_LEFT"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "patchwork_down",
+   "file": "owl_tiles_hd/patchwork_down.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    5536,
+    1738,
+    5837,
+    2035
+   ],
+   "sourceSize": [
+    301,
+    297
+   ],
+   "tileSize": [
+    227,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "red/blue/yellow/olive geometric patchwork",
+   "targets": [
+    "KEY_DOWN"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "broom_right",
+   "file": "owl_tiles_hd/broom_right.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    5843,
+    1738,
+    6144,
+    2035
+   ],
+   "sourceSize": [
+    301,
+    297
+   ],
+   "tileSize": [
+    227,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "cream with broom pointing left",
+   "targets": [
+    "KEY_RIGHT"
+   ],
+   "pools": [
+    "primary"
+   ]
+  },
+  {
+   "id": "np0",
+   "file": "owl_tiles_hd/np0.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    6227,
+    1738,
+    6835,
+    2035
+   ],
+   "sourceSize": [
+    608,
+    297
+   ],
+   "tileSize": [
+    459,
+    224
+   ],
+   "units": 2,
+   "printed": "0",
+   "art": "cream wide key, gold staircase interior line art",
+   "targets": [
+    "KEY_NUMPAD_0"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "np_decimal",
+   "file": "owl_tiles_hd/np_decimal.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 5,
+   "box": [
+    6841,
+    1738,
+    7142,
+    2035
+   ],
+   "sourceSize": [
+    301,
+    297
+   ],
+   "tileSize": [
+    227,
+    224
+   ],
+   "units": 1,
+   "printed": ".",
+   "art": "sage key, pink cake \"HAPPEE BIRTHDAE HARRY\"",
+   "targets": [
+    "KEY_NUMPAD_DECIMAL"
+   ],
+   "pools": [
+    "primary",
+    "numpad"
+   ]
+  },
+  {
+   "id": "s_ins",
+   "file": "owl_tiles_hd/s_ins.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 6,
+   "box": [
+    530.0,
+    2478,
+    832.8299999999999,
+    2782
+   ],
+   "sourceSize": [
+    303,
+    304
+   ],
+   "tileSize": [
+    223,
+    224
+   ],
+   "units": 1,
+   "printed": "Ins",
+   "art": "red key, wizard in hat, gold \"Ins\" banner",
+   "targets": [
+    "KEY_INSERT"
+   ],
+   "pools": [
+    "pool_insert"
+   ]
+  },
+  {
+   "id": "s_tilde",
+   "file": "owl_tiles_hd/s_tilde.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 6,
+   "box": [
+    836.8299999999999,
+    2478,
+    1139.6599999999999,
+    2782
+   ],
+   "sourceSize": [
+    303,
+    304
+   ],
+   "tileSize": [
+    223,
+    224
+   ],
+   "units": 1,
+   "printed": "~",
+   "art": "red key, hooded figure, gold \"~\" banner",
+   "targets": [
+    "KEY_GRAVE"
+   ],
+   "pools": [
+    "pool_grave"
+   ]
+  },
+  {
+   "id": "s_del",
+   "file": "owl_tiles_hd/s_del.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 6,
+   "box": [
+    1143.6599999999999,
+    2478,
+    1446.49,
+    2782
+   ],
+   "sourceSize": [
+    302,
+    304
+   ],
+   "tileSize": [
+    223,
+    224
+   ],
+   "units": 1,
+   "printed": "Del",
+   "art": "gold key, young wizard, vertical \"Del\" banner",
+   "targets": [
+    "KEY_DELETE"
+   ],
+   "pools": [
+    "pool_delete"
+   ]
+  },
+  {
+   "id": "s_snitch_crest",
+   "file": "owl_tiles_hd/s_snitch_crest.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 6,
+   "box": [
+    1450.49,
+    2478,
+    1753.32,
+    2782
+   ],
+   "sourceSize": [
+    303,
+    304
+   ],
+   "tileSize": [
+    223,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "cream/gold golden snitch crest",
+   "targets": [
+    "KEY_ESC",
+    "KEY_HOME",
+    "KEY_END"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_934_badge",
+   "file": "owl_tiles_hd/s_934_badge.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 6,
+   "box": [
+    1757.32,
+    2478,
+    2060.1499999999996,
+    2782
+   ],
+   "sourceSize": [
+    303,
+    304
+   ],
+   "tileSize": [
+    223,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "navy round 9 3/4 badge with gold rays",
+   "targets": [
+    "KEY_ESC",
+    "KEY_GRAVE"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_hedwig",
+   "file": "owl_tiles_hd/s_hedwig.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 6,
+   "box": [
+    2064.1499999999996,
+    2478,
+    2366.98,
+    2782
+   ],
+   "sourceSize": [
+    303,
+    304
+   ],
+   "tileSize": [
+    223,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "navy Hedwig owl with letter",
+   "targets": [
+    "KEY_ESC",
+    "KEY_BACKSLASH"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_space625_alt",
+   "file": "owl_tiles_hd/s_space625_alt.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R4",
+   "rowIndex": 6,
+   "box": [
+    3358,
+    2478,
+    5240,
+    2782
+   ],
+   "sourceSize": [
+    1882,
+    304
+   ],
+   "tileSize": [
+    1387,
+    224
+   ],
+   "units": 6.25,
+   "printed": "Space",
+   "art": "6.25U cream/brown, six students at long table",
+   "targets": [
+    "KEY_SPACE"
+   ],
+   "pools": [
+    "pool_space625"
+   ]
+  },
+  {
+   "id": "s_pgup",
+   "file": "owl_tiles_hd/s_pgup.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 7,
+   "box": [
+    530.0,
+    2816,
+    836.3299999999999,
+    3120
+   ],
+   "sourceSize": [
+    306,
+    304
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "PgUp",
+   "art": "blue-grey key, woman portrait, vertical \"PgUp\"",
+   "targets": [
+    "KEY_PAGEUP"
+   ],
+   "pools": [
+    "pool_pageup"
+   ]
+  },
+  {
+   "id": "s_r_shield",
+   "file": "owl_tiles_hd/s_r_shield.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 7,
+   "box": [
+    840.3299999999999,
+    2816,
+    1146.6599999999999,
+    3120
+   ],
+   "sourceSize": [
+    307,
+    304
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": "R",
+   "art": "cream key, blue shield with \"R\"",
+   "targets": [
+    "KEY_ESC",
+    "KEY_HOME"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_pgdn",
+   "file": "owl_tiles_hd/s_pgdn.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 7,
+   "box": [
+    1150.6599999999999,
+    2816,
+    1456.99,
+    3120
+   ],
+   "sourceSize": [
+    306,
+    304
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "PgDn",
+   "art": "sage key, blonde portrait, vertical \"PgDn\"",
+   "targets": [
+    "KEY_PAGEDOWN"
+   ],
+   "pools": [
+    "pool_pagedown"
+   ]
+  },
+  {
+   "id": "s_space7",
+   "file": "owl_tiles_hd/s_space7.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R3",
+   "rowIndex": 7,
+   "box": [
+    3355,
+    2816,
+    5259,
+    3120
+   ],
+   "sourceSize": [
+    1904,
+    304
+   ],
+   "tileSize": [
+    1403,
+    224
+   ],
+   "units": 7,
+   "printed": "Space",
+   "art": "7U Hogwarts Express train on viaduct with clouds",
+   "targets": [
+    "KEY_SPACE"
+   ],
+   "pools": [
+    "pool_space7"
+   ]
+  },
+  {
+   "id": "s_s_shield",
+   "file": "owl_tiles_hd/s_s_shield.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 8,
+   "box": [
+    530.0,
+    3144,
+    834.6700000000001,
+    3448
+   ],
+   "sourceSize": [
+    305,
+    304
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "S",
+   "art": "cream key with green Slytherin shield \"S\"",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_g_shield",
+   "file": "owl_tiles_hd/s_g_shield.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 8,
+   "box": [
+    838.6700000000001,
+    3144,
+    1143.3400000000001,
+    3448
+   ],
+   "sourceSize": [
+    304,
+    304
+   ],
+   "tileSize": [
+    224,
+    224
+   ],
+   "units": 1,
+   "printed": "G",
+   "art": "cream key with red Gryffindor shield \"G\"",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_h_shield",
+   "file": "owl_tiles_hd/s_h_shield.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 8,
+   "box": [
+    1147.3400000000001,
+    3144,
+    1452.01,
+    3448
+   ],
+   "sourceSize": [
+    305,
+    304
+   ],
+   "tileSize": [
+    225,
+    224
+   ],
+   "units": 1,
+   "printed": "H",
+   "art": "cream key with gold Hufflepuff shield \"H\"",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_castle",
+   "file": "owl_tiles_hd/s_castle.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 8,
+   "box": [
+    1560,
+    3144,
+    2013,
+    3448
+   ],
+   "sourceSize": [
+    453,
+    304
+   ],
+   "tileSize": [
+    334,
+    224
+   ],
+   "units": 1.5,
+   "printed": null,
+   "art": "clouds with Hogwarts castle, 1.5U",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_spare_15u"
+   ]
+  },
+  {
+   "id": "s_wands_225",
+   "file": "owl_tiles_hd/s_wands_225.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 8,
+   "box": [
+    3358,
+    3144,
+    4043,
+    3448
+   ],
+   "sourceSize": [
+    685,
+    304
+   ],
+   "tileSize": [
+    505,
+    224
+   ],
+   "units": 2.25,
+   "printed": null,
+   "art": "2.25U cream: hands holding wands with sparkles (Enter alt)",
+   "targets": [
+    "KEY_ENTER"
+   ],
+   "pools": [
+    "pool_enter225"
+   ]
+  },
+  {
+   "id": "s_caps_bb",
+   "file": "owl_tiles_hd/s_caps_bb.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 9,
+   "box": [
+    533,
+    3468,
+    1046,
+    3772
+   ],
+   "sourceSize": [
+    513,
+    304
+   ],
+   "tileSize": [
+    378,
+    224
+   ],
+   "units": 1.75,
+   "printed": "Caps",
+   "art": "1.75U gold: butterbeer mugs, gold \"Caps\"",
+   "targets": [
+    "KEY_CAPSLOCK"
+   ],
+   "pools": [
+    "pool_spare_175u"
+   ]
+  },
+  {
+   "id": "s_enter_book",
+   "file": "owl_tiles_hd/s_enter_book.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 9,
+   "box": [
+    1077,
+    3468,
+    1589,
+    3772
+   ],
+   "sourceSize": [
+    512,
+    304
+   ],
+   "tileSize": [
+    377,
+    224
+   ],
+   "units": 1.75,
+   "printed": "Enter",
+   "art": "1.75U red-brown: open book and quill, \"Enter\"",
+   "targets": [
+    "KEY_ENTER",
+    "MOD_RSHIFT"
+   ],
+   "pools": [
+    "pool_spare_175u"
+   ]
+  },
+  {
+   "id": "s_lake",
+   "file": "owl_tiles_hd/s_lake.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 9,
+   "box": [
+    1638,
+    3468,
+    2014,
+    3772
+   ],
+   "sourceSize": [
+    376,
+    304
+   ],
+   "tileSize": [
+    277,
+    224
+   ],
+   "units": 1.25,
+   "printed": null,
+   "art": "1.25U blue-grey Hogwarts lake scene",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_spare_125u"
+   ]
+  },
+  {
+   "id": "s_express_2u",
+   "file": "owl_tiles_hd/s_express_2u.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 9,
+   "box": [
+    3362,
+    3468,
+    3966,
+    3772
+   ],
+   "sourceSize": [
+    604,
+    304
+   ],
+   "tileSize": [
+    445,
+    224
+   ],
+   "units": 2,
+   "printed": "9 3/4 HOGWARTS EXPRESS",
+   "art": "2U red key: gold 9 3/4 roundel and \"HOGWARTS EXPRESS\"",
+   "targets": [
+    "KEY_BACKSPACE"
+   ],
+   "pools": [
+    "pool_backspace2u"
+   ]
+  },
+  {
+   "id": "s_banner_225",
+   "file": "owl_tiles_hd/s_banner_225.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R2",
+   "rowIndex": 10,
+   "box": [
+    532,
+    3810,
+    1217,
+    4114
+   ],
+   "sourceSize": [
+    685,
+    304
+   ],
+   "tileSize": [
+    505,
+    224
+   ],
+   "units": 2.25,
+   "printed": null,
+   "art": "2.25U cream: torn banner crest line art",
+   "targets": [
+    "KEY_ENTER"
+   ],
+   "pools": [
+    "pool_enter225"
+   ]
+  },
+  {
+   "id": "s_wands_2u",
+   "file": "owl_tiles_hd/s_wands_2u.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 11,
+   "box": [
+    531,
+    4146,
+    1140,
+    4450
+   ],
+   "sourceSize": [
+    609,
+    304
+   ],
+   "tileSize": [
+    449,
+    224
+   ],
+   "units": 2,
+   "printed": null,
+   "art": "2U cream: four wands with glowing tips",
+   "targets": [
+    "KEY_BACKSPACE"
+   ],
+   "pools": [
+    "pool_backspace2u"
+   ]
+  },
+  {
+   "id": "s_chess_175",
+   "file": "owl_tiles_hd/s_chess_175.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 11,
+   "box": [
+    1163,
+    4146,
+    1689,
+    4450
+   ],
+   "sourceSize": [
+    526,
+    304
+   ],
+   "tileSize": [
+    388,
+    224
+   ],
+   "units": 1.75,
+   "printed": null,
+   "art": "1.75U navy/cream checker with chess pieces",
+   "targets": [
+    "MOD_RSHIFT",
+    "KEY_ENTER"
+   ],
+   "pools": [
+    "pool_spare_175u"
+   ]
+  },
+  {
+   "id": "s_mouth_125",
+   "file": "owl_tiles_hd/s_mouth_125.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 11,
+   "box": [
+    1715,
+    4146,
+    2089,
+    4450
+   ],
+   "sourceSize": [
+    374,
+    304
+   ],
+   "tileSize": [
+    276,
+    224
+   ],
+   "units": 1.25,
+   "printed": null,
+   "art": "1.25U peach: roaring open mouth (book monster)",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_spare_125u"
+   ]
+  },
+  {
+   "id": "s_glasses",
+   "file": "owl_tiles_hd/s_glasses.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 12,
+   "box": [
+    530,
+    4501,
+    840,
+    4805
+   ],
+   "sourceSize": [
+    310,
+    304
+   ],
+   "tileSize": [
+    228,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "red/gold argyle: round glasses and quill",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_spectrespecs",
+   "file": "owl_tiles_hd/s_spectrespecs.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 12,
+   "box": [
+    844,
+    4501,
+    1159,
+    4805
+   ],
+   "sourceSize": [
+    315,
+    304
+   ],
+   "tileSize": [
+    232,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "blue-grey: pink Spectrespecs glasses",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_snitch_gold",
+   "file": "owl_tiles_hd/s_snitch_gold.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 12,
+   "box": [
+    1163,
+    4501,
+    1477,
+    4805
+   ],
+   "sourceSize": [
+    314,
+    304
+   ],
+   "tileSize": [
+    231,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "gold/red argyle: golden snitch",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_lantern",
+   "file": "owl_tiles_hd/s_lantern.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 12,
+   "box": [
+    1481,
+    4501,
+    1795,
+    4805
+   ],
+   "sourceSize": [
+    314,
+    304
+   ],
+   "tileSize": [
+    231,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "sage key: green lantern",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_scarf",
+   "file": "owl_tiles_hd/s_scarf.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 12,
+   "box": [
+    1799,
+    4501,
+    2107,
+    4805
+   ],
+   "sourceSize": [
+    308,
+    304
+   ],
+   "tileSize": [
+    227,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "cream key: red/gold striped scarf",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_stairwell",
+   "file": "owl_tiles_hd/s_stairwell.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 13,
+   "box": [
+    530,
+    4838,
+    839.5,
+    5142
+   ],
+   "sourceSize": [
+    310,
+    304
+   ],
+   "tileSize": [
+    228,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "gold stairwell interior line art",
+   "targets": [
+    "KEY_ESC",
+    "KEY_NUMPAD_0"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_flyingkey",
+   "file": "owl_tiles_hd/s_flyingkey.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 13,
+   "box": [
+    843.5,
+    4838,
+    1158,
+    5142
+   ],
+   "sourceSize": [
+    314,
+    304
+   ],
+   "tileSize": [
+    231,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "cream key: winged flying key",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_patchwork_sq",
+   "file": "owl_tiles_hd/s_patchwork_sq.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 13,
+   "box": [
+    1162,
+    4838,
+    1474,
+    5142
+   ],
+   "sourceSize": [
+    312,
+    304
+   ],
+   "tileSize": [
+    230,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "multicolor geometric patchwork tile",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_zero_alt",
+   "file": "owl_tiles_hd/s_zero_alt.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 13,
+   "box": [
+    1478,
+    4838,
+    1791.5,
+    5142
+   ],
+   "sourceSize": [
+    314,
+    304
+   ],
+   "tileSize": [
+    231,
+    224
+   ],
+   "units": 1,
+   "printed": "0",
+   "art": "cream key, gold \"0\" and script \"Never try to save my life again\"",
+   "targets": [
+    "KEY_0"
+   ],
+   "pools": [
+    "pool_zero"
+   ]
+  },
+  {
+   "id": "s_fluffy",
+   "file": "owl_tiles_hd/s_fluffy.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 13,
+   "box": [
+    1795.5,
+    4838,
+    2107,
+    5142
+   ],
+   "sourceSize": [
+    311,
+    304
+   ],
+   "tileSize": [
+    229,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "navy key: grey three-headed dog",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_card",
+   "file": "owl_tiles_hd/s_card.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 13,
+   "box": [
+    2111,
+    4838,
+    2418,
+    5142
+   ],
+   "sourceSize": [
+    307,
+    304
+   ],
+   "tileSize": [
+    226,
+    224
+   ],
+   "units": 1,
+   "printed": null,
+   "art": "red-brown key: wizard card / chocolate frog",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_1u_novelty"
+   ]
+  },
+  {
+   "id": "s_ctrl_car",
+   "file": "owl_tiles_hd/s_ctrl_car.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 14,
+   "box": [
+    530,
+    5176,
+    989.5,
+    5482
+   ],
+   "sourceSize": [
+    460,
+    306
+   ],
+   "tileSize": [
+    337,
+    224
+   ],
+   "units": 1.5,
+   "printed": "Ctrl",
+   "art": "sage key: light blue Ford Anglia car, gold \"Ctrl\"",
+   "targets": [
+    "MOD_LCTRL",
+    "MOD_RCTRL"
+   ],
+   "pools": [
+    "pool_ctrl15"
+   ]
+  },
+  {
+   "id": "s_sweater_r",
+   "file": "owl_tiles_hd/s_sweater_r.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 14,
+   "box": [
+    993.5,
+    5176,
+    1453,
+    5482
+   ],
+   "sourceSize": [
+    459,
+    306
+   ],
+   "tileSize": [
+    336,
+    224
+   ],
+   "units": 1.5,
+   "printed": "R II",
+   "art": "red key: Weasley sweater with \"R\", knitting, gold \"II\"",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_spare_15u"
+   ]
+  },
+  {
+   "id": "s_ctrl_book",
+   "file": "owl_tiles_hd/s_ctrl_book.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 14,
+   "box": [
+    1457,
+    5176,
+    1916.5,
+    5482
+   ],
+   "sourceSize": [
+    459,
+    306
+   ],
+   "tileSize": [
+    336,
+    224
+   ],
+   "units": 1.5,
+   "printed": "Ctrl",
+   "art": "blue key: spell book with quill, gold \"Ctrl\"",
+   "targets": [
+    "MOD_LCTRL",
+    "MOD_RCTRL"
+   ],
+   "pools": [
+    "pool_ctrl15"
+   ]
+  },
+  {
+   "id": "s_suitcase",
+   "file": "owl_tiles_hd/s_suitcase.webp",
+   "source": "image_猫头鹰的来信_哈利波特主题在未来..._0.jpg",
+   "row": "R1",
+   "rowIndex": 14,
+   "box": [
+    1920.5,
+    5176,
+    2380,
+    5482
+   ],
+   "sourceSize": [
+    460,
+    306
+   ],
+   "tileSize": [
+    337,
+    224
+   ],
+   "units": 1.5,
+   "printed": "II",
+   "art": "gold key: brown suitcase with plant, gold \"II\"",
+   "targets": [
+    "KEY_ESC"
+   ],
+   "pools": [
+    "pool_spare_15u"
+   ]
+  }
+ ],
+ "layoutGroups": {
+  "HHKB_60": "A",
+  "STANDARD_65": "A",
+  "BALANCED_65": "B",
+  "EXTENDED_65": "B",
+  "CLASSIC_75": "C1",
+  "INLINE_75": "C2",
+  "COMPACT_75": "C3",
+  "FULL_108": "FULL"
+ },
+ "variantRules": {
+  "A": {
+   "HHKB_60, STANDARD_65": "Primary sheet print for every key. HHKB 6u space uses the 6.25U tile cover-cropped; 1.5u Backspace uses the 2U tile cover-cropped; 1.5u Alt/Win use the 1.25u tiles cover-cropped; Fn = fallback."
+  },
+  "B": {
+   "BALANCED_65, EXTENDED_65": "Esc=s_934_badge, grave=s_tilde, 0=s_zero_alt, Backspace=s_express_2u, Enter=s_banner_225, Delete=s_del, PgUp=s_pgup, PgDn=s_pgdn, Home/End=s_snitch_crest, 6.25U space=s_space625_alt, 7U space=s_space7, left Ctrl 1.5u=s_ctrl_book, right Alt/Meta/Ctrl = sheet alt2/win2/shield_slytherin."
+  },
+  "C1": {
+   "CLASSIC_75 (OLIVIA)": "Delete=s_del, Home/End=s_snitch_crest, PgUp=s_pgup, PgDn=s_pgdn, 7U space=s_space7, 1.5u left Ctrl=s_ctrl_car, right Meta=win2, right Ctrl=shield_slytherin, 1.5u Alt/Win cover-cropped from 1.25u tiles."
+  },
+  "C2": {
+   "INLINE_75 (LASER)": "Enter=s_banner_225; F-row/nav from primary sheet; right Alt/Meta/Ctrl = alt2/win2/shield_slytherin; Fn = fallback."
+  },
+  "C3": {
+   "COMPACT_75 (OBLIVION)": "Enter=s_wands_225, 6.25U space=s_space625_alt; rest as primary; right Alt/Meta/Ctrl = alt2/win2/shield_slytherin; Fn = fallback."
+  },
+  "FULL": {
+   "FULL_108": "All 104 sheet keys + numpad; up arrow = broom_up (108 arrow position), other arrows = broom_left/patchwork_down/broom_right; 2.75u right Shift mirrors the 1.75u checker tile; Menu=shield_lion, right Alt/Meta/Ctrl = alt2/win2/shield_slytherin; Fn + 4 media keys = fallback."
+  }
+ },
+ "unresolved": [
+  {
+   "item": "Fn key",
+   "reason": "No Fn key exists in the printed sheet. Drawn with fallback: cream face, brick shield, serif \"Fn\"."
+  },
+  {
+   "item": "Mute / Vol- / Vol+ / Play (4 media keys)",
+   "reason": "No media keys exist in the printed sheet. Drawn with fallback: cream face, brick shield, serif legend."
+  },
+  {
+   "item": "Up arrow in 65/75% layouts",
+   "reason": "The sheet has no arrow glyph at the 65/75% up-arrow position; that position holds the navy Hogwarts-at-night key (tile up_75), used as printed."
+  },
+  {
+   "item": "Up arrow in FULL_108",
+   "reason": "The 108 up-arrow position holds a cream key with a vertical broom (tile broom_up), used as printed."
+  }
+ ],
+ "aspectPolicy": {
+  "exact": "face aspect within +-30% of tile aspect (or tile narrower than face by >30%): centred cover fit, overflow cropped by the rounded face clip; artwork is never scaled non-uniformly.",
+  "wide": "face wider than tile by more than 30% (2.75u right Shift from 1.75u tile): tile stays at native aspect in the centre and mirrored copies continue the pattern at both sides."
+ },
+ "unusedSparePool": [
+  "s_934_badge",
+  "s_banner_225",
+  "s_caps_bb",
+  "s_card",
+  "s_castle",
+  "s_chess_175",
+  "s_ctrl_book",
+  "s_ctrl_car",
+  "s_del",
+  "s_enter_book",
+  "s_express_2u",
+  "s_fluffy",
+  "s_flyingkey",
+  "s_g_shield",
+  "s_glasses",
+  "s_h_shield",
+  "s_hedwig",
+  "s_ins",
+  "s_lake",
+  "s_lantern",
+  "s_mouth_125",
+  "s_patchwork_sq",
+  "s_pgdn",
+  "s_pgup",
+  "s_r_shield",
+  "s_s_shield",
+  "s_scarf",
+  "s_snitch_crest",
+  "s_snitch_gold",
+  "s_space625_alt",
+  "s_space7",
+  "s_spectrespecs",
+  "s_stairwell",
+  "s_suitcase",
+  "s_sweater_r",
+  "s_tilde",
+  "s_wands_225",
+  "s_wands_2u",
+  "s_zero_alt"
+ ]
+}
