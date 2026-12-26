@@ -163,20 +163,29 @@ class MediaUiContractTest {
         composeTestRule.onNodeWithText("手势未开启：不会监听触摸，也不会拦截任何操作。").assertExists()
         composeTestRule.onNodeWithText("开启手势").performClick()
         composeTestRule.waitForIdle()
+        // 竖屏开启手势后同样出现真实遮罩和手势区，并有可点的退出按钮。
+        composeTestRule.onNodeWithTag("media_gesture_overlay").assertExists()
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").assertExists()
+        composeTestRule.onNodeWithText("盲操手势模式").assertExists()
+        composeTestRule.onNodeWithTag("media_gesture_exit_btn").assertExists()
+        composeTestRule.onNodeWithText("退出盲操").assertExists()
         composeTestRule.onNodeWithText("手势已开启").assertExists()
-        composeTestRule.onNodeWithText("在此框内单击或滑动").assertExists()
         composeTestRule.onNodeWithText("关闭手势").assertExists()
-        composeTestRule.onNodeWithText("手势未开启：不会监听触摸，也不会拦截任何操作。").assertDoesNotExist()
-        composeTestRule.onNodeWithTag("media_gesture_surface").assertExists()
-        composeTestRule.onNodeWithTag("media_gesture_pad_area").assertExists()
-        // 切走再切回，手势开启状态保持。
+        // 退出后遮罩消失，原界面和按钮恢复，状态与遮罩一致。
+        composeTestRule.onNodeWithTag("media_gesture_exit_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_gesture_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithText("手势未开启：不会监听触摸，也不会拦截任何操作。").assertExists()
+        composeTestRule.onNodeWithText("开启手势").assertExists()
+        composeTestRule.onNodeWithText("手势已开启").assertDoesNotExist()
+        // 关闭手势后原按钮可正常点击切换。
         composeTestRule.onNodeWithText("触控板/滚轮").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("multimedia_touchpad").assertExists()
         composeTestRule.onNodeWithText("滑动移动指针 · 轻点单击").assertExists()
         composeTestRule.onNodeWithText("盲操手势区").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("手势已开启").assertExists()
+        composeTestRule.onNodeWithText("手势未开启：不会监听触摸，也不会拦截任何操作。").assertExists()
     }
 
     @Test
@@ -213,14 +222,70 @@ class MediaUiContractTest {
         composeTestRule.onNodeWithText("手势：开").assertDoesNotExist()
         composeTestRule.onNodeWithText("软件：可可影视脚本").assertExists()
         composeTestRule.onNodeWithContentDescription("媒体手势已关闭，点按开启").assertExists()
+        composeTestRule.onNodeWithTag("media_gesture_overlay").assertDoesNotExist()
+        // 点顶栏手势按钮：立即出现可见的盲操手势遮罩、中央手势区和退出按钮。
         composeTestRule.onNodeWithTag("media_gesture_toggle").performClick()
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_gesture_overlay").assertExists()
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").assertExists()
+        composeTestRule.onNodeWithText("盲操手势模式").assertExists()
+        composeTestRule.onNodeWithText("退出盲操").assertExists()
+        composeTestRule.onNodeWithTag("media_gesture_exit_btn").assertExists()
         composeTestRule.onNodeWithContentDescription("媒体手势已开启，点按关闭").assertExists()
+        // 遮罩盖在按钮层之上：真实触摸中央只进手势区，不会点到下方按钮。
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performClick()
+        composeTestRule.waitForIdle()
+        // 退出按钮可点，退出后遮罩消失，原横屏界面和按钮恢复，手势状态回到关闭。
+        composeTestRule.onNodeWithTag("media_gesture_exit_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_gesture_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("媒体手势已关闭，点按开启").assertExists()
+        composeTestRule.onNodeWithText("播放/暂停").assertExists()
         composeTestRule.onNodeWithContentDescription("震动已开启，点按关闭").assertExists()
         composeTestRule.onNodeWithTag("media_vibration_toggle").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithContentDescription("震动已关闭，点按开启").assertExists()
         composeTestRule.onNodeWithText("播放/暂停").assertExists()
+        // 系统返回键也能退出遮罩。
+        composeTestRule.onNodeWithTag("media_gesture_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_gesture_overlay").assertExists()
+        composeTestRule.runOnUiThread {
+            composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_gesture_overlay").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("媒体手势已关闭，点按开启").assertExists()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1200dp-h420dp-land-xhdpi")
+    fun paletteToggleSwitchesAndPersistsBetweenDeepBlueAndDeepGray() {
+        val prefs = context.getSharedPreferences("media-ui-contract-palette", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("深蓝").assertExists()
+        composeTestRule.onNodeWithTag("media_palette_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("深灰").assertExists()
+        composeTestRule.onNodeWithText("深蓝").assertDoesNotExist()
+        assertEquals("gray", prefs.getString("media_palette_mode", null))
+        composeTestRule.onNodeWithTag("media_palette_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("深蓝").assertExists()
+        assertEquals("blue", prefs.getString("media_palette_mode", null))
     }
 
     @Test

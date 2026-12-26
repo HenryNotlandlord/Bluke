@@ -40,17 +40,26 @@ import dev.arnv.bluke.media.MediaAction
 import dev.arnv.bluke.media.MediaDefaults
 import dev.arnv.bluke.media.MediaProfile
 
-private val RepairCardColor = Color(0xFF1D232C)
-private val RepairTextColor = Color(0xFFF3F5F9)
-private val RepairMutedColor = Color(0xFFB9C3D0)
-private val RepairBoxColor = Color(0xFF2A323E)
-private val RepairPrimaryLight = Color(0xFFE8EDF5)
+private val RepairCardColor: Color
+    @Composable get() = LocalMediaPalette.current.dialogCard
+private val RepairTextColor: Color
+    @Composable get() = LocalMediaPalette.current.content
+private val RepairMutedColor: Color
+    @Composable get() = LocalMediaPalette.current.muted
+private val RepairBoxColor: Color
+    @Composable get() = LocalMediaPalette.current.toolButton
+private val RepairPrimaryLight: Color
+    @Composable get() = LocalMediaPalette.current.content
 private val RepairPrimaryDarkText = Color(0xFF11161D)
-private val RepairSaveLight = Color(0xFFC9E8D4)
+private val RepairSaveLight: Color
+    @Composable get() = if (LocalMediaPalette.current.isGray) Color(0xFFCFE3D6) else Color(0xFFC9E8D4)
 private val RepairSaveDarkText = Color(0xFF0F2A1B)
-private val RepairNeutral = Color(0xFF3A4553)
-private val RepairFeedbackColor = Color(0xFF1F4D3A)
-private val RepairAccentLink = Color(0xFFA9C8F5)
+private val RepairNeutral: Color
+    @Composable get() = LocalMediaPalette.current.fixedButton
+private val RepairFeedbackColor: Color
+    @Composable get() = LocalMediaPalette.current.switchOn
+private val RepairAccentLink: Color
+    @Composable get() = LocalMediaPalette.current.accent
 
 /**
  * 普通用户的按键修复弹窗：紧凑的深色卡片，主要内容一屏看完，信息多时只在提示区滚动。

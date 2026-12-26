@@ -461,7 +461,7 @@ fun HomeScreen(
     // Phone Keyboard needs the soft keyboard; screen casting also keeps system bars and follows
     // the device orientation rather than using the immersive landscape keyboard plate.
     val screenCastActive = isKeyboardActive && launchMode == InputMode.SCREEN_CAST.id
-    // 多媒体界面跟随真实设备方向：不强制横屏、不隐藏系统栏，竖屏时由媒体界面自行重排。
+    // 多媒体界面跟随真实设备方向：不强制横屏；横竖屏都只隐藏系统状态栏（时间/信号/电量），保留应用自己的顶栏，退出后恢复。
     val mediaPresentationActive = isKeyboardActive && launchMode == InputMode.MEDIA_PRESENTATION.id
     val portraitUtilityActive = isKeyboardActive &&
         (launchMode == InputMode.PHONE_KEYBOARD.id || launchMode == MULTIFUNCTION_MOUSE_MODE_ID)
@@ -511,18 +511,34 @@ fun HomeScreen(
             } catch (e: Exception) {
                 Log.e("HomeScreen", "Error setting orientation to portrait: ${e.message}")
             }
-            // Show system UI normally in config mode
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    window.insetsController?.show(
-                        android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
-                    )
+                if (mediaPresentationActive) {
+                    // 多媒体模式：只隐藏系统状态栏，导航栏保持原样；退出媒体模式时在下面恢复。
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        window.insetsController?.hide(android.view.WindowInsets.Type.statusBars())
+                        window.insetsController?.systemBarsBehavior =
+                            android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    } else {
+                        @Suppress("DEPRECATION")
+                        window.decorView.systemUiVisibility = (
+                            View.SYSTEM_UI_FLAG_FULLSCREEN
+                            or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        )
+                    }
                 } else {
-                    @Suppress("DEPRECATION")
-                    window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                    // Show system UI normally in config mode
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        window.insetsController?.show(
+                            android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars()
+                        )
+                    } else {
+                        @Suppress("DEPRECATION")
+                        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                    }
                 }
             } catch (e: Exception) {
-                Log.e("HomeScreen", "Error showing system bars: ${e.message}")
+                Log.e("HomeScreen", "Error updating system bars: ${e.message}")
             }
         }
     }

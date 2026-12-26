@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -126,6 +127,49 @@ class MediaGestureSurfaceTest {
         }
         composeTestRule.waitForIdle()
         assertEquals("events=${transport.events}", "key:0x50:down", transport.events.firstOrNull())
+    }
+
+    @Test
+    fun overlayBlocksUnderlyingButtonSendsGestureFromPadAndExitIsClickable() {
+        val transport = RecordingTransport()
+        var underClicks = 0
+        var exits = 0
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(webProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                Box(
+                    Modifier
+                        .matchParentSize()
+                        .testTag("under_button")
+                        .clickable { underClicks++ },
+                )
+                MediaGestureOverlay(
+                    profile = webProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = { exits++ },
+                )
+            }
+        }
+        // Tap in the pad: real gesture reaches pad and sends play/pause, under button gets nothing.
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("key:0x2c:down", "key:0x2c:up"), transport.events)
+        assertEquals(0, underClicks)
+        // Tap on the scrim title area (not pad, not exit): consumed, under button still gets nothing.
+        composeTestRule.onNodeWithTag("media_gesture_overlay").performTouchInput {
+            click(androidx.compose.ui.geometry.Offset(20f, 20f))
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(0, underClicks)
+        // Exit button is above overlay and stays clickable.
+        composeTestRule.onNodeWithTag("media_gesture_exit_btn").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, exits)
     }
 
     @Test

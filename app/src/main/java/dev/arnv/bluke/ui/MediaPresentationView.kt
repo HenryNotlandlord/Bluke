@@ -74,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -130,27 +131,48 @@ import dev.arnv.bluke.sound.MouseSoundButton
 import dev.arnv.bluke.sound.MouseSoundPlayer
 import kotlin.math.abs
 import kotlin.math.min
-import androidx.compose.foundation.layout.statusBarsPadding
 import kotlinx.coroutines.delay
 
 // 明度分层（由暗到亮）：画布 → 控制面板 → 面板/顶栏 → 次要按钮 → 常用媒体按钮 → 选中态。
-private val RemoteCanvasColor = Color(0xFF171C24)
-private val MediaControlPanelColor = Color(0xFF1A222C)
-private val MediaPanelColor = Color(0xFF202834)
-private val MediaBorderColor = Color(0xFF34404F)
-private val RemoteFixedButtonColor = Color(0xFF27313D)
-private val RemoteToolButtonColor = Color(0xFF2A3544)
-private val RemoteButtonColor = Color(0xFF334458)
-private val RemoteTouchpadColor = Color(0xFF243040)
-private val RemoteContentColor = Color(0xFFF0F4FA)
-private val RemoteMutedColor = Color(0xFFB7C3D3)
-private val MediaSelectedColor = Color(0xFF39567F)
-private val MediaSelectedBorder = Color(0xFF6E9AD6)
-private val MediaSwitchOnColor = Color(0xFF3F6A55)
-private val TipWarmColor = Color(0xFF3A342C).copy(alpha = 0.94f)
-private val TipWarmText = Color(0xFFF5EDE0)
-private val TipWarmAccent = Color(0xFFFFD9A3)
-private val MediaDialogCardColor = Color(0xFF1D232C)
+// 颜色从 LocalMediaPalette 读取，支持深蓝 / 深灰两套持久化配色。
+private val RemoteCanvasColor: Color
+    @Composable get() = LocalMediaPalette.current.canvas
+private val MediaControlPanelColor: Color
+    @Composable get() = LocalMediaPalette.current.controlPanel
+private val MediaPanelColor: Color
+    @Composable get() = LocalMediaPalette.current.panel
+private val MediaBorderColor: Color
+    @Composable get() = LocalMediaPalette.current.border
+private val RemoteFixedButtonColor: Color
+    @Composable get() = LocalMediaPalette.current.fixedButton
+private val RemoteToolButtonColor: Color
+    @Composable get() = LocalMediaPalette.current.toolButton
+private val RemoteButtonColor: Color
+    @Composable get() = LocalMediaPalette.current.button
+private val RemoteTouchpadColor: Color
+    @Composable get() = LocalMediaPalette.current.touchpad
+private val RemoteContentColor: Color
+    @Composable get() = LocalMediaPalette.current.content
+private val RemoteMutedColor: Color
+    @Composable get() = LocalMediaPalette.current.muted
+private val MediaSelectedColor: Color
+    @Composable get() = LocalMediaPalette.current.selected
+private val MediaSelectedBorder: Color
+    @Composable get() = LocalMediaPalette.current.selectedBorder
+private val MediaSelectedTextColor: Color
+    @Composable get() = LocalMediaPalette.current.selectedText
+private val MediaAccentColor: Color
+    @Composable get() = LocalMediaPalette.current.accent
+private val MediaSwitchOnColor: Color
+    @Composable get() = LocalMediaPalette.current.switchOn
+private val TipWarmColor: Color
+    @Composable get() = LocalMediaPalette.current.tipWarm.copy(alpha = 0.94f)
+private val TipWarmText: Color
+    @Composable get() = LocalMediaPalette.current.tipWarmText
+private val TipWarmAccent: Color
+    @Composable get() = LocalMediaPalette.current.tipWarmAccent
+private val MediaDialogCardColor: Color
+    @Composable get() = LocalMediaPalette.current.dialogCard
 
 private fun isToolAction(action: MediaAction): Boolean = when (action) {
     MediaAction.SOURCE_SWITCH, MediaAction.SPEED,
@@ -158,10 +180,12 @@ private fun isToolAction(action: MediaAction): Boolean = when (action) {
     else -> false
 }
 
+@Composable
 private fun mediaButtonColor(action: MediaAction): Color =
     if (isToolAction(action)) RemoteToolButtonColor else RemoteButtonColor
 
 /** 柔和彩色图标：只改图标颜色，不改变按钮底色和文字对比。 */
+@Composable
 private fun mediaActionIconTint(action: MediaAction): Color = when (action) {
     MediaAction.PLAY_PAUSE -> Color(0xFF9AD6A8)
     MediaAction.PREV, MediaAction.NEXT -> Color(0xFF9DC2F0)
@@ -278,6 +302,10 @@ internal fun MediaPresentationView(
     var tipSuppressed by remember {
         mutableStateOf(sharedPrefs.getBoolean(TIP_SUPPRESSED_PREFERENCE, false))
     }
+    var paletteMode by remember {
+        mutableStateOf(sharedPrefs.getString(PALETTE_PREFERENCE, PALETTE_BLUE) ?: PALETTE_BLUE)
+    }
+    val palette = if (paletteMode == PALETTE_GRAY) MediaPalette.Gray else MediaPalette.Blue
     val connectedDevice by btManager.connectedDevice.collectAsState()
     val connectedDeviceName = try {
         (connectedDevice ?: btManager.getReconnectTarget())?.name
@@ -316,8 +344,18 @@ internal fun MediaPresentationView(
         mediaConfig = mediaStore.save(updated)
         showProfilePicker = false
     }
-    val toggleGesture: () -> Unit = {
-        mediaConfig = mediaStore.save(mediaConfig.copy(gestureEnabled = !mediaConfig.gestureEnabled))
+    // 手势开关即“盲操手势遮罩模式”：开启立即显示遮罩并挂真实手势监听；关闭立即移除遮罩和监听。
+    val setGestureMode: (Boolean) -> Unit = { enabled ->
+        if (mediaConfig.gestureEnabled != enabled) {
+            mediaController.releaseAll()
+            mediaConfig = mediaStore.save(mediaConfig.copy(gestureEnabled = enabled))
+        }
+    }
+    val toggleGesture: () -> Unit = { setGestureMode(!mediaConfig.gestureEnabled) }
+    val togglePalette: () -> Unit = {
+        val next = if (paletteMode == PALETTE_GRAY) PALETTE_BLUE else PALETTE_GRAY
+        paletteMode = next
+        sharedPrefs.edit { putString(PALETTE_PREFERENCE, next) }
     }
     val updateInterfaceFullscreen: (Boolean) -> Unit = { value ->
         interfaceFullscreen = value
@@ -336,6 +374,10 @@ internal fun MediaPresentationView(
     }
     LaunchedEffect(isConnected, connectedAddress) {
         mediaController.releaseAll()
+        if (!isConnected) {
+            val latest = mediaStore.load()
+            if (latest.gestureEnabled) mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
+        }
     }
     // Rotation or fold/unfold changes the configuration size; release held input first.
     LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp) {
@@ -370,6 +412,8 @@ internal fun MediaPresentationView(
         }
     }
     BackHandler(enabled = interfaceFullscreen) { updateInterfaceFullscreen(false) }
+    // 系统返回键优先退出盲操手势遮罩。
+    BackHandler(enabled = mediaConfig.gestureEnabled) { setGestureMode(false) }
 
     @Suppress("DEPRECATION")
     fun triggerVibration(milliseconds: Long) {
@@ -405,10 +449,18 @@ internal fun MediaPresentationView(
                 Lifecycle.Event.ON_RESUME -> mediaConfig = mediaStore.load()
                 Lifecycle.Event.ON_PAUSE -> {
                     mediaController.releaseAll()
+                    val latest = mediaStore.load()
+                    if (latest.gestureEnabled) {
+                        mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
+                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     isForeground = false
                     mediaController.releaseAll()
+                    val latest = mediaStore.load()
+                    if (latest.gestureEnabled) {
+                        mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
+                    }
                 }
                 else -> Unit
             }
@@ -447,6 +499,20 @@ internal fun MediaPresentationView(
     }
     LaunchedEffect(hostFamily) {
         mediaController.releaseAll()
+        val latest = mediaStore.load()
+        if (latest.gestureEnabled) mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
+    }
+    LaunchedEffect(activeProfile.id) {
+        mediaController.releaseAll()
+        val latest = mediaStore.load()
+        if (latest.gestureEnabled) mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
+    }
+    // 离开多媒体模块时关闭遮罩，避免下次进入仍停在盲操遮罩。
+    DisposableEffect(mediaStore) {
+        onDispose {
+            val latest = mediaStore.load()
+            if (latest.gestureEnabled) mediaStore.save(latest.copy(gestureEnabled = false))
+        }
     }
     val cycleSensitivity = {
         sensitivity = nextTouchpadSpeed(sensitivity)
@@ -468,8 +534,7 @@ internal fun MediaPresentationView(
     }
     val rootModifier = Modifier
         .fillMaxSize()
-        .background(RemoteCanvasColor)
-        .statusBarsPadding()
+        .background(palette.canvas)
         .testTag("media_presentation_view_root")
 
     val tipCollapse: () -> Unit = { tipExpanded = false }
@@ -478,150 +543,157 @@ internal fun MediaPresentationView(
         sharedPrefs.edit { putBoolean(TIP_SUPPRESSED_PREFERENCE, true) }
         tipExpanded = false
     }
-    if (resolvedPosture == MultimediaPosture.LANDSCAPE) {
-        Column(modifier = rootModifier) {
-            if (interfaceFullscreen) {
-                FullscreenExitBar(onExit = { updateInterfaceFullscreen(false) })
+    CompositionLocalProvider(LocalMediaPalette provides palette) {
+        Box(modifier = rootModifier) {
+            if (resolvedPosture == MultimediaPosture.LANDSCAPE) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (interfaceFullscreen) {
+                        FullscreenExitBar(onExit = { updateInterfaceFullscreen(false) })
+                    } else {
+                        MultimediaTopBar(
+                            btManager = btManager,
+                            onClose = onClose,
+                            launchMode = launchMode,
+                            onModeChange = onModeChange,
+                            sharedPrefs = sharedPrefs,
+                            isConnected = isConnected,
+                            sensitivity = sensitivity,
+                            onSensitivityChange = cycleSensitivity,
+                            scrollSensitivity = scrollSensitivity,
+                            onScrollSensitivityChange = cycleScrollSensitivity,
+                            isVibrationEnabled = isVibrationEnabled,
+                            onToggleVibration = toggleVibration,
+                            profileName = MediaDefaults.shortName(activeProfile),
+                            gestureEnabled = mediaConfig.gestureEnabled,
+                            onProfileClick = { showProfilePicker = true },
+                            onToggleGesture = toggleGesture,
+                            palette = palette,
+                            onTogglePalette = togglePalette,
+                            onInterfaceFullscreenToggle = { updateInterfaceFullscreen(true) },
+                            editMode = editMode,
+                            onEditToggle = { editMode = !editMode },
+                            onTipClick = { tipExpanded = true },
+                            tipExpanded = tipExpanded,
+                        )
+                    }
+                    TipBarHost(
+                        visible = tipExpanded && !interfaceFullscreen,
+                        text = tipText,
+                        onCollapse = tipCollapse,
+                        onNever = tipNever,
+                    )
+                    Box(Modifier.fillMaxSize()) {
+                        MultimediaControlCanvas(
+                            btManager = btManager,
+                            posture = resolvedPosture,
+                            sensitivity = sensitivity,
+                            scrollSensitivity = scrollSensitivity,
+                            triggerVibration = ::triggerVibration,
+                            mouseSoundPlayer = mouseSoundPlayer,
+                            profile = activeProfile,
+                            forceShowAll = mediaConfig.forceShowAll,
+                            mediaController = mediaController,
+                            editMode = editMode,
+                            onRepair = { repairTarget = it },
+                            modifier = Modifier.fillMaxSize().zIndex(1f),
+                        )
+                    }
+                }
             } else {
-                MultimediaTopBar(
-                    btManager = btManager,
-                    onClose = onClose,
-                    launchMode = launchMode,
-                    onModeChange = onModeChange,
-                    sharedPrefs = sharedPrefs,
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (interfaceFullscreen) {
+                        FullscreenExitBar(onExit = { updateInterfaceFullscreen(false) })
+                    } else {
+                        MultimediaPortraitTopBar(
+                            btManager = btManager,
+                            onClose = onClose,
+                            isConnected = isConnected,
+                            profileName = MediaDefaults.shortName(activeProfile),
+                            onProfileClick = { showProfilePicker = true },
+                            onInterfaceFullscreenToggle = { updateInterfaceFullscreen(true) },
+                            palette = palette,
+                            onTogglePalette = togglePalette,
+                            editMode = editMode,
+                            onEditToggle = { editMode = !editMode },
+                            onTipClick = { tipExpanded = true },
+                            tipExpanded = tipExpanded,
+                        )
+                    }
+                    TipBarHost(
+                        visible = tipExpanded && !interfaceFullscreen,
+                        text = tipText,
+                        onCollapse = tipCollapse,
+                        onNever = tipNever,
+                    )
+                    Box(Modifier.fillMaxSize()) {
+                        MultimediaPortraitControls(
+                            btManager = btManager,
+                            sensitivity = sensitivity,
+                            scrollSensitivity = scrollSensitivity,
+                            triggerVibration = ::triggerVibration,
+                            mouseSoundPlayer = mouseSoundPlayer,
+                            profile = activeProfile,
+                            forceShowAll = mediaConfig.forceShowAll,
+                            mediaController = mediaController,
+                            editMode = editMode,
+                            gestureConfig = gestureConfig,
+                            bottomMode = bottomMode,
+                            onBottomModeChange = { bottomMode = it },
+                            gestureEnabled = mediaConfig.gestureEnabled,
+                            onToggleGesture = toggleGesture,
+                            onRepair = { repairTarget = it },
+                            modifier = Modifier.fillMaxSize().zIndex(1f),
+                        )
+                    }
+                }
+            }
+
+            if (showProfilePicker) {
+                MediaProfilePickerDialog(
+                    profiles = mediaConfig.profiles,
+                    activeProfileId = activeProfile.id,
                     isConnected = isConnected,
-                    sensitivity = sensitivity,
-                    onSensitivityChange = cycleSensitivity,
-                    scrollSensitivity = scrollSensitivity,
-                    onScrollSensitivityChange = cycleScrollSensitivity,
-                    isVibrationEnabled = isVibrationEnabled,
-                    onToggleVibration = toggleVibration,
-                    profileName = MediaDefaults.shortName(activeProfile),
-                    gestureEnabled = mediaConfig.gestureEnabled,
-                    onProfileClick = { showProfilePicker = true },
-                    onToggleGesture = toggleGesture,
-                    onInterfaceFullscreenToggle = { updateInterfaceFullscreen(true) },
-                    editMode = editMode,
-                    onEditToggle = { editMode = !editMode },
-                    onTipClick = { tipExpanded = true },
-                    tipExpanded = tipExpanded,
+                    onSelect = { selectProfile(it) },
+                    onDismiss = { showProfilePicker = false },
                 )
             }
-            TipBarHost(
-                visible = tipExpanded && !interfaceFullscreen,
-                text = tipText,
-                onCollapse = tipCollapse,
-                onNever = tipNever,
-            )
-            Box(Modifier.fillMaxSize()) {
-                // 手势层放在按钮层下面：只有没被按钮/触控板处理的空间才进入手势层。
-                MediaGestureSurface(
-                    enabled = mediaConfig.gestureEnabled,
-                    config = gestureConfig,
+
+            // 盲操手势遮罩：位于所有按钮和顶栏之上，覆盖并锁住下方控件，只保留中央手势区和退出按钮。
+            if (mediaConfig.gestureEnabled) {
+                MediaGestureOverlay(
                     profile = activeProfile,
+                    config = gestureConfig,
                     controller = mediaController,
                     triggerVibration = ::triggerVibration,
-                    modifier = Modifier.fillMaxSize().zIndex(0f),
-                )
-                MultimediaControlCanvas(
-                    btManager = btManager,
-                    posture = resolvedPosture,
-                    sensitivity = sensitivity,
-                    scrollSensitivity = scrollSensitivity,
-                    triggerVibration = ::triggerVibration,
-                    mouseSoundPlayer = mouseSoundPlayer,
-                    profile = activeProfile,
-                    forceShowAll = mediaConfig.forceShowAll,
-                    mediaController = mediaController,
-                    editMode = editMode,
-                    onRepair = { repairTarget = it },
-                    modifier = Modifier.fillMaxSize().zIndex(1f),
+                    onExit = { setGestureMode(false) },
+                    modifier = Modifier.fillMaxSize().zIndex(10f),
                 )
             }
         }
-    } else {
-        Column(modifier = rootModifier) {
-            if (interfaceFullscreen) {
-                FullscreenExitBar(onExit = { updateInterfaceFullscreen(false) })
-            } else {
-                MultimediaPortraitTopBar(
-                    btManager = btManager,
-                    onClose = onClose,
-                    isConnected = isConnected,
-                    profileName = MediaDefaults.shortName(activeProfile),
-                    onProfileClick = { showProfilePicker = true },
-                    onInterfaceFullscreenToggle = { updateInterfaceFullscreen(true) },
-                    editMode = editMode,
-                    onEditToggle = { editMode = !editMode },
-                    onTipClick = { tipExpanded = true },
-                    tipExpanded = tipExpanded,
-                )
-            }
-            TipBarHost(
-                visible = tipExpanded && !interfaceFullscreen,
-                text = tipText,
-                onCollapse = tipCollapse,
-                onNever = tipNever,
+
+        repairTarget?.let { action ->
+            MediaRepairDialog(
+                action = action,
+                profile = activeProfile,
+                currentBinding = activeProfile.binding(action),
+                onDismiss = { repairTarget = null },
+                onTest = { binding -> mediaController.testBinding(action, binding, "测试") },
+                onSave = { binding ->
+                    mediaConfig = mediaStore.saveBindingEdit(mediaConfig, activeProfile.id, action, binding)
+                    repairTarget = null
+                },
+                onRestoreDefault = {
+                    mediaConfig = mediaStore.restoreBinding(mediaConfig, activeProfile.id, action)
+                    repairTarget = null
+                },
             )
-            Box(Modifier.fillMaxSize()) {
-                MediaGestureSurface(
-                    enabled = mediaConfig.gestureEnabled,
-                    config = gestureConfig,
-                    profile = activeProfile,
-                    controller = mediaController,
-                    triggerVibration = ::triggerVibration,
-                    modifier = Modifier.fillMaxSize().zIndex(0f),
-                )
-                MultimediaPortraitControls(
-                    btManager = btManager,
-                    sensitivity = sensitivity,
-                    scrollSensitivity = scrollSensitivity,
-                    triggerVibration = ::triggerVibration,
-                    mouseSoundPlayer = mouseSoundPlayer,
-                    profile = activeProfile,
-                    forceShowAll = mediaConfig.forceShowAll,
-                    mediaController = mediaController,
-                    editMode = editMode,
-                    gestureConfig = gestureConfig,
-                    bottomMode = bottomMode,
-                    onBottomModeChange = { bottomMode = it },
-                    gestureEnabled = mediaConfig.gestureEnabled,
-                    onToggleGesture = toggleGesture,
-                    onRepair = { repairTarget = it },
-                    modifier = Modifier.fillMaxSize().zIndex(1f),
-                )
-            }
         }
-    }
-
-    if (showProfilePicker) {
-        MediaProfilePickerDialog(
-            profiles = mediaConfig.profiles,
-            activeProfileId = activeProfile.id,
-            isConnected = isConnected,
-            onSelect = { selectProfile(it) },
-            onDismiss = { showProfilePicker = false },
-        )
-    }
-
-    repairTarget?.let { action ->
-        MediaRepairDialog(
-            action = action,
-            profile = activeProfile,
-            currentBinding = activeProfile.binding(action),
-            onDismiss = { repairTarget = null },
-            onTest = { binding -> mediaController.testBinding(action, binding, "测试") },
-            onSave = { binding ->
-                mediaConfig = mediaStore.saveBindingEdit(mediaConfig, activeProfile.id, action, binding)
-                repairTarget = null
-            },
-            onRestoreDefault = {
-                mediaConfig = mediaStore.restoreBinding(mediaConfig, activeProfile.id, action)
-                repairTarget = null
-            },
-        )
     }
 }
+
+private const val PALETTE_PREFERENCE = "media_palette_mode"
+private const val PALETTE_BLUE = "blue"
+private const val PALETTE_GRAY = "gray"
 
 private const val INTERFACE_FULLSCREEN_PREFERENCE = "media_interface_fullscreen"
 private const val TIP_SUPPRESSED_PREFERENCE = "media_tip_suppressed"
@@ -1451,6 +1523,8 @@ private fun MultimediaPortraitTopBar(
     profileName: String,
     onProfileClick: () -> Unit,
     onInterfaceFullscreenToggle: () -> Unit,
+    palette: MediaPalette,
+    onTogglePalette: () -> Unit,
     editMode: Boolean,
     onEditToggle: () -> Unit,
     onTipClick: () -> Unit,
@@ -1504,7 +1578,7 @@ private fun MultimediaPortraitTopBar(
                 containerColor = if (tipExpanded) MediaSelectedColor else RemoteToolButtonColor,
                 modifier = Modifier.testTag("media_tip_btn"),
             ) {
-                Icon(Icons.Default.Info, null, tint = if (tipExpanded) Color(0xFFBBD4F7) else RemoteContentColor, modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.Info, null, tint = if (tipExpanded) MediaAccentColor else RemoteContentColor, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(3.dp))
                 Text("提示", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
@@ -1530,7 +1604,7 @@ private fun MultimediaPortraitTopBar(
                 containerColor = RemoteToolButtonColor,
                 modifier = Modifier.weight(1f).testTag("media_profile_btn"),
             ) {
-                Icon(Icons.Default.Tune, "当前软件/场景选择", tint = Color(0xFFBBD4F7), modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.Tune, "当前软件/场景选择", tint = MediaAccentColor, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(4.dp))
                 Text(
                     "当前场景：$profileName",
@@ -1540,6 +1614,26 @@ private fun MultimediaPortraitTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            Surface(
+                onClick = onTogglePalette,
+                shape = RoundedCornerShape(8.dp),
+                color = RemoteToolButtonColor,
+                border = BorderStroke(1.dp, MediaBorderColor),
+                modifier = Modifier
+                    .height(28.dp)
+                    .testTag("media_palette_toggle")
+                    .semantics { contentDescription = if (palette.isGray) "当前配色深灰，点按切换深蓝" else "当前配色深蓝，点按切换深灰" },
+            ) {
+                Box(modifier = Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        if (palette.isGray) "深灰" else "深蓝",
+                        color = MediaSelectedTextColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
             }
             Surface(
                 onClick = onEditToggle,
@@ -1552,7 +1646,7 @@ private fun MultimediaPortraitTopBar(
                     modifier = Modifier.padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Default.Edit, "编辑按键", tint = if (editMode) Color(0xFFBBD4F7) else RemoteContentColor, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Default.Edit, "编辑按键", tint = if (editMode) MediaAccentColor else RemoteContentColor, modifier = Modifier.size(12.dp))
                     Spacer(Modifier.width(3.dp))
                     Text(
                         if (editMode) "完成编辑" else "编辑按键",
@@ -1684,7 +1778,7 @@ private fun MultimediaPortraitControls(
                     Box(contentAlignment = Alignment.Center) {
                         Text(
                             label,
-                            color = if (selected) Color(0xFFF2F7FF) else RemoteMutedColor,
+                            color = if (selected) MediaSelectedTextColor else RemoteMutedColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -1983,7 +2077,7 @@ private fun PortraitGesturePanel(
                 .fillMaxWidth()
                 .weight(1f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFF131B25))
+                .background(RemoteTouchpadColor)
                 .border(1.dp, if (gestureEnabled) MediaSelectedBorder else MediaBorderColor, RoundedCornerShape(10.dp))
                 .testTag("media_gesture_pad_area"),
         ) {
@@ -2001,7 +2095,7 @@ private fun PortraitGesturePanel(
                 ) {
                     Text(
                         if (gestureEnabled) "在此框内单击或滑动" else "手势未开启：不会监听触摸，也不会拦截任何操作。",
-                        color = if (gestureEnabled) Color(0xFFD5E6FA) else Color(0xFFFFD9A3),
+                        color = if (gestureEnabled) MediaSelectedTextColor else Color(0xFFFFD9A3),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
@@ -2191,6 +2285,8 @@ private fun MultimediaTopBar(
     gestureEnabled: Boolean,
     onProfileClick: () -> Unit,
     onToggleGesture: () -> Unit,
+    palette: MediaPalette,
+    onTogglePalette: () -> Unit,
     onInterfaceFullscreenToggle: () -> Unit,
     editMode: Boolean,
     onEditToggle: () -> Unit,
@@ -2250,7 +2346,7 @@ private fun MultimediaTopBar(
                     .testTag("media_mode_display_btn")
                     .semantics { contentDescription = "多媒体" },
             ) {
-                Icon(Icons.Default.SmartDisplay, null, tint = Color(0xFFBBD4F7), modifier = Modifier.size(13.dp))
+                Icon(Icons.Default.SmartDisplay, null, tint = MediaAccentColor, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(3.dp))
                 Text("多媒体", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
@@ -2278,7 +2374,7 @@ private fun MultimediaTopBar(
                 containerColor = RemoteToolButtonColor,
                 modifier = Modifier.testTag("media_profile_btn"),
             ) {
-                Icon(Icons.Default.Tune, "当前软件/场景选择", tint = Color(0xFFBBD4F7), modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.Tune, "当前软件/场景选择", tint = MediaAccentColor, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(3.dp))
                 Text(
                     "软件：$profileName",
@@ -2301,13 +2397,28 @@ private fun MultimediaTopBar(
                 Icon(
                     Icons.Default.Gesture,
                     null,
-                    tint = if (gestureEnabled) Color(0xFFBBD4F7) else RemoteMutedColor,
+                    tint = if (gestureEnabled) MediaAccentColor else RemoteMutedColor,
                     modifier = Modifier.size(12.dp),
                 )
                 Spacer(Modifier.width(3.dp))
                 Text(
                     "手势",
-                    color = if (gestureEnabled) Color(0xFFEAF3FF) else RemoteMutedColor,
+                    color = if (gestureEnabled) MediaSelectedTextColor else RemoteMutedColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+            ToolbarPill(
+                onClick = onTogglePalette,
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_palette_toggle")
+                    .semantics { contentDescription = if (palette.isGray) "当前配色深灰，点按切换深蓝" else "当前配色深蓝，点按切换深灰" },
+            ) {
+                Text(
+                    if (palette.isGray) "深灰" else "深蓝",
+                    color = MediaSelectedTextColor,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -2320,7 +2431,7 @@ private fun MultimediaTopBar(
                     .testTag("media_edit_toggle_btn")
                     .semantics { contentDescription = if (editMode) "完成编辑" else "编辑按键" },
             ) {
-                Icon(Icons.Default.Edit, null, tint = if (editMode) Color(0xFFBBD4F7) else RemoteContentColor, modifier = Modifier.size(12.dp))
+                Icon(Icons.Default.Edit, null, tint = if (editMode) MediaAccentColor else RemoteContentColor, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(3.dp))
                 Text(
                     if (editMode) "完成" else "编辑",
@@ -2336,7 +2447,7 @@ private fun MultimediaTopBar(
                     .testTag("media_tip_btn")
                     .semantics { contentDescription = "提示" },
             ) {
-                Icon(Icons.Default.Info, null, tint = if (tipExpanded) Color(0xFFBBD4F7) else RemoteContentColor, modifier = Modifier.size(13.dp))
+                Icon(Icons.Default.Info, null, tint = if (tipExpanded) MediaAccentColor else RemoteContentColor, modifier = Modifier.size(13.dp))
             }
             ToolbarPill(
                 onClick = onInterfaceFullscreenToggle,

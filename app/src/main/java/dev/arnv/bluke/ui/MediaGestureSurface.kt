@@ -1,28 +1,50 @@
 package dev.arnv.bluke.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.arnv.bluke.media.MediaActionController
 import dev.arnv.bluke.media.MediaGestureConfig
 import dev.arnv.bluke.media.MediaProfile
 import dev.arnv.bluke.media.classifyMediaGesture
 import dev.arnv.bluke.media.isInGestureSafeArea
 import dev.arnv.bluke.media.mediaActionForGesture
+import dev.arnv.bluke.media.mediaGestureLegend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -192,6 +214,135 @@ private suspend fun PointerInputScope.detectMediaGesture(
                 triggerVibration(22)
                 delay(90)
                 triggerVibration(22)
+            }
+        }
+    }
+}
+
+
+/**
+ * 盲操手势遮罩模式：盖在顶栏和所有按钮之上，深色高遮挡底色锁住下方控件防误触；
+ * 中央大区域为真实手势区（复用 MediaGesturePad 的 pointerInput 监听），
+ * 上方固定“退出盲操”按钮，点按或系统返回键退出。遮罩只在手势开启时挂载。
+ */
+@Composable
+internal fun MediaGestureOverlay(
+    profile: MediaProfile,
+    config: MediaGestureConfig,
+    controller: MediaActionController,
+    triggerVibration: (Long) -> Unit,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalMediaPalette.current
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.overlayScrim)
+            .testTag("media_gesture_overlay")
+            // 吃掉遮罩空白处的全部触摸，下方原按钮不会收到点击。
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "盲操手势模式",
+                        color = palette.content,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "下方按钮已锁定，防误触；只在手势区内操作。",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Surface(
+                    onClick = onExit,
+                    shape = RoundedCornerShape(12.dp),
+                    color = palette.content,
+                    contentColor = Color(0xFF11161D),
+                    border = BorderStroke(2.dp, palette.selectedBorder),
+                    modifier = Modifier
+                        .height(46.dp)
+                        .testTag("media_gesture_exit_btn")
+                        .semantics { contentDescription = "退出盲操，恢复原来的按钮界面" },
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 20.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "退出盲操",
+                            color = Color(0xFF11161D),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+            MediaGesturePad(
+                enabled = true,
+                config = config,
+                controller = controller,
+                triggerVibration = triggerVibration,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(palette.overlayPad)
+                    .border(2.dp, palette.selectedBorder, RoundedCornerShape(18.dp))
+                    .testTag("media_gesture_overlay_pad"),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        "盲操手势区",
+                        color = palette.content,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "在此区域单击或滑动",
+                        color = palette.selectedText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        mediaGestureLegend(profile),
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "未绑定的动作会被忽略，不会发送。",
+                        color = palette.muted,
+                        fontSize = 10.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }
