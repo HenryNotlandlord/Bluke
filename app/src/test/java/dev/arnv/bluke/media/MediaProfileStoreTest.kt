@@ -270,9 +270,10 @@ class MediaProfileStoreTest {
         assertNotNull(config.profileById("weird"))
         assertEquals(ProfileCategory.CUSTOM, config.profileById("weird")!!.category)
         assertEquals(
-            MediaChannel.HOLD_NATIVE,
-            config.profileById(MediaDefaults.SYSTEM_ID)!!.binding(MediaAction.REWIND).channel,
+            MediaChannel.CONSUMER,
+            config.profileById(MediaDefaults.SYSTEM_ID)!!.binding(MediaAction.PLAY_PAUSE).channel,
         )
+        assertFalse(config.profileById(MediaDefaults.SYSTEM_ID)!!.binding(MediaAction.REWIND).isBound)
     }
 
     @Test

@@ -396,10 +396,13 @@ internal fun MediaPresentationView(
         presetTipText + " · 未连接主机：只能编辑和修复预设，按键不会发送。"
     }
     LaunchedEffect(activeProfile.id, mediaConfig.gestureEnabled) {
-        if (!tipSuppressed && !editMode) {
+        if (mediaConfig.gestureEnabled) {
+            // 盲操遮罩开启时不展开长提示条，避免占用空间或遮挡手势区。
+            tipExpanded = false
+        } else if (!tipSuppressed && !editMode) {
             tipExpanded = true
             delay(3500)
-            if (!editMode) tipExpanded = false
+            if (!editMode && !mediaConfig.gestureEnabled) tipExpanded = false
         }
     }
     LaunchedEffect(editMode) {
@@ -577,7 +580,7 @@ internal fun MediaPresentationView(
                         )
                     }
                     TipBarHost(
-                        visible = tipExpanded && !interfaceFullscreen,
+                        visible = tipExpanded && !interfaceFullscreen && !mediaConfig.gestureEnabled,
                         text = tipText,
                         onCollapse = tipCollapse,
                         onNever = tipNever,
@@ -620,7 +623,7 @@ internal fun MediaPresentationView(
                         )
                     }
                     TipBarHost(
-                        visible = tipExpanded && !interfaceFullscreen,
+                        visible = tipExpanded && !interfaceFullscreen && !mediaConfig.gestureEnabled,
                         text = tipText,
                         onCollapse = tipCollapse,
                         onNever = tipNever,
@@ -1672,7 +1675,11 @@ private fun portraitGridActions(
         MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
         MediaAction.VIDEO_FULLSCREEN,
     )
-    return order.filter { forceShowAll || profile.binding(it).isBound }
+    // 按场景能力矩阵过滤：音乐/系统媒体、短视频不显示视频全屏/亮度/快退快进等无效键。
+    val allowed = MediaDefaults.allowedActions(profile).toSet()
+    return order.filter { action ->
+        action in allowed && (forceShowAll || profile.binding(action).isBound)
+    }
 }
 
 @Composable

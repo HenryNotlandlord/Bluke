@@ -78,6 +78,10 @@ class MediaUiContractTest {
     fun portraitNormalModeShowsShortChineseLabelsEditEntryAndFullscreenWorks() {
         val prefs = context.getSharedPreferences("media-ui-contract-portrait", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
+        // 使用可可脚本预设验证长视频/脚本场景的完整功能与编辑入口。
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.KEKE_SCRIPT_ID),
+        )
         composeTestRule.setContent {
             MyApplicationTheme {
                 MediaPresentationView(
@@ -90,6 +94,11 @@ class MediaUiContractTest {
                     // 不传 postureOverride：由真实屏幕宽高（qualifiers 为竖屏）决定竖屏重排。
                 )
             }
+        }
+        composeTestRule.waitForIdle()
+        if (composeTestRule.onAllNodesWithTag("media_tip_bar").fetchSemanticsNodes().isNotEmpty()) {
+            composeTestRule.onNodeWithText("收起").performClick()
+            composeTestRule.waitForIdle()
         }
         composeTestRule.onNodeWithText("关闭").assertExists()
         composeTestRule.onNodeWithText("退出媒体模式").assertDoesNotExist()
@@ -104,7 +113,7 @@ class MediaUiContractTest {
         // 显式“编辑按键”入口进入编辑模式后显示中文键名。
         composeTestRule.onNodeWithText("编辑按键").performClick()
         composeTestRule.onNodeWithText("完成编辑").assertExists()
-        composeTestRule.onNodeWithText("系统播放/暂停键 · 改", substring = true).assertExists()
+        composeTestRule.onNodeWithText("F9键 · 改", substring = true).assertExists()
         composeTestRule.onNodeWithText("完成编辑").performClick()
 
         // 界面全屏：顶部栏收起，但媒体按钮仍可用，并有退出全屏按钮。
@@ -171,6 +180,19 @@ class MediaUiContractTest {
         composeTestRule.onNodeWithText("退出盲操").assertExists()
         composeTestRule.onNodeWithText("手势已开启").assertExists()
         composeTestRule.onNodeWithText("关闭手势").assertExists()
+        // 盲操开启时不展开长提示条，手势区占屏幕主体（明显大于旧 196dp 底部面板）。
+        composeTestRule.onNodeWithTag("media_tip_bar").assertDoesNotExist()
+        val rootHeight = composeTestRule.onNodeWithTag("media_presentation_view_root").fetchSemanticsNode().size.height
+        val padHeight = composeTestRule.onNodeWithTag("media_gesture_overlay_pad").fetchSemanticsNode().size.height
+        assert(padHeight >= rootHeight * 0.65) { "手势区高度 ${padHeight}px 应占屏幕主体，屏幕高 ${rootHeight}px" }
+        composeTestRule.onNodeWithText("上滑下一条 · 下滑上一条 · 单击播放/暂停").assertExists()
+        // 详细说明默认收起，点“说明”才展开。
+        composeTestRule.onNodeWithText("收起说明").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("media_gesture_help_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("收起说明").assertExists()
+        composeTestRule.onNodeWithTag("media_gesture_help_toggle").performClick()
+        composeTestRule.waitForIdle()
         // 退出后遮罩消失，原界面和按钮恢复，状态与遮罩一致。
         composeTestRule.onNodeWithTag("media_gesture_exit_btn").performClick()
         composeTestRule.waitForIdle()
@@ -366,5 +388,63 @@ class MediaUiContractTest {
         composeTestRule.onNodeWithText("收起").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("media_tip_bar").assertDoesNotExist()
+    }
+
+    @Test
+    fun portraitMusicAndShortVideoUseScenarioCapabilityMatrix() {
+        val prefs = context.getSharedPreferences("media-ui-contract-capability", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.SYSTEM_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        // 音乐/通用系统媒体：只显示播放/暂停、上一曲、下一曲、音量±、静音。
+        listOf("播放/暂停", "上一曲", "下一曲", "音量加", "音量减", "静音").forEach { label ->
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
+        listOf("视频全屏", "亮度加", "亮度减", "上一集", "下一集", "快退", "快进", "换源", "倍速").forEach { label ->
+            composeTestRule.onNodeWithText(label).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h780dp-port-xhdpi")
+    fun shortVideoShowsOnlyPageSwitchActionsAndMissingActionsDoNotSend() {
+        val prefs = context.getSharedPreferences("media-ui-contract-short", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.SHORT_VIDEO_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        listOf("播放/暂停", "上一个", "下一个", "音量加", "音量减", "静音").forEach { label ->
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
+        listOf("上一集", "下一集", "快退", "快进", "视频全屏", "亮度加", "亮度减", "换源", "倍速").forEach { label ->
+            composeTestRule.onNodeWithText(label).assertDoesNotExist()
+        }
     }
 }

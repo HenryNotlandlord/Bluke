@@ -39,8 +39,10 @@ class MediaGesturePolicyTest {
     fun slowOrSmallMovementDoesNotTriggerSwipe() {
         // 40dp in 120ms = 333dp/s, below the 600dp/s threshold.
         assertEquals(MediaGesture.NONE, classifyMediaGesture(-40f, 0f, 120, 1, config))
-        // 90dp in 600ms = 150dp/s, too slow and becomes a long press.
-        assertEquals(MediaGesture.LONG_PRESS, classifyMediaGesture(-90f, 0f, 600, 1, config))
+        // 90dp is a deliberate long drag (>= 1.8x threshold), so it still counts as a swipe.
+        assertEquals(MediaGesture.SWIPE_LEFT, classifyMediaGesture(-90f, 0f, 600, 1, config))
+        // A near-still slow hold stays a long press and is ignored.
+        assertEquals(MediaGesture.LONG_PRESS, classifyMediaGesture(-10f, 0f, 600, 1, config))
         assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS))
     }
 

@@ -18,11 +18,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemGestures
+import androidx.compose.foundation.layout.systemGesturesPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,7 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.arnv.bluke.media.MediaAction
 import dev.arnv.bluke.media.MediaActionController
+import dev.arnv.bluke.media.MediaDefaults
 import dev.arnv.bluke.media.MediaGestureConfig
 import dev.arnv.bluke.media.MediaProfile
 import dev.arnv.bluke.media.classifyMediaGesture
@@ -134,6 +142,7 @@ internal fun MediaGesturePad(
     controller: MediaActionController,
     triggerVibration: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    onGestureIgnored: (MediaAction) -> Unit = {},
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val density = LocalDensity.current
@@ -146,6 +155,7 @@ internal fun MediaGesturePad(
                 triggerVibration = triggerVibration,
                 scope = scope,
                 pxPerDp = density.density,
+                onIgnored = onGestureIgnored,
             ) { _, _, _, _ -> true }
         }
     } else {
@@ -160,6 +170,7 @@ private suspend fun PointerInputScope.detectMediaGesture(
     triggerVibration: (Long) -> Unit,
     scope: CoroutineScope,
     pxPerDp: Float,
+    onIgnored: (MediaAction) -> Unit = {},
     safeStart: (Float, Float, Float, Float) -> Boolean,
 ) {
     awaitEachGesture {
@@ -209,7 +220,8 @@ private suspend fun PointerInputScope.detectMediaGesture(
         val gesture = classifyMediaGesture(dxDp, dyDp, duration, pointerCount, config)
         val action = mediaActionForGesture(gesture) ?: return@awaitEachGesture
         if (!controller.onGestureAction(action)) {
-            // Unbound or unsupported action: ignore and give a double short vibration.
+            // Unbound or unsupported action: do not send; give a light hint and double short vibration.
+            onIgnored(action)
             scope.launch {
                 triggerVibration(22)
                 delay(90)
@@ -222,8 +234,9 @@ private suspend fun PointerInputScope.detectMediaGesture(
 
 /**
  * 盲操手势遮罩模式：盖在顶栏和所有按钮之上，深色高遮挡底色锁住下方控件防误触；
- * 中央大区域为真实手势区（复用 MediaGesturePad 的 pointerInput 监听），
- * 上方固定“退出盲操”按钮，点按或系统返回键退出。遮罩只在手势开启时挂载。
+ * 中央大区域（屏幕主体，约 70%-80% 高度）为真实手势区，复用 MediaGesturePad 的 pointerInput 监听。
+ * 顶部只保留短状态和明显“退出盲操”按钮；默认只显示一行极简提示，详细说明可点“说明”展开收起。
+ * 手势未绑定或当前场景不支持时显示轻提示，不静默。
  */
 @Composable
 internal fun MediaGestureOverlay(
@@ -235,12 +248,20 @@ internal fun MediaGestureOverlay(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalMediaPalette.current
+    var showHelp by remember { mutableStateOf(false) }
+    var hint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(hint) {
+        if (hint != null) {
+            delay(1800)
+            hint = null
+        }
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.overlayScrim)
             .testTag("media_gesture_overlay")
-            // 吃掉遮罩空白处的全部触摸，下方原按钮不会收到点击。
+            // 吃掉遮罩空白处的全部触摸，下方原按钮不会收到点击，外层滚动也不会抢手势。
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -251,23 +272,26 @@ internal fun MediaGestureOverlay(
             },
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .systemGesturesPadding()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "盲操手势模式",
                         color = palette.content,
-                        fontSize = 17.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "下方按钮已锁定，防误触；只在手势区内操作。",
+                        "按钮已锁定 · 只在手势区内操作",
                         color = palette.muted,
                         fontSize = 11.sp,
                     )
@@ -284,7 +308,7 @@ internal fun MediaGestureOverlay(
                         .semantics { contentDescription = "退出盲操，恢复原来的按钮界面" },
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 20.dp),
+                        modifier = Modifier.padding(horizontal = 18.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -301,6 +325,9 @@ internal fun MediaGestureOverlay(
                 config = config,
                 controller = controller,
                 triggerVibration = triggerVibration,
+                onGestureIgnored = { action ->
+                    hint = "当前场景未绑定或不支持：${MediaDefaults.actionLabel(action, profile)}"
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -310,37 +337,91 @@ internal fun MediaGestureOverlay(
                     .testTag("media_gesture_overlay_pad"),
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        "盲操手势区",
-                        color = palette.content,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
+                        "在此区域单击或滑动",
+                        color = palette.selectedText,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "在此区域单击或滑动",
-                        color = palette.selectedText,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        "上滑下一条 · 下滑上一条 · 单击播放/暂停",
+                        color = palette.muted,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    hint?.let { message ->
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = palette.toolButton,
+                            border = BorderStroke(1.dp, palette.selectedBorder),
+                        ) {
+                            Text(
+                                message,
+                                color = palette.selectedText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "听声音操作，手势不发送未绑定的动作。",
+                    color = palette.muted,
+                    fontSize = 10.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    onClick = { showHelp = !showHelp },
+                    shape = RoundedCornerShape(8.dp),
+                    color = palette.toolButton,
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier
+                        .height(28.dp)
+                        .testTag("media_gesture_help_toggle"),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (showHelp) "收起说明" else "说明",
+                            color = palette.content,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+            if (showHelp) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.toolButton,
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
                         mediaGestureLegend(profile),
                         color = palette.muted,
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                         textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "未绑定的动作会被忽略，不会发送。",
-                        color = palette.muted,
-                        fontSize = 10.sp,
-                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     )
                 }
             }

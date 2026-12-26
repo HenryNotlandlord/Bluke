@@ -127,8 +127,11 @@ class MediaProfileTest {
         assertEquals(0xE2, web.binding(MediaAction.MUTE).consumerUsage)
 
         val short = profile(MediaDefaults.SHORT_VIDEO_ID)
-        assertEquals(KeyboardLayouts.KEY_UP, short.binding(MediaAction.PREV).keyCode)
-        assertEquals(KeyboardLayouts.KEY_DOWN, short.binding(MediaAction.NEXT).keyCode)
+        // 短视频默认整条/整屏翻页：PageUp/PageDown 单次点击，不再是只动一点的方向键。
+        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.PREV).channel)
+        assertEquals(KeyboardLayouts.KEY_PAGEUP, short.binding(MediaAction.PREV).keyCode)
+        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.NEXT).channel)
+        assertEquals(KeyboardLayouts.KEY_PAGEDOWN, short.binding(MediaAction.NEXT).keyCode)
         assertEquals("上一个", MediaDefaults.actionLabel(MediaAction.PREV, short))
         assertEquals("下一个", MediaDefaults.actionLabel(MediaAction.NEXT, short))
         assertEquals("上一个", MediaDefaults.buttonLabel(MediaAction.PREV, short))
@@ -142,31 +145,45 @@ class MediaProfileTest {
             MediaAction.MUTE to 0xE2,
             MediaAction.VOL_UP to 0xE9,
             MediaAction.VOL_DOWN to 0xEA,
-            MediaAction.BRIGHTNESS_UP to 0x6F,
-            MediaAction.BRIGHTNESS_DOWN to 0x70,
         ).forEach { (action, usage) ->
             val binding = system.binding(action)
             assertEquals(MediaChannel.CONSUMER, binding.channel)
             assertEquals(usage, binding.consumerUsage)
         }
-        assertEquals("上一集", MediaDefaults.actionLabel(MediaAction.PREV, system))
+        // 音乐/系统媒体叫“上一曲/下一曲”，不再绑定视频全屏/亮度/快退快进。
+        assertEquals("上一曲", MediaDefaults.actionLabel(MediaAction.PREV, system))
+        assertEquals("下一曲", MediaDefaults.actionLabel(MediaAction.NEXT, system))
+        listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN,
+            MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN, MediaAction.SOURCE_SWITCH,
+            MediaAction.SPEED).forEach { action ->
+            assertFalse("${system.name} ${action.label} 不应绑定", system.binding(action).isBound)
+        }
 
-        listOf(web, short, system).forEach { p ->
+        // 能力矩阵按场景过滤。
+        val compact = setOf(
+            MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
+            MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
+        )
+        assertEquals(compact, MediaDefaults.allowedActions(system).toSet())
+        assertEquals(compact, MediaDefaults.allowedActions(short).toSet())
+        assertTrue(MediaDefaults.allowedActions(web).containsAll(MediaAction.entries))
+
+        // 网页/长视频保留完整功能：播放、选集、快退快进、音量、静音、视频全屏、换源、倍速、亮度。
+        val webShown = MediaDefaults.panelRows(web, forceShowAll = false).flatten()
+        assertTrue(webShown.containsAll(listOf(
+            MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
+            MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN,
+            MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
+            MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
+            MediaAction.SOURCE_SWITCH, MediaAction.SPEED,
+        )))
+        // 音乐/系统媒体与短视频只显示 6 个有效键，不出现视频全屏/亮度/上一集/快退/快进。
+        listOf(system, short).forEach { p ->
             val shown = MediaDefaults.panelRows(p, forceShowAll = false).flatten()
-            assertTrue(shown.containsAll(listOf(
-                MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
-                MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN,
-                MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
-                MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
-            )))
-            MediaAction.entries.forEach { action ->
-                val binding = p.binding(action)
-                if (action == MediaAction.SOURCE_SWITCH || action == MediaAction.SPEED) {
-                    assertFalse(binding.isBound)
-                } else {
-                    assertTrue("${p.name} ${action.label} 应默认绑定", binding.isBound)
-                    assertNotNull(MediaDefaults.effectiveBinding(action, p, forceShowAll = false))
-                }
+            assertEquals(compact, shown.toSet())
+            MediaAction.entries.filter { it !in compact }.forEach { action ->
+                assertFalse("${p.name} 不应显示 ${action.label}", action in shown)
+                assertNull("${p.name} 不应发送 ${action.label}", MediaDefaults.effectiveBinding(action, p, forceShowAll = true))
             }
         }
     }
@@ -227,8 +244,23 @@ class MediaProfileTest {
             category = ProfileCategory.MUSIC, builtIn = false, bindings = emptyMap(),
         )
         assertEquals(listOf("系统播放/暂停键", "空格键"), names(MediaAction.PLAY_PAUSE, legacyMusic))
-        assertEquals(listOf("系统上一曲键", "上一页键"), names(MediaAction.PREV, legacyMusic))
-        assertEquals(listOf("系统下一曲键", "下一页键"), names(MediaAction.NEXT, legacyMusic))
+        assertEquals(listOf("系统上一曲键", "上一页键", "左方括号键"), names(MediaAction.PREV, legacyMusic))
+        assertEquals(listOf("系统下一曲键", "下一页键", "右方括号键"), names(MediaAction.NEXT, legacyMusic))
+
+        // 短视频候选修复以整页翻页键优先，同时保留系统下一曲/上一曲键和方向键。
+        val short = profile(MediaDefaults.SHORT_VIDEO_ID)
+        assertEquals(
+            listOf("下一页键", "系统下一曲键", "下方向键", "F8键", "右方括号键", "P键"),
+            names(MediaAction.NEXT, short),
+        )
+        assertEquals(
+            listOf("上一页键", "系统上一曲键", "上方向键", "F7键", "左方括号键", "N键"),
+            names(MediaAction.PREV, short),
+        )
+        assertEquals(
+            listOf("空格键", "系统播放/暂停键", "F9键", "K键"),
+            names(MediaAction.PLAY_PAUSE, short),
+        )
 
         // The fullscreen combo must be Ctrl+Cmd+F.
         val combo = MediaDefaults.candidatesFor(MediaAction.VIDEO_FULLSCREEN, web).last()
@@ -376,14 +408,19 @@ class MediaProfileTest {
     @Test
     fun effectiveBindingRespectsUnboundAndForceFallback() {
         val system = profile(MediaDefaults.SYSTEM_ID)
+        // 音乐/系统媒体不支持换源、倍速、亮度、快退，强制显示全部也不能绕过能力矩阵。
         assertNull(MediaDefaults.effectiveBinding(MediaAction.SOURCE_SWITCH, system, forceShowAll = false))
-        val forcedSource = MediaDefaults.effectiveBinding(MediaAction.SOURCE_SWITCH, system, forceShowAll = true)
-        assertEquals(KeyboardLayouts.KEY_F4, forcedSource!!.keyCode)
-        val forcedSpeed = MediaDefaults.effectiveBinding(MediaAction.SPEED, system, forceShowAll = true)
-        assertEquals(KeyboardLayouts.KEY_F6, forcedSpeed!!.keyCode)
-        val brightness = MediaDefaults.effectiveBinding(MediaAction.BRIGHTNESS_UP, system, forceShowAll = false)
+        assertNull(MediaDefaults.effectiveBinding(MediaAction.SOURCE_SWITCH, system, forceShowAll = true))
+        assertNull(MediaDefaults.effectiveBinding(MediaAction.SPEED, system, forceShowAll = true))
+        assertNull(MediaDefaults.effectiveBinding(MediaAction.BRIGHTNESS_UP, system, forceShowAll = false))
+        assertNull(MediaDefaults.effectiveBinding(MediaAction.REWIND, system, forceShowAll = true))
+
+        val web = profile(MediaDefaults.WEB_ID)
+        val brightness = MediaDefaults.effectiveBinding(MediaAction.BRIGHTNESS_UP, web, forceShowAll = false)
         assertEquals(MediaChannel.CONSUMER, brightness!!.channel)
         assertEquals(0x6F, brightness.consumerUsage)
+        val forcedSource = MediaDefaults.effectiveBinding(MediaAction.SOURCE_SWITCH, web, forceShowAll = true)
+        assertEquals(KeyboardLayouts.KEY_F4, forcedSource!!.keyCode)
 
         val blank = MediaProfile("blank", "空白场景", ProfileCategory.CUSTOM, false, emptyMap(), baseProfileId = null)
         assertNull(MediaDefaults.effectiveBinding(MediaAction.REWIND, blank, forceShowAll = false))

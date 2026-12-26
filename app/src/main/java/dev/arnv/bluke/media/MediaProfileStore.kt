@@ -112,14 +112,34 @@ object MediaProfileJson {
             .coerceIn(MediaDefaults.WATCHDOG_MIN_MILLIS, MediaDefaults.WATCHDOG_MAX_MILLIS)
 
         if (strict) {
-            val ids = decodedProfiles.mapTo(mutableSetOf()) { it.id }
-            val fallback = if (MediaDefaults.SYSTEM_ID in ids) MediaDefaults.SYSTEM_ID else decodedProfiles.first().id
+            // 旧版内置系统/短视频预设刷新为最新默认（能力矩阵与整页翻页键修正）；
+            // 用户改过的预设会存为副本，其他内置预设的导入/导出保持原样。
+            val latestDefaults = MediaDefaults.defaultProfiles().associateBy { it.id }
+            fun needsLegacyRefresh(profile: MediaProfile): Boolean = when (profile.id) {
+                MediaDefaults.SHORT_VIDEO_ID ->
+                    profile.binding(MediaAction.PREV).keyCode == dev.arnv.bluke.ui.KeyboardLayouts.KEY_UP ||
+                        profile.binding(MediaAction.NEXT).keyCode == dev.arnv.bluke.ui.KeyboardLayouts.KEY_DOWN ||
+                        profile.binding(MediaAction.VIDEO_FULLSCREEN).isBound
+                MediaDefaults.SYSTEM_ID ->
+                    profile.binding(MediaAction.VIDEO_FULLSCREEN).isBound ||
+                        profile.binding(MediaAction.REWIND).isBound
+                else -> false
+            }
+            val refreshed = decodedProfiles.map { profile ->
+                if (profile.builtIn && needsLegacyRefresh(profile)) {
+                    latestDefaults[profile.id] ?: profile
+                } else {
+                    profile
+                }
+            }
+            val ids = refreshed.mapTo(mutableSetOf()) { it.id }
+            val fallback = if (MediaDefaults.SYSTEM_ID in ids) MediaDefaults.SYSTEM_ID else refreshed.first().id
             val active = activeRaw.mapValues { (_, id) -> if (id in ids) id else fallback }
             MediaProfileConfig(
                 schemaVersion = SCHEMA_VERSION,
                 manualHost = manualHost,
                 activeProfileIdByHost = active,
-                profiles = decodedProfiles,
+                profiles = refreshed,
                 gestureEnabled = gestureEnabled,
                 gestureSensitivity = gestureSensitivity,
                 forceShowAll = forceShowAll,

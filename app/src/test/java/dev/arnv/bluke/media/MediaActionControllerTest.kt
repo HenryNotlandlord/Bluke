@@ -29,7 +29,7 @@ class MediaActionControllerTest {
         }
     }
 
-    private fun profile(id: String = MediaDefaults.SYSTEM_ID) =
+    private fun profile(id: String = MediaDefaults.WEB_ID) =
         MediaDefaults.defaultProfiles().first { it.id == id }
 
     private fun customProfile(binding: ActionBinding, action: MediaAction = MediaAction.REWIND) =
@@ -233,10 +233,17 @@ class MediaActionControllerTest {
         controller.setProfile(profile(MediaDefaults.SYSTEM_ID))
         controller.setForceShowAll(true)
         assertTrue(controller.canSend(MediaAction.NEXT))
+        // 场景能力矩阵之外的动作即使强制显示全部也不发送（音乐不发送快退/换源）。
+        assertFalse(controller.canSend(MediaAction.REWIND))
+        assertFalse(controller.onActionDown(MediaAction.REWIND))
+        assertFalse(controller.onActionDown(MediaAction.SOURCE_SWITCH))
+        assertTrue(transport.events.isEmpty())
+        // 自定义空白预设开启强制显示时使用固定兜底。
+        val blank = MediaProfile("blank", "空白场景", ProfileCategory.CUSTOM, false, emptyMap(), baseProfileId = null)
+        controller.setProfile(blank)
         assertTrue(controller.onActionDown(MediaAction.REWIND))
         assertEquals(listOf("key:0x50:down"), transport.events)
         controller.onActionUp(MediaAction.REWIND)
-        assertEquals(listOf("key:0x50:down", "key:0x50:up"), transport.events)
         transport.events.clear()
         assertTrue(controller.onActionDown(MediaAction.SOURCE_SWITCH))
         assertEquals(listOf("key:0x3d:down", "key:0x3d:up"), transport.events)
@@ -323,12 +330,12 @@ class MediaActionControllerTest {
     fun switchingProfileReleasesActiveActionAndResetsMediaState() = runTest {
         val transport = RecordingTransport()
         val controller = MediaActionController(transport, this)
-        controller.setProfile(profile())
+        controller.setProfile(profile(MediaDefaults.KEKE_SCRIPT_ID))
         transport.releaseAllCount = 0
         transport.events.clear()
         controller.onActionDown(MediaAction.REWIND)
         controller.setProfile(profile(MediaDefaults.WEB_ID))
-        assertEquals("key:0x50:up", transport.events.last())
+        assertEquals("key:0x43:up", transport.events.last())
         assertEquals(1, transport.releaseAllCount)
         controller.onActionUp(MediaAction.REWIND)
         assertEquals(1, transport.releaseAllCount)
@@ -350,7 +357,7 @@ class MediaActionControllerTest {
     fun consumerGestureSendsUsageThenReleases() = runTest {
         val transport = RecordingTransport()
         val controller = MediaActionController(transport, this)
-        controller.setProfile(profile())
+        controller.setProfile(profile(MediaDefaults.SYSTEM_ID))
         assertTrue(controller.onGestureAction(MediaAction.PLAY_PAUSE))
         assertEquals(listOf("consumer:0xcd"), transport.events)
         advanceTimeBy(MediaActionController.CONSUMER_GESTURE_HOLD_MILLIS)
@@ -376,7 +383,7 @@ class MediaActionControllerTest {
         MediaSendLog.clear()
         val transport = RecordingTransport()
         val controller = MediaActionController(transport, this)
-        controller.setProfile(profile())
+        controller.setProfile(profile(MediaDefaults.SYSTEM_ID))
         controller.onActionDown(MediaAction.MUTE, source = "音量键")
         val logs = MediaSendLog.snapshot()
         assertTrue(

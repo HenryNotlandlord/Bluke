@@ -18,8 +18,8 @@ enum class MediaGesture {
 
 data class MediaGestureConfig(
     val sensitivity: Float = 1f,
-    val minSwipeDp: Float = 44f,
-    val minVelocityDpPerSec: Float = 600f,
+    val minSwipeDp: Float = 36f,
+    val minVelocityDpPerSec: Float = 350f,
     val tapMaxDurationMs: Long = 260L,
     val tapMaxDistanceDp: Float = 14f,
     val longPressMinMs: Long = 450L,
@@ -47,7 +47,10 @@ fun classifyMediaGesture(
     val velocity = distance / (duration / 1000f)
     val minDistance = config.minSwipeDp / sensitivity
     val minVelocity = config.minVelocityDpPerSec / sensitivity
-    if (distance >= minDistance && velocity >= minVelocity) {
+    // 快划按速度判定；刻意长距离拖动（约 1.8 倍阈值）即使偏慢也算一次翻页滑动。
+    val flick = distance >= minDistance && velocity >= minVelocity
+    val deliberateDrag = distance >= minDistance * 1.8f
+    if (flick || deliberateDrag) {
         return if (ax >= ay) {
             if (dxDp < 0f) MediaGesture.SWIPE_LEFT else MediaGesture.SWIPE_RIGHT
         } else {

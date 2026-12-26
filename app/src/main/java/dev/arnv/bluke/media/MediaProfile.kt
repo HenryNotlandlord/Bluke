@@ -372,12 +372,12 @@ object MediaDefaults {
     /** 普通界面按钮使用的短中文标签；不显示键名。 */
     fun buttonLabel(action: MediaAction, profile: MediaProfile?): String = when (action) {
         MediaAction.PREV -> when (presetCategory(profile)) {
-            ProfileCategory.MUSIC -> "上一曲"
+            ProfileCategory.MUSIC, ProfileCategory.SYSTEM -> "上一曲"
             ProfileCategory.SHORT_VIDEO -> "上一个"
             else -> "上一集"
         }
         MediaAction.NEXT -> when (presetCategory(profile)) {
-            ProfileCategory.MUSIC -> "下一曲"
+            ProfileCategory.MUSIC, ProfileCategory.SYSTEM -> "下一曲"
             ProfileCategory.SHORT_VIDEO -> "下一个"
             else -> "下一集"
         }
@@ -397,31 +397,69 @@ object MediaDefaults {
     /** 动作在具体预设下显示的中文功能名（音乐/短视频使用不同叫法）。 */
     fun actionLabel(action: MediaAction, profile: MediaProfile?): String = when (action) {
         MediaAction.PREV -> when (presetCategory(profile)) {
-            ProfileCategory.MUSIC -> "上一曲"
+            ProfileCategory.MUSIC, ProfileCategory.SYSTEM -> "上一曲"
             ProfileCategory.SHORT_VIDEO -> "上一个"
             else -> "上一集"
         }
         MediaAction.NEXT -> when (presetCategory(profile)) {
-            ProfileCategory.MUSIC -> "下一曲"
+            ProfileCategory.MUSIC, ProfileCategory.SYSTEM -> "下一曲"
             ProfileCategory.SHORT_VIDEO -> "下一个"
             else -> "下一集"
         }
         else -> action.label
     }
 
+    /** 音乐/通用系统媒体只保留的 6 个有效动作；短视频也只保留这 6 个（叫法为上一个/下一个）。 */
+    private val COMPACT_PLAYBACK_ACTIONS = setOf(
+        MediaAction.PLAY_PAUSE,
+        MediaAction.PREV,
+        MediaAction.NEXT,
+        MediaAction.VOL_UP,
+        MediaAction.VOL_DOWN,
+        MediaAction.MUTE,
+    )
+
+    /**
+     * 场景能力矩阵：界面显示、按键发送、手势执行、修复候选都以它为准。
+     * - 音乐/系统媒体、短视频/信息流：只允许播放/暂停、上/下一个（曲）、音量±、静音；
+     * - 长视频/网页/可可脚本/本地播放器/自定义：允许全部动作（换源、倍速、亮度、快退/快进、视频全屏）。
+     */
+    fun allowedActions(profile: MediaProfile?): List<MediaAction> = when (presetCategory(profile)) {
+        ProfileCategory.MUSIC, ProfileCategory.SYSTEM, ProfileCategory.SHORT_VIDEO ->
+            MediaAction.entries.filter { it in COMPACT_PLAYBACK_ACTIONS }
+        else -> MediaAction.entries.toList()
+    }
+
+    fun isActionSupported(action: MediaAction, profile: MediaProfile?): Boolean =
+        action in allowedActions(profile)
+
     /** 每个动作的内置候选键列表，按优先级排序。只由用户点“没反应，换下一个”驱动切换。 */
     fun candidatesFor(action: MediaAction, profile: MediaProfile?): List<ActionBinding> {
-        val music = presetCategory(profile) == ProfileCategory.MUSIC
+        val category = presetCategory(profile)
+        val music = category == ProfileCategory.MUSIC || category == ProfileCategory.SYSTEM
+        val short = category == ProfileCategory.SHORT_VIDEO
         return when (action) {
-            MediaAction.PLAY_PAUSE -> if (music) {
-                listOf(consumer(MediaAction.PLAY_PAUSE), keyTap(K.KEY_SPACE))
-            } else {
-                listOf(keyTap(K.KEY_F9), keyTap(K.KEY_SPACE), keyTap(K.KEY_K))
+            MediaAction.PLAY_PAUSE -> when {
+                music -> listOf(consumer(MediaAction.PLAY_PAUSE), keyTap(K.KEY_SPACE))
+                short -> listOf(
+                    keyTap(K.KEY_SPACE),
+                    consumer(MediaAction.PLAY_PAUSE),
+                    keyTap(K.KEY_F9),
+                    keyTap(K.KEY_K),
+                )
+                else -> listOf(keyTap(K.KEY_F9), keyTap(K.KEY_SPACE), keyTap(K.KEY_K))
             }
-            MediaAction.PREV -> if (music) {
-                listOf(consumer(MediaAction.PREV), keyTap(K.KEY_PAGEUP))
-            } else {
-                listOf(
+            MediaAction.PREV -> when {
+                music -> listOf(consumer(MediaAction.PREV), keyTap(K.KEY_PAGEUP), keyTap(K.KEY_LBRACKET))
+                short -> listOf(
+                    keyTap(K.KEY_PAGEUP),
+                    consumer(MediaAction.PREV),
+                    keyTap(K.KEY_UP),
+                    keyTap(K.KEY_F7),
+                    keyTap(K.KEY_LBRACKET),
+                    keyTap(K.KEY_N),
+                )
+                else -> listOf(
                     keyTap(K.KEY_F7),
                     keyTap(K.KEY_LBRACKET),
                     keyTap(K.KEY_RBRACKET),
@@ -430,10 +468,17 @@ object MediaDefaults {
                     keyTap(K.KEY_N),
                 )
             }
-            MediaAction.NEXT -> if (music) {
-                listOf(consumer(MediaAction.NEXT), keyTap(K.KEY_PAGEDOWN))
-            } else {
-                listOf(
+            MediaAction.NEXT -> when {
+                music -> listOf(consumer(MediaAction.NEXT), keyTap(K.KEY_PAGEDOWN), keyTap(K.KEY_RBRACKET))
+                short -> listOf(
+                    keyTap(K.KEY_PAGEDOWN),
+                    consumer(MediaAction.NEXT),
+                    keyTap(K.KEY_DOWN),
+                    keyTap(K.KEY_F8),
+                    keyTap(K.KEY_RBRACKET),
+                    keyTap(K.KEY_P),
+                )
+                else -> listOf(
                     keyTap(K.KEY_F8),
                     keyTap(K.KEY_RBRACKET),
                     keyTap(K.KEY_LBRACKET),
@@ -552,26 +597,25 @@ object MediaDefaults {
         baseProfileId = baseProfileId,
     )
 
-    private fun volumeBindings(): Map<MediaAction, ActionBinding> = mapOf(
-        MediaAction.VOL_UP to consumer(MediaAction.VOL_UP),
-        MediaAction.VOL_DOWN to consumer(MediaAction.VOL_DOWN),
-        MediaAction.MUTE to consumer(MediaAction.MUTE),
-        MediaAction.BRIGHTNESS_UP to consumer(MediaAction.BRIGHTNESS_UP),
-        MediaAction.BRIGHTNESS_DOWN to consumer(MediaAction.BRIGHTNESS_DOWN),
-    )
+    private fun volumeBindings(includeBrightness: Boolean = true): Map<MediaAction, ActionBinding> = buildMap {
+        put(MediaAction.VOL_UP, consumer(MediaAction.VOL_UP))
+        put(MediaAction.VOL_DOWN, consumer(MediaAction.VOL_DOWN))
+        put(MediaAction.MUTE, consumer(MediaAction.MUTE))
+        if (includeBrightness) {
+            put(MediaAction.BRIGHTNESS_UP, consumer(MediaAction.BRIGHTNESS_UP))
+            put(MediaAction.BRIGHTNESS_DOWN, consumer(MediaAction.BRIGHTNESS_DOWN))
+        }
+    }
 
     private fun systemProfile() = profileOf(
         SYSTEM_ID,
         "通用/系统媒体",
         ProfileCategory.SYSTEM,
         true,
-        volumeBindings() + mapOf(
+        volumeBindings(includeBrightness = false) + mapOf(
             MediaAction.PLAY_PAUSE to consumer(MediaAction.PLAY_PAUSE),
             MediaAction.PREV to consumer(MediaAction.PREV),
             MediaAction.NEXT to consumer(MediaAction.NEXT),
-            MediaAction.REWIND to holdKey(K.KEY_LEFT),
-            MediaAction.FAST_FORWARD to holdKey(K.KEY_RIGHT),
-            MediaAction.VIDEO_FULLSCREEN to keyTap(K.KEY_F),
         ),
     )
 
@@ -587,6 +631,8 @@ object MediaDefaults {
             MediaAction.REWIND to holdKey(K.KEY_LEFT),
             MediaAction.FAST_FORWARD to holdKey(K.KEY_RIGHT),
             MediaAction.VIDEO_FULLSCREEN to keyTap(K.KEY_F),
+            MediaAction.SOURCE_SWITCH to keyTap(K.KEY_F4),
+            MediaAction.SPEED to keyTap(K.KEY_F6),
         ),
     )
 
@@ -607,18 +653,17 @@ object MediaDefaults {
         ),
     )
 
+    // 短视频客户端/网页：一次上/下滑或按键发送一页 PageDown/PageUp（整条/整屏翻页），
+    // 不再用只移动一点点的方向键单点。候选修复里另提供系统下一曲/上一曲键和方向键。
     private fun shortVideoProfile() = profileOf(
         SHORT_VIDEO_ID,
         "短视频/信息流（保守模板，未验证）",
         ProfileCategory.SHORT_VIDEO,
         true,
-        volumeBindings() + mapOf(
+        volumeBindings(includeBrightness = false) + mapOf(
             MediaAction.PLAY_PAUSE to keyTap(K.KEY_SPACE),
-            MediaAction.PREV to keyTap(K.KEY_UP),
-            MediaAction.NEXT to keyTap(K.KEY_DOWN),
-            MediaAction.REWIND to holdKey(K.KEY_LEFT),
-            MediaAction.FAST_FORWARD to holdKey(K.KEY_RIGHT),
-            MediaAction.VIDEO_FULLSCREEN to keyTap(K.KEY_F),
+            MediaAction.PREV to keyTap(K.KEY_PAGEUP),
+            MediaAction.NEXT to keyTap(K.KEY_PAGEDOWN),
         ),
     )
 
@@ -665,15 +710,20 @@ object MediaDefaults {
             listOf(MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN, MediaAction.SOURCE_SWITCH),
             listOf(MediaAction.SPEED),
         )
+        val allowed = allowedActions(profile).toSet()
         return rows.map { row ->
-            row.filter { action -> forceShowAll || profile.binding(action).isBound }
+            row.filter { action ->
+                action in allowed && (forceShowAll || profile.binding(action).isBound)
+            }
         }.filter { it.isNotEmpty() }
     }
 
     /** 设置页动作列表：已绑定动作在前，其余动作也列出以便修复/补绑。 */
-    fun settingsActions(profile: MediaProfile): List<MediaAction> =
-        profile.bindings.filterValues { it.isBound }.keys.toList().sortedBy { it.ordinal } +
-            MediaAction.entries.filter { !profile.binding(it).isBound }
+    fun settingsActions(profile: MediaProfile): List<MediaAction> {
+        val allowed = allowedActions(profile)
+        return allowed.filter { profile.binding(it).isBound }.sortedBy { it.ordinal } +
+            allowed.filter { !profile.binding(it).isBound }
+    }
 
     fun validateBinding(binding: ActionBinding, profile: MediaProfile): String? {
         return when (binding.channel) {
@@ -723,6 +773,8 @@ object MediaDefaults {
         profile: MediaProfile,
         forceShowAll: Boolean,
     ): ActionBinding? {
+        // 场景能力矩阵之外的动作（如音乐里的视频全屏/亮度）一律不发送。
+        if (!isActionSupported(action, profile)) return null
         val binding = profile.binding(action)
         if (binding.isBound) {
             return binding.takeIf { validateBinding(it, profile) == null }

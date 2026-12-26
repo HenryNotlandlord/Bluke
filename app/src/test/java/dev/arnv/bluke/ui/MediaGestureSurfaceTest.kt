@@ -11,14 +11,18 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import dev.arnv.bluke.media.MediaActionController
 import dev.arnv.bluke.media.MediaDefaults
 import dev.arnv.bluke.media.MediaGestureConfig
 import dev.arnv.bluke.media.MediaTransport
+import dev.arnv.bluke.ui.KeyboardLayouts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -204,5 +208,70 @@ class MediaGestureSurfaceTest {
         composeTestRule.waitForIdle()
         assertEquals(1, buttonClicks)
         assertTrue("按钮点击不应触发手势播放: ${transport.events}", transport.events.isEmpty())
+    }
+
+    @Test
+    fun shortVideoSwipeUpAndDownEachSendsOneFullPageKeyFromCurrentBinding() {
+        val shortProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SHORT_VIDEO_ID }
+        val transport = RecordingTransport()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(shortProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = shortProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            swipeUp(startY = bottom - 20f, endY = top + 20f, durationMillis = 100)
+        }
+        composeTestRule.waitForIdle()
+        val down = "key:0x${KeyboardLayouts.KEY_PAGEDOWN.toString(16)}:down"
+        val downUp = "key:0x${KeyboardLayouts.KEY_PAGEDOWN.toString(16)}:up"
+        assertEquals(listOf(down, downUp), transport.events)
+        transport.events.clear()
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            swipeDown(startY = top + 20f, endY = bottom - 20f, durationMillis = 100)
+        }
+        composeTestRule.waitForIdle()
+        val up = "key:0x${KeyboardLayouts.KEY_PAGEUP.toString(16)}:down"
+        val upUp = "key:0x${KeyboardLayouts.KEY_PAGEUP.toString(16)}:up"
+        assertEquals(listOf(up, upUp), transport.events)
+    }
+
+    @Test
+    fun unboundGestureShowsLightHintInsteadOfSilentlySending() {
+        val blank = dev.arnv.bluke.media.MediaProfile(
+            id = "blank", name = "空白场景",
+            category = dev.arnv.bluke.media.ProfileCategory.CUSTOM,
+            builtIn = false, bindings = emptyMap(), baseProfileId = null,
+        )
+        val transport = RecordingTransport()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(blank) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = blank,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("当前场景未绑定或不支持：播放/暂停").assertExists()
+        assertTrue("未绑定时不应发送任何按键: ${transport.events}", transport.events.isEmpty())
     }
 }
