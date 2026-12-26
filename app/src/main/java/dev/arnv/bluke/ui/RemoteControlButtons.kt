@@ -38,13 +38,16 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.bluetooth.ConsumerControl
 
@@ -90,19 +93,33 @@ internal fun RemoteHoldButton(
     modifier: Modifier,
     fillHeight: Boolean = false,
     showLabel: Boolean = true,
+    compactLabel: Boolean = false,
+    iconTint: Color? = null,
+    iconSize: Dp = 20.dp,
+    labelFontSize: TextUnit? = null,
+    labelMaxLines: Int = 1,
     contentRotation: Float = 0f,
     cornerRadius: Dp = 16.dp,
     showBorder: Boolean = true,
     containerColor: Color? = null,
     contentColor: Color? = null,
+    enabled: Boolean = true,
     onPressFeedback: () -> Unit = {},
+    onLongPress: (() -> Unit)? = null,
     onPressedChange: (Boolean) -> Unit,
 ) {
     val currentPressHandler by rememberUpdatedState(onPressedChange)
     val currentPressFeedback by rememberUpdatedState(onPressFeedback)
-    val resolvedContainerColor = containerColor ?: MaterialTheme.colorScheme.secondaryContainer
-    val resolvedContentColor = contentColor ?: MaterialTheme.colorScheme.onSecondaryContainer
+    val currentLongPressHandler by rememberUpdatedState(onLongPress)
+    val resolvedContainerColor = (containerColor ?: MaterialTheme.colorScheme.secondaryContainer)
+        .let { if (enabled) it else it.copy(alpha = 0.35f) }
+    val resolvedContentColor = (contentColor ?: MaterialTheme.colorScheme.onSecondaryContainer)
+        .let { if (enabled) it else it.copy(alpha = 0.35f) }
+    val resolvedIconColor = iconTint
+        ?.let { if (enabled) it else it.copy(alpha = 0.35f) }
+        ?: resolvedContentColor
     var isPressed by remember { mutableStateOf(false) }
+    var longPressFired by remember { mutableStateOf(false) }
     val animatedContainerColor by animateColorAsState(
         targetValue = if (isPressed) {
             lerp(resolvedContainerColor, resolvedContentColor, 0.16f)
@@ -129,18 +146,24 @@ internal fun RemoteHoldButton(
                 },
             )
             .semantics {
-                contentDescription = label
+                contentDescription = if (enabled) label else "$label（不可用）"
                 role = Role.Button
-                onClick {
-                    currentPressFeedback()
-                    currentPressHandler(true)
-                    currentPressHandler(false)
-                    true
+                if (enabled) {
+                    onClick {
+                        currentPressFeedback()
+                        currentPressHandler(true)
+                        currentPressHandler(false)
+                        true
+                    }
+                } else {
+                    disabled()
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(enabled, onLongPress != null) {
+                if (!enabled) return@pointerInput
                 detectTapGestures(
                     onPress = {
+                        longPressFired = false
                         isPressed = true
                         currentPressFeedback()
                         currentPressHandler(true)
@@ -148,8 +171,19 @@ internal fun RemoteHoldButton(
                             tryAwaitRelease()
                         } finally {
                             isPressed = false
-                            currentPressHandler(false)
+                            if (!longPressFired) currentPressHandler(false) else currentPressHandler(false)
+                            longPressFired = false
                         }
+                    },
+                    onLongPress = if (onLongPress != null) {
+                        {
+                            longPressFired = true
+                            isPressed = false
+                            currentPressHandler(false)
+                            currentLongPressHandler?.invoke()
+                        }
+                    } else {
+                        null
                     },
                 )
             },
@@ -160,20 +194,31 @@ internal fun RemoteHoldButton(
             Icon(
                 icon,
                 null,
-                tint = resolvedContentColor,
+                tint = resolvedIconColor,
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(iconSize)
                     .graphicsLayer { rotationZ = contentRotation },
             )
         }
         if (showLabel) {
+            val baseStyle = if (compactLabel) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
+            val labelStyle = if (labelFontSize != null) {
+                baseStyle.copy(
+                    fontSize = labelFontSize,
+                    lineHeight = labelFontSize * 1.12f,
+                    letterSpacing = 0.sp,
+                )
+            } else {
+                baseStyle
+            }
             Text(
                 label,
                 modifier = Modifier.graphicsLayer { rotationZ = contentRotation },
-                style = MaterialTheme.typography.labelMedium,
+                style = labelStyle,
                 fontWeight = FontWeight.SemiBold,
                 color = resolvedContentColor,
-                maxLines = 1,
+                maxLines = labelMaxLines,
+                softWrap = labelMaxLines > 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -238,13 +283,14 @@ internal fun ToolbarPill(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    containerColor: Color? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = modifier
             .height(28.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(Color.White.copy(alpha = 0.15f))
+            .background(containerColor ?: Color.White.copy(alpha = 0.15f))
             .then(
                 if (onLongClick == null) {
                     Modifier.clickable(onClick = onClick)

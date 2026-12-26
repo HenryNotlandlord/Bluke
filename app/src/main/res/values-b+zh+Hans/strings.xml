@@ -749,4 +749,16 @@
     <string name="phone_input_hint">点按此处输入（使用系统输入法）</string>
     <string name="phone_pinyin_fallback_hint">建议手机输入法使用拼音/英文直出模式</string>
     <string name="phone_clipboard_hid_typed">已通过 HID 输入 ASCII 文本</string>
+    <string name="ui_media_honest_boundaries">媒体控制与手势：诚实边界</string>
+    <string name="ui_media_boundary_1">键盘协议无回执，读不到播放状态、进度、歌名，也读不到真实音量值；播放/暂停只发送切换指令，震动和音效只表示指令已发出。</string>
+    <string name="ui_media_boundary_2">系统媒体音量键控制的是系统总音量；多个播放器并存时，媒体键可能被主机系统路由到其他播放器；不能拖拽绝对时间。</string>
+    <string name="ui_media_boundary_3">无法探测页面焦点或网站是否注册 Media Session；网页脚本只匹配 kkys04.com，换域名需改脚本；多数网站没有默认上下集快捷键。</string>
+    <string name="ui_media_boundary_4">键盘协议单向无回执；不会在后台自动猜键或自动回退；可试按键切换只由用户点“没反应，换下一个”触发。</string>
+    <string name="ui_media_boundary_5">无法自动识别前台软件或网站；iPad 若把 F9键至F12键当成系统媒体键，可到 iPad 设置→通用→键盘→实体键盘开启“使用 F1、F2 等键作为标准功能键”，或换候选键。</string>
+    <string name="ui_media_boundary_6">网页视频先在主机点击视频画面或页面获取焦点，否则方向键和空格键可能滚动页面或移动光标；后台或锁屏手势不可用；崩溃或强杀无法补发释放。</string>
+    <string name="ui_media_troubleshooting_title">媒体控制排查清单</string>
+    <string name="ui_media_troubleshooting_1">打开 设置 &gt; 控制与连接 &gt; 媒体控制与手势（也可从“行为”里的“媒体控制与手势”进入）。</string>
+    <string name="ui_media_troubleshooting_2">某键无效时，在多媒体面板点顶部“编辑按键”后点该按钮（或长按该按钮），点“没反应，换下一个”自动切换可试按键并测试；有效后点“这个有效，保存”。</string>
+    <string name="ui_media_troubleshooting_3">在媒体设置页动作列表点“修改”也可切换可试按键；发送日志可确认是否发出（来源、预设、动作、报告编号、键码、修饰位图）。</string>
+    <string name="ui_media_troubleshooting_4">若怀疑卡键，等待防卡键自动释放或重新连接主机；切换模式、离开 App、锁屏、断连都会释放所有按键、修饰键与鼠标按键。</string>
 </resources>

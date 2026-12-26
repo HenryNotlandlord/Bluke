@@ -1,0 +1,440 @@
+package dev.arnv.bluke.media
+
+import dev.arnv.bluke.bluetooth.CONSUMER_USAGE_FAST_FORWARD
+import dev.arnv.bluke.bluetooth.CONSUMER_USAGE_REWIND
+import dev.arnv.bluke.bluetooth.buildConsumerUsageReport
+import dev.arnv.bluke.bluetooth.isConsumerUsageDeclared
+import dev.arnv.bluke.ui.KeyboardLayouts
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MediaProfileTest {
+    private fun profiles() = MediaDefaults.defaultProfiles()
+    private fun profile(id: String) = profiles().first { it.id == id }
+
+    @Test
+    fun standardFunctionKeyCodesAreCorrectAndNeverPrintScreen() {
+        assertEquals(0x3D, KeyboardLayouts.KEY_F4)
+        assertEquals(0x3F, KeyboardLayouts.KEY_F6)
+        assertEquals(0x40, KeyboardLayouts.KEY_F7)
+        assertEquals(0x41, KeyboardLayouts.KEY_F8)
+        assertEquals(0x42, KeyboardLayouts.KEY_F9)
+        assertEquals(0x43, KeyboardLayouts.KEY_F10)
+        assertEquals(0x44, KeyboardLayouts.KEY_F11)
+        assertEquals(0x45, KeyboardLayouts.KEY_F12)
+        assertEquals(0x46, KeyboardLayouts.KEY_PRINTSCREEN)
+        assertTrue(KeyboardLayouts.KEY_F12 != KeyboardLayouts.KEY_PRINTSCREEN)
+    }
+
+    @Test
+    fun presetListConvergesToBehaviorTypesWithNoBrandTemplatesOrYoutube() {
+        val all = profiles()
+        assertEquals(
+            listOf(
+                MediaDefaults.SYSTEM_ID,
+                MediaDefaults.WEB_ID,
+                MediaDefaults.KEKE_SCRIPT_ID,
+                MediaDefaults.SHORT_VIDEO_ID,
+                MediaDefaults.CUSTOM_ID,
+            ),
+            all.map { it.id },
+        )
+        assertEquals("通用/系统媒体", profile(MediaDefaults.SYSTEM_ID).name)
+        assertEquals("网页/浏览器视频（通用）", profile(MediaDefaults.WEB_ID).name)
+        assertEquals("可可影视脚本（F4/F6/F7至F12）", profile(MediaDefaults.KEKE_SCRIPT_ID).name)
+        assertEquals("短视频/信息流（保守模板，未验证）", profile(MediaDefaults.SHORT_VIDEO_ID).name)
+        assertEquals("我的自定义覆盖", profile(MediaDefaults.CUSTOM_ID).name)
+        assertFalse(profile(MediaDefaults.CUSTOM_ID).builtIn)
+        assertEquals(4, MediaDefaults.basePresets().size)
+
+        // 品牌不再是独立模板。
+        listOf("music_kugou", "music_cloud", "long_bilibili", "short_douyin", "youtube_template").forEach { oldId ->
+            assertNull(oldId, all.firstOrNull { it.id == oldId })
+        }
+        assertTrue(all.none { it.name.contains("YouTube", ignoreCase = true) })
+        assertTrue(all.none { it.id.contains("youtube", ignoreCase = true) })
+        assertTrue(all.none { it.name.contains("酷狗音乐") || it.name.contains("哔哩哔哩") || it.name.contains("抖音") })
+
+        // 状态标记。
+        assertEquals(MediaVerification.VERIFIED, MediaDefaults.verificationOf(profile(MediaDefaults.KEKE_SCRIPT_ID)))
+        assertEquals(MediaVerification.VERIFIED, MediaDefaults.verificationOf(profile(MediaDefaults.SYSTEM_ID)))
+        assertEquals(MediaVerification.UNVERIFIED, MediaDefaults.verificationOf(profile(MediaDefaults.WEB_ID)))
+        assertEquals(MediaVerification.UNVERIFIED, MediaDefaults.verificationOf(profile(MediaDefaults.SHORT_VIDEO_ID)))
+        val blank = MediaProfile("blank", "空白场景", ProfileCategory.CUSTOM, false, emptyMap(), baseProfileId = null)
+        assertEquals(MediaVerification.LOW_CONFIDENCE, MediaDefaults.verificationOf(blank))
+
+        // 品牌只作为“适用软件”标签。
+        assertTrue(MediaDefaults.applicableAppsOf(profile(MediaDefaults.SYSTEM_ID)).containsAll(listOf("酷狗音乐", "网易云音乐", "QQ音乐")))
+        assertTrue(MediaDefaults.applicableAppsOf(profile(MediaDefaults.WEB_ID)).containsAll(listOf("哔哩哔哩", "腾讯视频", "芒果TV")))
+        assertTrue(MediaDefaults.applicableAppsOf(profile(MediaDefaults.SHORT_VIDEO_ID)).containsAll(listOf("抖音", "快手", "小红书", "红果短剧")))
+        assertTrue(MediaDefaults.applicableAppsOf(profile(MediaDefaults.KEKE_SCRIPT_ID)).any { it.contains("kkys04.com") })
+    }
+
+    @Test
+    fun kekeScriptPresetSendsF4F6AndF7ToF12AsPlainKeyTaps() {
+        val keke = profile(MediaDefaults.KEKE_SCRIPT_ID)
+        val expected = mapOf(
+            MediaAction.SOURCE_SWITCH to KeyboardLayouts.KEY_F4,
+            MediaAction.SPEED to KeyboardLayouts.KEY_F6,
+            MediaAction.PREV to KeyboardLayouts.KEY_F7,
+            MediaAction.NEXT to KeyboardLayouts.KEY_F8,
+            MediaAction.PLAY_PAUSE to KeyboardLayouts.KEY_F9,
+            MediaAction.REWIND to KeyboardLayouts.KEY_F10,
+            MediaAction.FAST_FORWARD to KeyboardLayouts.KEY_F11,
+            MediaAction.VIDEO_FULLSCREEN to KeyboardLayouts.KEY_F12,
+        )
+        expected.forEach { (action, keyCode) ->
+            val binding = keke.binding(action)
+            assertEquals(MediaChannel.KEY_TAP, binding.channel)
+            assertEquals(keyCode, binding.keyCode)
+            assertTrue("修饰键必须为空", binding.modifiers.isEmpty())
+            assertNull(MediaDefaults.validateBinding(binding, keke))
+        }
+        assertEquals("F4键", MediaDefaults.bindingDisplayName(MediaAction.SOURCE_SWITCH, keke.binding(MediaAction.SOURCE_SWITCH)))
+        assertEquals("F6键", MediaDefaults.bindingDisplayName(MediaAction.SPEED, keke.binding(MediaAction.SPEED)))
+        assertEquals("F7键", MediaDefaults.bindingDisplayName(MediaAction.PREV, keke.binding(MediaAction.PREV)))
+        assertEquals("F8键", MediaDefaults.bindingDisplayName(MediaAction.NEXT, keke.binding(MediaAction.NEXT)))
+        assertEquals("F9键", MediaDefaults.bindingDisplayName(MediaAction.PLAY_PAUSE, keke.binding(MediaAction.PLAY_PAUSE)))
+        assertEquals("F10键", MediaDefaults.bindingDisplayName(MediaAction.REWIND, keke.binding(MediaAction.REWIND)))
+        assertEquals("F11键", MediaDefaults.bindingDisplayName(MediaAction.FAST_FORWARD, keke.binding(MediaAction.FAST_FORWARD)))
+        assertEquals("F12键", MediaDefaults.bindingDisplayName(MediaAction.VIDEO_FULLSCREEN, keke.binding(MediaAction.VIDEO_FULLSCREEN)))
+        assertEquals(MediaChannel.CONSUMER, keke.binding(MediaAction.VOL_UP).channel)
+        assertEquals(MediaChannel.CONSUMER, keke.binding(MediaAction.MUTE).channel)
+        assertEquals(MediaChannel.CONSUMER, keke.binding(MediaAction.BRIGHTNESS_UP).channel)
+        assertEquals(0x6F, keke.binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
+        assertEquals(0x70, keke.binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
+    }
+
+    @Test
+    fun webShortVideoAndSystemDefaultsMatchBehaviorTypes() {
+        val web = profile(MediaDefaults.WEB_ID)
+        assertEquals(MediaChannel.KEY_TAP, web.binding(MediaAction.PLAY_PAUSE).channel)
+        assertEquals(KeyboardLayouts.KEY_SPACE, web.binding(MediaAction.PLAY_PAUSE).keyCode)
+        assertEquals(MediaChannel.HOLD_NATIVE, web.binding(MediaAction.REWIND).channel)
+        assertEquals(KeyboardLayouts.KEY_LEFT, web.binding(MediaAction.REWIND).keyCode)
+        assertEquals(MediaChannel.HOLD_NATIVE, web.binding(MediaAction.FAST_FORWARD).channel)
+        assertEquals(KeyboardLayouts.KEY_RIGHT, web.binding(MediaAction.FAST_FORWARD).keyCode)
+        assertEquals(KeyboardLayouts.KEY_LBRACKET, web.binding(MediaAction.PREV).keyCode)
+        assertEquals(KeyboardLayouts.KEY_RBRACKET, web.binding(MediaAction.NEXT).keyCode)
+        assertEquals(KeyboardLayouts.KEY_F, web.binding(MediaAction.VIDEO_FULLSCREEN).keyCode)
+        assertEquals(0xE9, web.binding(MediaAction.VOL_UP).consumerUsage)
+        assertEquals(0xEA, web.binding(MediaAction.VOL_DOWN).consumerUsage)
+        assertEquals(0xE2, web.binding(MediaAction.MUTE).consumerUsage)
+
+        val short = profile(MediaDefaults.SHORT_VIDEO_ID)
+        assertEquals(KeyboardLayouts.KEY_UP, short.binding(MediaAction.PREV).keyCode)
+        assertEquals(KeyboardLayouts.KEY_DOWN, short.binding(MediaAction.NEXT).keyCode)
+        assertEquals("上一个", MediaDefaults.actionLabel(MediaAction.PREV, short))
+        assertEquals("下一个", MediaDefaults.actionLabel(MediaAction.NEXT, short))
+        assertEquals("上一个", MediaDefaults.buttonLabel(MediaAction.PREV, short))
+        assertEquals("下一个", MediaDefaults.buttonLabel(MediaAction.NEXT, short))
+
+        val system = profile(MediaDefaults.SYSTEM_ID)
+        listOf(
+            MediaAction.PLAY_PAUSE to 0xCD,
+            MediaAction.PREV to 0xB6,
+            MediaAction.NEXT to 0xB5,
+            MediaAction.MUTE to 0xE2,
+            MediaAction.VOL_UP to 0xE9,
+            MediaAction.VOL_DOWN to 0xEA,
+            MediaAction.BRIGHTNESS_UP to 0x6F,
+            MediaAction.BRIGHTNESS_DOWN to 0x70,
+        ).forEach { (action, usage) ->
+            val binding = system.binding(action)
+            assertEquals(MediaChannel.CONSUMER, binding.channel)
+            assertEquals(usage, binding.consumerUsage)
+        }
+        assertEquals("上一集", MediaDefaults.actionLabel(MediaAction.PREV, system))
+
+        listOf(web, short, system).forEach { p ->
+            val shown = MediaDefaults.panelRows(p, forceShowAll = false).flatten()
+            assertTrue(shown.containsAll(listOf(
+                MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
+                MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN,
+                MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
+                MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
+            )))
+            MediaAction.entries.forEach { action ->
+                val binding = p.binding(action)
+                if (action == MediaAction.SOURCE_SWITCH || action == MediaAction.SPEED) {
+                    assertFalse(binding.isBound)
+                } else {
+                    assertTrue("${p.name} ${action.label} 应默认绑定", binding.isBound)
+                    assertNotNull(MediaDefaults.effectiveBinding(action, p, forceShowAll = false))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun buttonLabelsAreShortChineseWithoutKeyNames() {
+        val web = profile(MediaDefaults.WEB_ID)
+        assertEquals("视频全屏", MediaDefaults.buttonLabel(MediaAction.VIDEO_FULLSCREEN, web))
+        assertEquals("播放/暂停", MediaDefaults.buttonLabel(MediaAction.PLAY_PAUSE, web))
+        assertEquals("亮度加", MediaDefaults.buttonLabel(MediaAction.BRIGHTNESS_UP, web))
+        assertEquals("亮度减", MediaDefaults.buttonLabel(MediaAction.BRIGHTNESS_DOWN, web))
+        assertEquals("换源", MediaDefaults.buttonLabel(MediaAction.SOURCE_SWITCH, web))
+        assertEquals("倍速", MediaDefaults.buttonLabel(MediaAction.SPEED, web))
+        assertEquals("视频全屏/退出全屏", MediaDefaults.actionLabel(MediaAction.VIDEO_FULLSCREEN, web))
+    }
+
+    @Test
+    fun candidateListsFollowTheRequiredPriorityOrderAndIncludeBrightness() {
+        val web = profile(MediaDefaults.WEB_ID)
+        fun names(action: MediaAction, p: MediaProfile = web) =
+            MediaDefaults.candidatesFor(action, p).map { MediaDefaults.bindingDisplayName(action, it) }
+
+        assertEquals(
+            listOf("F7键", "左方括号键", "右方括号键", "上一页键", "上档键+P键", "N键"),
+            names(MediaAction.PREV),
+        )
+        assertEquals(
+            listOf("F8键", "右方括号键", "左方括号键", "下一页键", "上档键+N键", "P键"),
+            names(MediaAction.NEXT),
+        )
+        assertEquals(listOf("F9键", "空格键", "K键"), names(MediaAction.PLAY_PAUSE))
+        assertEquals(listOf("F10键", "左方向键", "J键"), names(MediaAction.REWIND))
+        assertEquals(listOf("F11键", "右方向键", "L键"), names(MediaAction.FAST_FORWARD))
+        assertEquals(
+            listOf("F12键", "F11键", "F键", "控制键+命令键+F键"),
+            names(MediaAction.VIDEO_FULLSCREEN),
+        )
+        assertEquals(listOf("F4键"), names(MediaAction.SOURCE_SWITCH))
+        assertEquals(listOf("F6键"), names(MediaAction.SPEED))
+        assertEquals(listOf("系统静音键", "M键"), names(MediaAction.MUTE))
+        assertEquals(listOf("系统音量加键"), names(MediaAction.VOL_UP))
+        assertEquals(listOf("系统音量减键"), names(MediaAction.VOL_DOWN))
+        assertEquals(listOf("系统亮度加键"), names(MediaAction.BRIGHTNESS_UP))
+        assertEquals(listOf("系统亮度减键"), names(MediaAction.BRIGHTNESS_DOWN))
+
+        // 亮度候选走现有描述符已声明的 Consumer 用途。
+        val brightnessUp = MediaDefaults.candidatesFor(MediaAction.BRIGHTNESS_UP, web).single()
+        assertEquals(MediaChannel.CONSUMER, brightnessUp.channel)
+        assertEquals(0x6F, brightnessUp.consumerUsage)
+        assertNull(MediaDefaults.validateBinding(brightnessUp, web))
+        val brightnessDown = MediaDefaults.candidatesFor(MediaAction.BRIGHTNESS_DOWN, web).single()
+        assertEquals(0x70, brightnessDown.consumerUsage)
+        assertNull(MediaDefaults.validateBinding(brightnessDown, web))
+
+        // 旧音乐类别（仅旧配置/旧副本可能保留）的候选顺序保持。
+        val legacyMusic = MediaProfile(
+            id = "legacy_music", name = "旧音乐预设",
+            category = ProfileCategory.MUSIC, builtIn = false, bindings = emptyMap(),
+        )
+        assertEquals(listOf("系统播放/暂停键", "空格键"), names(MediaAction.PLAY_PAUSE, legacyMusic))
+        assertEquals(listOf("系统上一曲键", "上一页键"), names(MediaAction.PREV, legacyMusic))
+        assertEquals(listOf("系统下一曲键", "下一页键"), names(MediaAction.NEXT, legacyMusic))
+
+        // The fullscreen combo must be Ctrl+Cmd+F.
+        val combo = MediaDefaults.candidatesFor(MediaAction.VIDEO_FULLSCREEN, web).last()
+        assertEquals(MediaChannel.COMBO, combo.channel)
+        assertEquals(listOf(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_LWIN), combo.modifiers)
+        assertEquals(KeyboardLayouts.KEY_F, combo.keyCode)
+    }
+
+    @Test
+    fun candidateSwitchingCyclesFromTheCurrentBinding() {
+        val web = profile(MediaDefaults.WEB_ID)
+        val current = web.binding(MediaAction.PREV)
+        assertEquals("左方括号键", MediaDefaults.bindingDisplayName(MediaAction.PREV, current))
+        val next = MediaDefaults.nextCandidate(MediaAction.PREV, web, current)!!
+        assertEquals(KeyboardLayouts.KEY_RBRACKET, next.keyCode)
+        val after = MediaDefaults.nextCandidate(MediaAction.PREV, web, next)!!
+        assertEquals(KeyboardLayouts.KEY_PAGEUP, after.keyCode)
+        val last = MediaDefaults.candidatesFor(MediaAction.PREV, web).last()
+        assertEquals(
+            MediaDefaults.candidatesFor(MediaAction.PREV, web).first(),
+            MediaDefaults.nextCandidate(MediaAction.PREV, web, last),
+        )
+    }
+
+    @Test
+    fun allDisplayedKeyNamesAreChineseAndHaveNoEnglishOrTechnicalWords() {
+        val banned = listOf(
+            "Close", "Multimedia", "No Host", "offline", "Space", "Left", "Right",
+            "PageUp", "PageDown", "Enter", "Tab", "Ctrl", "Alt", "Shift", "Win", "Cmd",
+            "Profile", "profile", "CONSUMER", "KEY_TAP", "HOLD_NATIVE", "PULSE_REPEAT", "COMBO",
+            "内置候选", "系统媒体键", "触发方式",
+        )
+        profiles().forEach { p ->
+            MediaAction.entries.forEach { action ->
+                val binding = p.binding(action)
+                val names = listOf(
+                    MediaDefaults.actionLabel(action, p),
+                    MediaDefaults.buttonLabel(action, p),
+                    MediaDefaults.bindingDisplayName(action, binding),
+                ) + MediaDefaults.candidatesFor(action, p).map { MediaDefaults.bindingDisplayName(action, it) }
+                names.forEach { text ->
+                    banned.forEach { word ->
+                        assertFalse("界面文字“$text”出现了禁用词 $word", text.contains(word))
+                    }
+                }
+            }
+        }
+        assertEquals("空格键", MediaDefaults.keyName(KeyboardLayouts.KEY_SPACE))
+        assertEquals("左方向键", MediaDefaults.keyName(KeyboardLayouts.KEY_LEFT))
+        assertEquals("右方向键", MediaDefaults.keyName(KeyboardLayouts.KEY_RIGHT))
+        assertEquals("上一页键", MediaDefaults.keyName(KeyboardLayouts.KEY_PAGEUP))
+        assertEquals("下一页键", MediaDefaults.keyName(KeyboardLayouts.KEY_PAGEDOWN))
+        assertEquals("回车键", MediaDefaults.keyName(KeyboardLayouts.KEY_ENTER))
+        assertEquals("退出键", MediaDefaults.keyName(KeyboardLayouts.KEY_ESC))
+        assertEquals("制表键", MediaDefaults.keyName(KeyboardLayouts.KEY_TAB))
+        assertEquals("F12键", MediaDefaults.keyName(KeyboardLayouts.KEY_F12))
+        assertEquals("打印屏幕键", MediaDefaults.keyName(KeyboardLayouts.KEY_PRINTSCREEN))
+        assertEquals("系统静音键", MediaKeyNames.consumerName(0xE2))
+        assertEquals("系统亮度加键", MediaKeyNames.consumerName(0x6F))
+        assertEquals("系统亮度减键", MediaKeyNames.consumerName(0x70))
+        assertEquals("系统播放/暂停键", MediaKeyNames.consumerName(0xCD))
+    }
+
+    @Test
+    fun customPresetAndCopiesInheritBaseSemantics() {
+        val custom = profile(MediaDefaults.CUSTOM_ID)
+        assertFalse(custom.builtIn)
+        assertEquals(MediaDefaults.WEB_ID, custom.baseProfileId)
+        assertEquals(MediaChannel.KEY_TAP, custom.binding(MediaAction.PLAY_PAUSE).channel)
+        assertEquals(MediaVerification.UNVERIFIED, MediaDefaults.verificationOf(custom))
+
+        val shortCopy = profile(MediaDefaults.SHORT_VIDEO_ID).copy(
+            id = "custom_short_site",
+            name = "我的-某短视频网站",
+            category = ProfileCategory.CUSTOM,
+            builtIn = false,
+            baseProfileId = MediaDefaults.SHORT_VIDEO_ID,
+        )
+        assertEquals("上一个", MediaDefaults.actionLabel(MediaAction.PREV, shortCopy))
+        assertEquals(MediaDefaults.SHORT_VIDEO_ID, MediaDefaults.applicableAppsOf(shortCopy).let { apps ->
+            if (apps.contains("抖音")) MediaDefaults.SHORT_VIDEO_ID else "missing"
+        })
+
+        val legacyMusic = MediaProfile(
+            id = "legacy_music", name = "旧音乐预设",
+            category = ProfileCategory.MUSIC, builtIn = false, bindings = emptyMap(),
+        )
+        assertEquals("上一曲", MediaDefaults.actionLabel(MediaAction.PREV, legacyMusic))
+    }
+
+    @Test
+    fun descriptorDeclarationCoversStandardAndBrightnessUsagesAndRejectsOutOfRange() {
+        listOf(0xCD, 0xB5, 0xB6, 0xE2, 0xE9, 0xEA, 0xB3, 0xB4, 0x6F, 0x70).forEach { usage ->
+            assertTrue("描述符应已声明 0x${usage.toString(16)}", isConsumerUsageDeclared(usage))
+        }
+        assertFalse(isConsumerUsageDeclared(0x400))
+        assertArrayEquals(byteArrayOf(0xB5.toByte(), 0x00), buildConsumerUsageReport(0xB5))
+        assertArrayEquals(byteArrayOf(0x6F.toByte(), 0x00), buildConsumerUsageReport(0x6F))
+        assertArrayEquals(byteArrayOf(0x70.toByte(), 0x00), buildConsumerUsageReport(0x70))
+        assertArrayEquals(byteArrayOf(0x00, 0x00), buildConsumerUsageReport(null))
+        assertNotNull(
+            MediaDefaults.validateBinding(
+                ActionBinding(channel = MediaChannel.CONSUMER, consumerUsage = 0x400),
+                profiles().first(),
+            ),
+        )
+        // 描述符未声明的亮度用途不会盲发：校验直接拒绝。
+        assertNotNull(
+            MediaDefaults.validateBinding(
+                ActionBinding(channel = MediaChannel.CONSUMER, consumerUsage = 0x400),
+                profile(MediaDefaults.WEB_ID),
+            ),
+        )
+        // Local-player-only usages are rejected outside local player profiles.
+        val web = profile(MediaDefaults.WEB_ID)
+        val illegal = ActionBinding(channel = MediaChannel.CONSUMER, consumerUsage = CONSUMER_USAGE_REWIND)
+        assertNotNull(MediaDefaults.validateBinding(illegal, web))
+        val local = MediaProfile("local", "本地播放器", ProfileCategory.LOCAL_PLAYER, true, emptyMap())
+        assertNull(MediaDefaults.validateBinding(illegal, local))
+        // Forced fallback never uses B3/B4 in generic profiles and never uses undeclared usages.
+        MediaAction.entries.forEach { action ->
+            val fallback = MediaDefaults.forcedFallback(action)
+            if (fallback.channel == MediaChannel.CONSUMER) {
+                assertTrue(isConsumerUsageDeclared(fallback.consumerUsage!!))
+                assertFalse(dev.arnv.bluke.bluetooth.isLocalPlayerOnlyConsumerUsage(fallback.consumerUsage!!))
+            }
+        }
+        assertTrue(CONSUMER_USAGE_FAST_FORWARD == 0xB3)
+    }
+
+    @Test
+    fun hostCoarseDetectionAndManualOverride() {
+        assertEquals(HostFamily.IOS, detectHostFamilyFromDeviceName("iPad Pro"))
+        assertEquals(HostFamily.IOS, detectHostFamilyFromDeviceName("iPhone 15"))
+        assertEquals(HostFamily.WINDOWS, detectHostFamilyFromDeviceName("DESKTOP-ABC PC"))
+        assertEquals(HostFamily.MACOS, detectHostFamilyFromDeviceName("MacBook Pro"))
+        assertEquals(HostFamily.LINUX, detectHostFamilyFromDeviceName("ubuntu-laptop"))
+        assertEquals(HostFamily.ANDROID, detectHostFamilyFromDeviceName("Pixel 9"))
+        assertNull(detectHostFamilyFromDeviceName("Living Room TV"))
+        assertEquals(HostFamily.OTHER, resolveHostFamily(null, "Living Room TV"))
+        assertEquals(HostFamily.WINDOWS, resolveHostFamily(HostFamily.WINDOWS, "iPad Pro"))
+        assertEquals(HostFamily.IOS, resolveHostFamily(null, "iPad Pro"))
+    }
+
+    @Test
+    fun effectiveBindingRespectsUnboundAndForceFallback() {
+        val system = profile(MediaDefaults.SYSTEM_ID)
+        assertNull(MediaDefaults.effectiveBinding(MediaAction.SOURCE_SWITCH, system, forceShowAll = false))
+        val forcedSource = MediaDefaults.effectiveBinding(MediaAction.SOURCE_SWITCH, system, forceShowAll = true)
+        assertEquals(KeyboardLayouts.KEY_F4, forcedSource!!.keyCode)
+        val forcedSpeed = MediaDefaults.effectiveBinding(MediaAction.SPEED, system, forceShowAll = true)
+        assertEquals(KeyboardLayouts.KEY_F6, forcedSpeed!!.keyCode)
+        val brightness = MediaDefaults.effectiveBinding(MediaAction.BRIGHTNESS_UP, system, forceShowAll = false)
+        assertEquals(MediaChannel.CONSUMER, brightness!!.channel)
+        assertEquals(0x6F, brightness.consumerUsage)
+
+        val blank = MediaProfile("blank", "空白场景", ProfileCategory.CUSTOM, false, emptyMap(), baseProfileId = null)
+        assertNull(MediaDefaults.effectiveBinding(MediaAction.REWIND, blank, forceShowAll = false))
+        val forced = MediaDefaults.effectiveBinding(MediaAction.REWIND, blank, forceShowAll = true)
+        assertNotNull(forced)
+        assertEquals(MediaChannel.HOLD_NATIVE, forced!!.channel)
+        assertEquals(KeyboardLayouts.KEY_LEFT, forced.keyCode)
+    }
+
+    @Test
+    fun displayNamesDropStatusSuffixAndShortenTopBarNames() {
+        val shortVideo = profile(MediaDefaults.SHORT_VIDEO_ID)
+        assertEquals("短视频/信息流（保守模板）", MediaDefaults.displayName(shortVideo))
+        assertEquals("短视频/信息流", MediaDefaults.shortName(shortVideo))
+        val keke = profile(MediaDefaults.KEKE_SCRIPT_ID)
+        assertEquals("可可影视脚本（F4/F6/F7至F12）", MediaDefaults.displayName(keke))
+        assertEquals("可可影视脚本", MediaDefaults.shortName(keke))
+        val web = profile(MediaDefaults.WEB_ID)
+        assertEquals("网页/浏览器视频（通用）", MediaDefaults.displayName(web))
+        assertEquals("网页/浏览器视频", MediaDefaults.shortName(web))
+        val custom = MediaProfile("c", "我的-短视频/信息流（保守模板，未验证）", ProfileCategory.CUSTOM, false, emptyMap())
+        assertEquals("我的-短视频/信息流（保守模板）", MediaDefaults.displayName(custom))
+        assertEquals("我的-短视频/信息流", MediaDefaults.shortName(custom))
+        val low = MediaProfile("l", "某场景（已验证）", ProfileCategory.CUSTOM, false, emptyMap())
+        assertEquals("某场景", MediaDefaults.displayName(low))
+    }
+
+    @Test
+    fun pulseRepeatAndHoldNativeAreDistinctChannels() {
+        val p = profiles().first()
+        val hold = ActionBinding(channel = MediaChannel.HOLD_NATIVE, keyCode = KeyboardLayouts.KEY_LEFT)
+        val pulse = ActionBinding(
+            channel = MediaChannel.PULSE_REPEAT,
+            keyCode = KeyboardLayouts.KEY_J,
+            repeatIntervalMs = 80,
+        )
+        assertNull(MediaDefaults.validateBinding(hold, p))
+        assertNull(MediaDefaults.validateBinding(pulse, p))
+        assertNotNull(MediaDefaults.validateBinding(pulse.copy(repeatIntervalMs = 40), p))
+        assertNotNull(
+            MediaDefaults.validateBinding(
+                ActionBinding(channel = MediaChannel.COMBO, keyCode = 0x0D, modifiers = listOf(0xE0), comboPulse = true, repeatIntervalMs = 200),
+                p,
+            ),
+        )
+        assertEquals(
+            "控制键+J键",
+            MediaDefaults.bindingDisplayName(
+                MediaAction.PLAY_PAUSE,
+                ActionBinding(channel = MediaChannel.COMBO, keyCode = 0x0D, modifiers = listOf(0xE0)),
+            ),
+        )
+    }
+}

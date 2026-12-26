@@ -441,8 +441,8 @@ class CrossPlatformKeyboardTranslator(
             c(PRIMARY, KeyboardLayouts.KEY_MINUS, PRIMARY, KeyboardLayouts.KEY_MINUS),
             c(PRIMARY, KeyboardLayouts.KEY_0, PRIMARY, KeyboardLayouts.KEY_0),
             // Fullscreen and developer tools.
-            c(ZERO, KeyboardLayouts.KEY_F11, PRIMARY_CONTROL, KeyboardLayouts.KEY_F),
-            c(ZERO, KeyboardLayouts.KEY_F12, PRIMARY_ALT, KeyboardLayouts.KEY_I),
+            // Bare F4/F6/F7-F12 must stay native: F9-F12 are used by web scripts and standard
+            // function keys on iPad. Only modified combos are translated.
             c(PRIMARY_SHIFT, KeyboardLayouts.KEY_I, PRIMARY_ALT, KeyboardLayouts.KEY_I),
             // Find next.
             c(ZERO, KeyboardLayouts.KEY_F3, PRIMARY, KeyboardLayouts.KEY_G),

@@ -1,0 +1,434 @@
+package dev.arnv.bluke.media
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import dev.arnv.bluke.ui.KeyboardLayouts
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class MediaProfileStoreTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun newPrefs() = context.getSharedPreferences("media-store-test", Context.MODE_PRIVATE).also {
+        it.edit().clear().commit()
+    }
+
+    @Test
+    fun encodeDecodeRoundTripsProfilesBindingsWatchdogAndBasePreset() {
+        val config = MediaDefaults.defaultConfig()
+            .withActiveProfile(HostFamily.IOS, MediaDefaults.WEB_ID)
+            .withActiveProfile(HostFamily.WINDOWS, MediaDefaults.KEKE_SCRIPT_ID)
+            .copy(
+                manualHost = HostFamily.WINDOWS,
+                gestureEnabled = true,
+                gestureSensitivity = 1.4f,
+                forceShowAll = true,
+                watchdogMillis = 7_000,
+            )
+            .withProfile(
+                MediaDefaults.defaultConfig().profiles.first { it.id == MediaDefaults.WEB_ID }
+                    .withBinding(
+                        MediaAction.NEXT,
+                        ActionBinding(
+                            channel = MediaChannel.COMBO,
+                            keyCode = 0x11,
+                            modifiers = listOf(0xE0, 0xE1),
+                            repeatIntervalMs = 90,
+                            comboPulse = true,
+                        ),
+                    ),
+            )
+            .withAddedProfile(
+                MediaProfile(
+                    id = "custom_web",
+                    name = "我的-网页",
+                    category = ProfileCategory.CUSTOM,
+                    builtIn = false,
+                    bindings = MediaDefaults.defaultConfig().profiles.first { it.id == MediaDefaults.WEB_ID }.bindings,
+                    baseProfileId = MediaDefaults.WEB_ID,
+                ),
+            )
+        val json = MediaProfileJson.encode(config)
+        val decoded = MediaProfileJson.decode(json).getOrThrow()
+        assertEquals(3, MediaProfileJson.SCHEMA_VERSION)
+        assertEquals(3, decoded.schemaVersion)
+        assertEquals(HostFamily.WINDOWS, decoded.manualHost)
+        assertTrue(decoded.gestureEnabled)
+        assertTrue(decoded.forceShowAll)
+        assertEquals(1.4f, decoded.gestureSensitivity, 0.001f)
+        assertEquals(7_000, decoded.watchdogMillis)
+        assertEquals(MediaDefaults.WEB_ID, decoded.activeProfileId(HostFamily.IOS))
+        assertEquals(MediaDefaults.KEKE_SCRIPT_ID, decoded.activeProfileId(HostFamily.WINDOWS))
+        assertEquals(config.profiles.map { it.id }, decoded.profiles.map { it.id })
+        assertEquals(MediaDefaults.WEB_ID, decoded.profileById("custom_web")!!.baseProfileId)
+        config.profiles.forEach { original ->
+            val copy = decoded.profiles.first { it.id == original.id }
+            MediaAction.entries.forEach { action ->
+                assertEquals(original.binding(action), copy.binding(action))
+            }
+        }
+    }
+
+    @Test
+    fun importRejectsNewerSchemaInvalidChannelAndUndeclaredUsage() {
+        assertTrue(MediaProfileJson.decode("not json").isFailure)
+        assertTrue(MediaProfileJson.decode("""{"schemaVersion":99,"profiles":[]}""").isFailure)
+        val valid = MediaProfileJson.encode(MediaDefaults.defaultConfig())
+        val badChannel = valid.replace("\"channel\": \"consumer\"", "\"channel\": \"magic\"")
+        assertTrue(MediaProfileJson.decode(badChannel).isFailure)
+        val badUsage = valid.replace("\"consumerUsage\": 205", "\"consumerUsage\": 1200")
+        assertTrue(MediaProfileJson.decode(badUsage).isFailure)
+        val localOnlyInWeb = MediaProfileJson.encode(
+            MediaDefaults.defaultConfig().withProfile(
+                MediaDefaults.defaultConfig().profiles.first { it.id == MediaDefaults.WEB_ID }
+                    .withBinding(
+                        MediaAction.REWIND,
+                        ActionBinding(channel = MediaChannel.CONSUMER, consumerUsage = 0xB4),
+                    ),
+            ),
+        )
+        assertTrue(MediaProfileJson.decode(localOnlyInWeb).isFailure)
+    }
+
+    @Test
+    fun legacyV1WithYoutubeMigratesSafelyToNewPresetsAndIsIdempotent() {
+        val legacy = """
+            {
+              "schemaVersion": 1,
+              "manualHost": "ios",
+              "activeProfileIdByHost": { "ios": "youtube_template", "windows": "removed_unknown_id" },
+              "gestureEnabled": true,
+              "gestureSensitivity": 1.25,
+              "forceShowAll": false,
+              "profiles": [
+                {
+                  "id": "system",
+                  "name": "通用/系统播放器",
+                  "category": "system",
+                  "builtIn": true,
+                  "bindings": { "play_pause": { "channel": "consumer", "consumerUsage": 205 } }
+                },
+                {
+                  "id": "web",
+                  "name": "网页/浏览器视频（通用）",
+                  "category": "web",
+                  "builtIn": true,
+                  "bindings": {
+                    "play_pause": { "channel": "key_tap", "keyCode": 44 },
+                    "next": { "channel": "unbound" },
+                    "prev": { "channel": "unbound" }
+                  }
+                },
+                {
+                  "id": "youtube_template",
+                  "name": "YouTube 模板（可编辑，不保证）",
+                  "category": "web",
+                  "builtIn": true,
+                  "bindings": {}
+                },
+                {
+                  "id": "custom_old",
+                  "name": "我的旧站点",
+                  "category": "web",
+                  "builtIn": false,
+                  "bindings": {
+                    "play_pause": { "channel": "key_tap", "keyCode": 14 }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val migrated = MediaProfileJson.decode(legacy).getOrThrow()
+        assertEquals(3, migrated.schemaVersion)
+        assertEquals(MediaDefaults.WATCHDOG_DEFAULT_MILLIS, migrated.watchdogMillis)
+        assertTrue(migrated.gestureEnabled)
+        assertEquals(1.25f, migrated.gestureSensitivity, 0.001f)
+        assertTrue(migrated.profiles.none { it.id.contains("youtube", true) })
+        assertTrue(migrated.profiles.none { it.name.contains("youtube", true) })
+        // Built-in web is upgraded: prev/next are now bound.
+        val web = migrated.profileById(MediaDefaults.WEB_ID)!!
+        assertTrue(web.binding(MediaAction.NEXT).isBound)
+        assertTrue(web.binding(MediaAction.PREV).isBound)
+        // New behavior presets exist; old brand templates do not.
+        assertNotNull(migrated.profileById(MediaDefaults.KEKE_SCRIPT_ID))
+        assertNotNull(migrated.profileById(MediaDefaults.SHORT_VIDEO_ID))
+        assertNull(migrated.profileById("music_kugou"))
+        assertNull(migrated.profileById("long_bilibili"))
+        assertNull(migrated.profileById("short_douyin"))
+        // Old custom site is preserved.
+        val custom = migrated.profileById("custom_old")!!
+        assertEquals("我的旧站点", custom.name)
+        assertEquals(KeyboardLayouts.KEY_K, custom.binding(MediaAction.PLAY_PAUSE).keyCode)
+        assertEquals(ProfileCategory.CUSTOM, custom.category)
+        // YouTube selection falls back to web; unknown profile id falls back to generic system.
+        assertEquals(MediaDefaults.WEB_ID, migrated.activeProfileId(HostFamily.IOS))
+        assertEquals(MediaDefaults.SYSTEM_ID, migrated.activeProfileId(HostFamily.WINDOWS))
+
+        // Idempotent: encode the migrated config and decode again -> identical profile list.
+        val json = MediaProfileJson.encode(migrated)
+        val again = MediaProfileJson.decode(json).getOrThrow()
+        assertEquals(migrated.profiles.map { it.id }, again.profiles.map { it.id })
+        assertEquals(migrated.activeProfileIdByHost, again.activeProfileIdByHost)
+        assertEquals(3, again.schemaVersion)
+    }
+
+    @Test
+    fun legacyV2BrandPresetsConvergeAndCustomCopiesKeepTheirEdits() {
+        val legacy = """
+            {
+              "schemaVersion": 2,
+              "manualHost": "ios",
+              "activeProfileIdByHost": {
+                "ios": "music_kugou",
+                "windows": "long_bilibili",
+                "android": "short_douyin",
+                "other": "custom_music_kugou"
+              },
+              "gestureEnabled": false,
+              "profiles": [
+                { "id": "system", "name": "通用/系统播放器", "category": "system", "builtIn": true, "bindings": {} },
+                { "id": "web", "name": "网页/浏览器视频（通用）", "category": "web", "builtIn": true, "bindings": {} },
+                { "id": "keke_script", "name": "可可影视脚本（F4/F6/F7至F12）", "category": "script", "builtIn": true, "bindings": {} },
+                { "id": "music_kugou", "name": "酷狗音乐（客户端版）", "category": "music", "builtIn": true, "bindings": {} },
+                { "id": "long_bilibili", "name": "哔哩哔哩（网页版）", "category": "long_video", "builtIn": true, "bindings": {} },
+                { "id": "short_douyin", "name": "抖音（网页版）", "category": "short_video", "builtIn": true, "bindings": {} },
+                {
+                  "id": "custom_music_kugou",
+                  "name": "我的-酷狗覆盖",
+                  "category": "custom",
+                  "builtIn": false,
+                  "baseProfileId": "music_kugou",
+                  "bindings": { "play_pause": { "channel": "key_tap", "keyCode": 44 } }
+                }
+              ]
+            }
+        """.trimIndent()
+        val migrated = MediaProfileJson.decode(legacy).getOrThrow()
+        assertEquals(3, migrated.schemaVersion)
+        assertNull(migrated.profileById("music_kugou"))
+        assertNull(migrated.profileById("long_bilibili"))
+        assertNull(migrated.profileById("short_douyin"))
+        // Old brand selections converge to behavior presets.
+        assertEquals(MediaDefaults.SYSTEM_ID, migrated.activeProfileId(HostFamily.IOS))
+        assertEquals(MediaDefaults.WEB_ID, migrated.activeProfileId(HostFamily.WINDOWS))
+        assertEquals(MediaDefaults.SHORT_VIDEO_ID, migrated.activeProfileId(HostFamily.ANDROID))
+        // Old custom copy survives and its base points at the new behavior preset.
+        val kept = migrated.profileById("custom_music_kugou")!!
+        assertEquals("我的-酷狗覆盖", kept.name)
+        assertEquals(MediaDefaults.SYSTEM_ID, kept.baseProfileId)
+        assertEquals(ProfileCategory.CUSTOM, kept.category)
+        assertEquals(KeyboardLayouts.KEY_SPACE, kept.binding(MediaAction.PLAY_PAUSE).keyCode)
+        assertEquals("custom_music_kugou", migrated.activeProfileId(HostFamily.OTHER))
+
+        val again = MediaProfileJson.decode(MediaProfileJson.encode(migrated)).getOrThrow()
+        assertEquals(migrated.profiles.map { it.id }, again.profiles.map { it.id })
+        assertEquals(migrated.activeProfileIdByHost, again.activeProfileIdByHost)
+    }
+
+    @Test
+    fun legacyV0UnknownCategoryAndUnknownActiveProfileFallBackToGeneric() {
+        val legacy = """
+            {
+              "schemaVersion": 0,
+              "activeProfileIdByHost": { "other": "nope" },
+              "profiles": [
+                {
+                  "id": "system",
+                  "name": "旧系统",
+                  "category": "system",
+                  "builtIn": true,
+                  "bindings": {
+                    "play_pause": { "channel": "consumer", "consumerUsage": 205 }
+                  }
+                },
+                {
+                  "id": "weird",
+                  "name": "奇怪配置",
+                  "category": "not_a_category",
+                  "builtIn": false,
+                  "bindings": {}
+                }
+              ]
+            }
+        """.trimIndent()
+        val config = MediaProfileJson.decode(legacy).getOrThrow()
+        assertEquals(3, config.schemaVersion)
+        assertNull(config.manualHost)
+        assertFalse(config.gestureEnabled)
+        assertFalse(config.forceShowAll)
+        assertEquals(MediaDefaults.WATCHDOG_DEFAULT_MILLIS, config.watchdogMillis)
+        assertEquals(MediaDefaults.SYSTEM_ID, config.activeProfileId(HostFamily.OTHER))
+        assertNotNull(config.profileById("weird"))
+        assertEquals(ProfileCategory.CUSTOM, config.profileById("weird")!!.category)
+        assertEquals(
+            MediaChannel.HOLD_NATIVE,
+            config.profileById(MediaDefaults.SYSTEM_ID)!!.binding(MediaAction.REWIND).channel,
+        )
+    }
+
+    @Test
+    fun firstEditOfBuiltInDeepCopiesToMineAndKeepsBuiltInUntouched() {
+        val prefs = newPrefs()
+        val store = MediaProfileStore(prefs)
+        val start = store.load()
+        val builtInKeke = start.profileById(MediaDefaults.KEKE_SCRIPT_ID)!!
+        val originalPrev = builtInKeke.binding(MediaAction.PREV)
+
+        // User picks the next candidate for PREV on the built-in Keke preset and saves.
+        val nextCandidate = MediaDefaults.nextCandidate(MediaAction.PREV, builtInKeke, originalPrev)!!
+        val edited = store.saveBindingEdit(start, MediaDefaults.KEKE_SCRIPT_ID, MediaAction.PREV, nextCandidate)
+
+        // Built-in template is untouched.
+        assertEquals(originalPrev, edited.profileById(MediaDefaults.KEKE_SCRIPT_ID)!!.binding(MediaAction.PREV))
+        // A deep copy exists, is active for all hosts, and has the new candidate.
+        val copy = edited.activeProfile(HostFamily.OTHER)
+        assertFalse(copy.builtIn)
+        assertEquals("我的-可可影视脚本（F4/F6/F7至F12）", copy.name)
+        assertEquals(MediaDefaults.KEKE_SCRIPT_ID, copy.baseProfileId)
+        assertEquals(ProfileCategory.CUSTOM, copy.category)
+        assertEquals(MediaVerification.VERIFIED, MediaDefaults.verificationOf(copy))
+        assertEquals(nextCandidate, copy.binding(MediaAction.PREV))
+        // Other actions are copied from the built-in preset.
+        assertEquals(edited.profileById(MediaDefaults.KEKE_SCRIPT_ID)!!.binding(MediaAction.PLAY_PAUSE), copy.binding(MediaAction.PLAY_PAUSE))
+
+        // Persisted across a fresh store instance (app restart).
+        val reloaded = MediaProfileStore(prefs).load()
+        assertEquals(copy.id, reloaded.activeProfileId(HostFamily.OTHER))
+        assertEquals(copy.name, reloaded.activeProfile(HostFamily.OTHER).name)
+
+        // Editing the copy again edits it in place and never adds another profile.
+        val nextNext = MediaDefaults.nextCandidate(MediaAction.PREV, copy, nextCandidate)!!
+        val editedAgain = store.saveBindingEdit(reloaded, copy.id, MediaAction.PREV, nextNext)
+        assertEquals(reloaded.profiles.size, editedAgain.profiles.size)
+        assertEquals(nextNext, editedAgain.profileById(copy.id)!!.binding(MediaAction.PREV))
+        assertEquals(originalPrev, editedAgain.profileById(MediaDefaults.KEKE_SCRIPT_ID)!!.binding(MediaAction.PREV))
+    }
+
+    @Test
+    fun customScenarioLifecycleFromTemplateAndBlank() {
+        val prefs = newPrefs()
+        val store = MediaProfileStore(prefs)
+        val start = store.load()
+
+        // Copy current built-in preset as "我的-" scene.
+        val copied = store.copyProfile(start, MediaDefaults.WEB_ID)
+        val copy = copied.activeProfile(HostFamily.OTHER)
+        assertFalse(copy.builtIn)
+        assertEquals("我的-网页/浏览器视频（通用）", copy.name)
+        assertEquals(MediaDefaults.WEB_ID, copy.baseProfileId)
+        assertEquals(start.profileById(MediaDefaults.WEB_ID)!!.bindings, copy.bindings)
+
+        // Change PREV to the first candidate, then restore that single key.
+        val changed = store.saveBindingEdit(copied, copy.id, MediaAction.PREV, MediaDefaults.keyTap(KeyboardLayouts.KEY_F7))
+        assertEquals(KeyboardLayouts.KEY_F7, changed.profileById(copy.id)!!.binding(MediaAction.PREV).keyCode)
+        val restoredSingle = store.restoreBinding(changed, copy.id, MediaAction.PREV)
+        assertEquals(KeyboardLayouts.KEY_LBRACKET, restoredSingle.profileById(copy.id)!!.binding(MediaAction.PREV).keyCode)
+        // Reset the whole custom preset to its base defaults.
+        val modified = store.saveBindingEdit(restoredSingle, copy.id, MediaAction.NEXT, MediaDefaults.keyTap(KeyboardLayouts.KEY_N))
+        val resetPreset = store.resetProfile(modified, copy.id)
+        val resetCopy = resetPreset.profileById(copy.id)!!
+        assertEquals(copy.name, resetCopy.name)
+        assertEquals(KeyboardLayouts.KEY_RBRACKET, resetCopy.binding(MediaAction.NEXT).keyCode)
+        assertEquals(KeyboardLayouts.KEY_LBRACKET, resetCopy.binding(MediaAction.PREV).keyCode)
+
+        // Create a named scene from the Keke template; only the edited action changes.
+        val sceneConfig = store.createCustomProfile(resetPreset, "可可备用", MediaDefaults.KEKE_SCRIPT_ID)
+        val scene = sceneConfig.activeProfile(HostFamily.OTHER)
+        assertFalse(scene.builtIn)
+        assertEquals("可可备用", scene.name)
+        assertEquals(MediaDefaults.KEKE_SCRIPT_ID, scene.baseProfileId)
+        assertEquals(ProfileCategory.CUSTOM, scene.category)
+        assertEquals(MediaVerification.VERIFIED, MediaDefaults.verificationOf(scene))
+        assertEquals(sceneConfig.profileById(MediaDefaults.KEKE_SCRIPT_ID)!!.bindings, scene.bindings)
+        val nextPrev = MediaDefaults.nextCandidate(MediaAction.PREV, scene, scene.binding(MediaAction.PREV))!!
+        val sceneEdited = store.saveBindingEdit(sceneConfig, scene.id, MediaAction.PREV, nextPrev)
+        assertEquals(nextPrev, sceneEdited.profileById(scene.id)!!.binding(MediaAction.PREV))
+        assertEquals(
+            sceneConfig.profileById(scene.id)!!.binding(MediaAction.PLAY_PAUSE),
+            sceneEdited.profileById(scene.id)!!.binding(MediaAction.PLAY_PAUSE),
+        )
+        assertEquals(
+            sceneConfig.profileById(MediaDefaults.KEKE_SCRIPT_ID)!!.binding(MediaAction.PREV),
+            sceneEdited.profileById(MediaDefaults.KEKE_SCRIPT_ID)!!.binding(MediaAction.PREV),
+        )
+        val renamed = store.renameProfile(sceneEdited, scene.id, "可可备用二")
+        assertEquals("可可备用二", renamed.profileById(scene.id)!!.name)
+
+        // Create a blank scene: starts unbound, low confidence, can bind one action.
+        val blankConfig = store.createCustomProfile(renamed, "我的空白场景", null, fromBlank = true)
+        val blank = blankConfig.activeProfile(HostFamily.OTHER)
+        assertNull(blank.baseProfileId)
+        assertEquals("我的空白场景", blank.name)
+        assertTrue(blank.bindings.values.none { it.isBound })
+        assertEquals(MediaVerification.LOW_CONFIDENCE, MediaDefaults.verificationOf(blank))
+        val blankBound = store.saveBindingEdit(blankConfig, blank.id, MediaAction.PLAY_PAUSE, MediaDefaults.keyTap(KeyboardLayouts.KEY_SPACE))
+        assertEquals(KeyboardLayouts.KEY_SPACE, blankBound.profileById(blank.id)!!.binding(MediaAction.PLAY_PAUSE).keyCode)
+        val blankRestored = store.restoreBinding(blankBound, blank.id, MediaAction.PLAY_PAUSE)
+        assertFalse(blankRestored.profileById(blank.id)!!.binding(MediaAction.PLAY_PAUSE).isBound)
+        val blankReset = store.resetProfile(blankBound, blank.id)
+        assertTrue(blankReset.profileById(blank.id)!!.bindings.values.none { it.isBound })
+
+        // Delete custom scene only; built-in presets cannot be deleted.
+        val deleted = store.deleteProfile(blankConfig, scene.id)
+        assertNull(deleted.profileById(scene.id))
+        assertNotNull(deleted.profileById(MediaDefaults.KEKE_SCRIPT_ID))
+        val protectedConfig = store.deleteProfile(start, MediaDefaults.KEKE_SCRIPT_ID)
+        assertEquals(start.profiles.map { it.id }, protectedConfig.profiles.map { it.id })
+
+        // Reset all removes custom scenes and restores defaults.
+        val resetAll = store.resetAll()
+        assertNull(resetAll.profileById(scene.id))
+        assertNull(resetAll.profileById(blank.id))
+        assertNull(resetAll.manualHost)
+        assertFalse(resetAll.gestureEnabled)
+        assertEquals(MediaDefaults.defaultProfiles().map { it.id }, resetAll.profiles.map { it.id })
+    }
+
+    @Test
+    fun audioMuteDefaultsRemainConsumerAndMuteCandidateSwitchesToM() {
+        val store = MediaProfileStore(newPrefs())
+        val config = store.load()
+        val web = config.profileById(MediaDefaults.WEB_ID)!!
+        val mute = web.binding(MediaAction.MUTE)
+        assertEquals(0xE2, mute.consumerUsage)
+        val next = MediaDefaults.nextCandidate(MediaAction.MUTE, web, mute)!!
+        assertEquals(KeyboardLayouts.KEY_M, next.keyCode)
+        assertEquals("M键", MediaDefaults.bindingDisplayName(MediaAction.MUTE, next))
+    }
+
+    @Test
+    fun brightnessBindingsPersistAndRestoreThroughStore() {
+        val prefs = newPrefs()
+        val store = MediaProfileStore(prefs)
+        val start = store.load()
+        val web = start.profileById(MediaDefaults.WEB_ID)!!
+        assertEquals(0x6F, web.binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
+        assertEquals(0x70, web.binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
+        // Edit brightness on a built-in -> deep copy keeps the new binding and persists.
+        val changed = store.saveBindingEdit(
+            start,
+            MediaDefaults.WEB_ID,
+            MediaAction.BRIGHTNESS_UP,
+            MediaDefaults.consumerUsage(0x6F),
+        )
+        val copy = changed.activeProfile(HostFamily.OTHER)
+        assertEquals("我的-网页/浏览器视频（通用）", copy.name)
+        assertEquals(0x6F, copy.binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
+        val reloaded = MediaProfileStore(prefs).load()
+        assertEquals(copy.id, reloaded.activeProfileId(HostFamily.OTHER))
+        assertEquals(0x6F, reloaded.activeProfile(HostFamily.OTHER).binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
+        assertEquals(0x70, reloaded.activeProfile(HostFamily.OTHER).binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
+        val restored = store.restoreBinding(reloaded, copy.id, MediaAction.BRIGHTNESS_UP)
+        assertEquals(0x6F, restored.profileById(copy.id)!!.binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
+        assertEquals(0x70, restored.profileById(copy.id)!!.binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
+    }
+}

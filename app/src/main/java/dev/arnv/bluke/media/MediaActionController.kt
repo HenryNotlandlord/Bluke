@@ -1,0 +1,335 @@
+package dev.arnv.bluke.media
+
+import android.os.SystemClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** 调试用发送日志：时间、来源、当前预设、动作、报告编号、键码/用途、修饰位图。不含输入文本。 */
+object MediaSendLog {
+    private const val MAX_LINES = 80
+    private val lines = CopyOnWriteArrayList<String>()
+
+    fun add(line: String) {
+        val now = runCatching { SystemClock.elapsedRealtime() }
+            .getOrElse { System.nanoTime() / 1_000_000L }
+        lines.add("t=$now $line")
+        while (lines.size > MAX_LINES) {
+            lines.removeAt(0)
+        }
+    }
+
+    fun snapshot(): List<String> = lines.toList()
+
+    fun clear() {
+        lines.clear()
+    }
+}
+
+/** 底层发送接口。媒体层只释放自己归属的按键与系统媒体键，不碰键盘/鼠标按键。 */
+interface MediaTransport {
+    /** 发送一个系统媒体键用途，或 null 释放（仅释放媒体归属的）。 */
+    fun sendConsumer(usageId: Int?)
+
+    /** 直接发送报告编号 1 的键盘键码（不走快捷键翻译器），归属媒体。 */
+    fun sendKey(keyCode: Int, isPress: Boolean)
+
+    /** 只释放归属为媒体的按键、修饰键和系统媒体键。 */
+    fun releaseAll()
+}
+
+/**
+ * 媒体动作执行器。
+ * - 不做运行时探测，不做自动失败回退；候选切换只由用户操作触发。
+ * - HOLD_NATIVE 与 PULSE_REPEAT 互斥；新动作前先释放旧动作。
+ * - COMBO 顺序：修饰键按下 → 主键按下/保持或脉冲 → 主键释放 → 修饰键释放；异常时释放已按部分。
+ * - 看门狗默认 5 秒（可调 3-15 秒），超时只释放媒体归属输入。
+ */
+class MediaActionController(
+    private val transport: MediaTransport,
+    private val scope: CoroutineScope,
+    watchdogMillis: Long = DEFAULT_WATCHDOG_MILLIS,
+    private val gestureHoldMillis: Long = DEFAULT_GESTURE_HOLD_MILLIS,
+    private val pulseDownMillis: Long = DEFAULT_PULSE_DOWN_MILLIS,
+    private val onLog: (String) -> Unit = {},
+) {
+    private data class Active(
+        val action: MediaAction,
+        val binding: ActionBinding,
+        val generation: Long,
+        val keyDown: Boolean = false,
+        val modifiersDown: List<Int> = emptyList(),
+    )
+
+    private var profile: MediaProfile = MediaDefaults.defaultProfiles().first()
+    private var forceShowAll: Boolean = false
+    private var watchdogMillis: Long = watchdogMillis.coerceIn(
+        MediaDefaults.WATCHDOG_MIN_MILLIS.toLong(), MediaDefaults.WATCHDOG_MAX_MILLIS.toLong(),
+    )
+    private var generation: Long = 0L
+    private var active: Active? = null
+    private var repeatJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var autoStopJob: Job? = null
+
+    fun setProfile(newProfile: MediaProfile) {
+        releaseAll()
+        profile = newProfile
+    }
+
+    fun setForceShowAll(enabled: Boolean) {
+        if (forceShowAll == enabled) return
+        forceShowAll = enabled
+        releaseAll()
+    }
+
+    fun setWatchdogMillis(millis: Long) {
+        watchdogMillis = millis.coerceIn(
+            MediaDefaults.WATCHDOG_MIN_MILLIS.toLong(), MediaDefaults.WATCHDOG_MAX_MILLIS.toLong(),
+        )
+    }
+
+    fun currentProfile(): MediaProfile = profile
+
+    fun canSend(action: MediaAction): Boolean =
+        MediaDefaults.effectiveBinding(action, profile, forceShowAll) != null
+
+    /** 按下按钮/硬件键开始动作。返回 false 表示当前预设未绑定或无效，且没有发任何东西。 */
+    fun onActionDown(action: MediaAction, source: String = "按钮"): Boolean {
+        releaseActive()
+        val binding = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
+        return startAction(action, binding, source)
+    }
+
+    /** 松开按钮结束当前动作，只释放当前动作按下的部分。 */
+    fun onActionUp(action: MediaAction) {
+        val current = active ?: return
+        if (current.action != action) return
+        releaseActive()
+    }
+
+    /**
+     * 手势动作：按键为一次点击；系统媒体键/按住/连发为短时限发送，到时自动释放。
+     * 未绑定动作不发送并返回 false（手势层据此双短震）。
+     */
+    fun onGestureAction(action: MediaAction): Boolean {
+        releaseActive()
+        val binding = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
+        if (!startAction(action, binding, "手势")) return false
+        if (binding.channel == MediaChannel.KEY_TAP) return true
+        val gen = generation
+        val hold = if (binding.channel == MediaChannel.CONSUMER) {
+            CONSUMER_GESTURE_HOLD_MILLIS
+        } else {
+            gestureHoldMillis
+        }
+        autoStopJob?.cancel()
+        autoStopJob = scope.launch {
+            delay(hold)
+            if (gen == generation) releaseActive(logRelease = false)
+        }
+        return true
+    }
+
+    /**
+     * 修复弹窗里的“测试发送”：按传入候选绑定发一次，不写入配置。
+     * 与保存后的发送走同一条底层路径。
+     */
+    fun testBinding(action: MediaAction, binding: ActionBinding, source: String = "测试"): Boolean {
+        releaseActive()
+        if (!binding.isBound) return false
+        if (MediaDefaults.validateBinding(binding, profile) != null) return false
+        if (!startAction(action, binding, source)) return false
+        if (binding.channel == MediaChannel.KEY_TAP) return true
+        val gen = generation
+        autoStopJob?.cancel()
+        autoStopJob = scope.launch {
+            delay(if (binding.channel == MediaChannel.CONSUMER) CONSUMER_GESTURE_HOLD_MILLIS else TEST_HOLD_MILLIS)
+            if (gen == generation) releaseActive(logRelease = false)
+        }
+        return true
+    }
+
+    /** 用当前已保存绑定测试发送一次。 */
+    fun testCurrent(action: MediaAction, source: String = "测试"): Boolean {
+        val binding = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
+        return testBinding(action, binding, source)
+    }
+
+    /** 释放当前动作按下的部分；任何时刻都可安全调用。 */
+    fun releaseActive() {
+        releaseActive(logRelease = true)
+    }
+
+    private fun releaseActive(logRelease: Boolean) {
+        autoStopJob?.cancel()
+        autoStopJob = null
+        repeatJob?.cancel()
+        repeatJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        val current = active
+        active = null
+        generation++
+        if (current == null) return
+        emitReleases(current)
+        if (logRelease) logRelease(current)
+    }
+
+    private fun emitReleases(current: Active) {
+        val binding = current.binding
+        when (binding.channel) {
+            MediaChannel.CONSUMER -> transport.sendConsumer(null)
+            MediaChannel.HOLD_NATIVE -> binding.keyCode?.let { transport.sendKey(it, false) }
+            MediaChannel.PULSE_REPEAT -> binding.keyCode?.let { transport.sendKey(it, false) }
+            MediaChannel.COMBO -> {
+                binding.keyCode?.let { transport.sendKey(it, false) }
+                current.modifiersDown.asReversed().forEach { transport.sendKey(it, false) }
+            }
+            MediaChannel.KEY_TAP, MediaChannel.UNBOUND -> Unit
+        }
+    }
+
+    /** 只释放媒体层归属的按键、修饰键与系统媒体键；不触发全局释放。 */
+    fun releaseAll() {
+        releaseActive(logRelease = false)
+        autoStopJob?.cancel()
+        autoStopJob = null
+        generation++
+        transport.releaseAll()
+        onLog("RELEASE_ALL")
+        MediaSendLog.add("RELEASE_ALL")
+    }
+
+    private fun startAction(action: MediaAction, binding: ActionBinding, source: String): Boolean {
+        val gen = ++generation
+        when (binding.channel) {
+            MediaChannel.UNBOUND -> return false
+            MediaChannel.CONSUMER -> {
+                val usage = binding.consumerUsage ?: return false
+                transport.sendConsumer(usage)
+                active = Active(action, binding, gen)
+                log(action, binding, "用途=0x${usage.toString(16).uppercase()}", source)
+                startWatchdog(gen)
+            }
+            MediaChannel.KEY_TAP -> {
+                val key = binding.keyCode ?: return false
+                transport.sendKey(key, true)
+                transport.sendKey(key, false)
+                log(action, binding, "键码=0x${key.toString(16).uppercase()}", source)
+                return true
+            }
+            MediaChannel.HOLD_NATIVE -> {
+                val key = binding.keyCode ?: return false
+                transport.sendKey(key, true)
+                active = Active(action, binding, gen, keyDown = true)
+                log(action, binding, "键码=0x${key.toString(16).uppercase()} 按住", source)
+                startWatchdog(gen)
+            }
+            MediaChannel.PULSE_REPEAT -> {
+                val key = binding.keyCode ?: return false
+                active = Active(action, binding, gen)
+                log(
+                    action, binding,
+                    "键码=0x${key.toString(16).uppercase()} 连发间隔=${binding.repeatIntervalMs}毫秒",
+                    source,
+                )
+                startPulseLoop(gen, key, binding.repeatIntervalMs)
+                startWatchdog(gen)
+            }
+            MediaChannel.COMBO -> {
+                val key = binding.keyCode ?: return false
+                val mods = binding.modifiers.distinct()
+                val pressedMods = mutableListOf<Int>()
+                var keyDown = false
+                try {
+                    mods.forEach {
+                        transport.sendKey(it, true)
+                        pressedMods += it
+                    }
+                    if (binding.comboPulse) {
+                        active = Active(action, binding, gen, modifiersDown = mods)
+                        log(
+                            action, binding,
+                            "键码=0x${key.toString(16).uppercase()} 组合连发间隔=${binding.repeatIntervalMs}毫秒",
+                            source,
+                        )
+                        startPulseLoop(gen, key, binding.repeatIntervalMs)
+                    } else {
+                        transport.sendKey(key, true)
+                        keyDown = true
+                        active = Active(action, binding, gen, keyDown = true, modifiersDown = mods)
+                        log(action, binding, "键码=0x${key.toString(16).uppercase()} 组合按住", source)
+                    }
+                    startWatchdog(gen)
+                } catch (t: Throwable) {
+                    runCatching { if (keyDown) transport.sendKey(key, false) }
+                    pressedMods.asReversed().forEach { runCatching { transport.sendKey(it, false) } }
+                    active = null
+                    MediaSendLog.add("${action.id} 组合发送异常 已释放 ${t.javaClass.simpleName}")
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private fun startWatchdog(gen: Long) {
+        watchdogJob?.cancel()
+        watchdogJob = scope.launch {
+            delay(watchdogMillis)
+            if (gen == generation) {
+                MediaSendLog.add("WATCHDOG 自动释放媒体按键")
+                onLog("WATCHDOG 自动释放媒体按键")
+                releaseAll()
+            }
+        }
+    }
+
+    private fun startPulseLoop(gen: Long, keyCode: Int, intervalMs: Int) {
+        repeatJob?.cancel()
+        val interval = intervalMs.coerceIn(
+            MediaDefaults.PULSE_INTERVAL_MIN, MediaDefaults.PULSE_INTERVAL_MAX,
+        ).toLong()
+        val downMillis = pulseDownMillis.coerceAtMost(interval / 2).coerceAtLeast(1L)
+        repeatJob = scope.launch {
+            while (isActive && gen == generation) {
+                transport.sendKey(keyCode, true)
+                delay(downMillis)
+                transport.sendKey(keyCode, false)
+                if (!isActive || gen != generation) break
+                delay((interval - downMillis).coerceAtLeast(1L))
+            }
+        }
+    }
+
+    private fun log(action: MediaAction, binding: ActionBinding, detail: String, source: String) {
+        val report = if (binding.channel == MediaChannel.CONSUMER) "报告4" else "报告1"
+        val bitmap = if (binding.channel == MediaChannel.COMBO) {
+            MediaDefaults.modifierBitmap(binding.modifiers)
+        } else {
+            0
+        }
+        val line = "来源=$source 预设=${profile.name} 动作=${action.id} 方式=${binding.channel.id} " +
+            "$report $detail 修饰位图=0x${bitmap.toString(16).uppercase().padStart(2, '0')}"
+        onLog(line)
+        MediaSendLog.add(line)
+    }
+
+    private fun logRelease(current: Active) {
+        val line = "来源=释放 预设=${profile.name} 动作=${current.action.id} 方式=${current.binding.channel.id} 已松开"
+        onLog(line)
+        MediaSendLog.add(line)
+    }
+
+    companion object {
+        const val DEFAULT_WATCHDOG_MILLIS = 5_000L
+        const val DEFAULT_GESTURE_HOLD_MILLIS = 450L
+        const val DEFAULT_PULSE_DOWN_MILLIS = 12L
+        const val TEST_HOLD_MILLIS = 180L
+        const val CONSUMER_GESTURE_HOLD_MILLIS = 140L
+    }
+}

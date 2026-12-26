@@ -17,6 +17,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import dev.arnv.bluke.ui.HARDWARE_VOLUME_REMOTE_PREFERENCE
+import dev.arnv.bluke.ui.MediaSettingsScreen
 import dev.arnv.bluke.ui.SettingsCardGroup
 import dev.arnv.bluke.ui.SettingsItemData
 import dev.arnv.bluke.ui.theme.MyApplicationTheme
@@ -29,6 +30,15 @@ class BehaviorActivity : BlukeActivity() {
         setContent {
             val resourceContext = androidx.compose.ui.platform.LocalContext.current
             MyApplicationTheme {
+                var showMediaSettings by remember { mutableStateOf(intent.getBooleanExtra("open_media_settings", false)) }
+                if (showMediaSettings) {
+                    MediaSettingsScreen(
+                        sharedPrefs = preferences,
+                        onBack = { showMediaSettings = false },
+                        btManager = (application as BlukeApplication).bluetoothKeyboardManager,
+                    )
+                    return@MyApplicationTheme
+                }
                 var hideUnknown by remember { mutableStateOf(preferences.getBoolean("hide_unknown", false)) }
                 var hideUnlikely by remember { mutableStateOf(preferences.getBoolean("hide_unsupported", true)) }
                 var showMac by remember { mutableStateOf(preferences.getBoolean("show_mac", false)) }
@@ -60,6 +70,7 @@ class BehaviorActivity : BlukeActivity() {
                                 SettingsItemData(resourceContext.getString(R.string.ui_show_mac_addresses), resourceContext.getString(R.string.ui_useful_when_similarly_named_bluetooth_devices_are_nearby), { Icon(Icons.Default.Fingerprint, null, tint = MaterialTheme.colorScheme.primary) }, { Switch(showMac, { showMac = it; preferences.edit { putBoolean("show_mac", it) } }) }),
                                 SettingsItemData(resourceContext.getString(R.string.ui_keep_audio_on_this_phone), resourceContext.getString(R.string.ui_best_effort_workaround_when_a_host_takes_over_phone_audio), { Icon(Icons.Default.MusicNote, null, tint = MaterialTheme.colorScheme.primary) }, { Switch(keepAudio, { keepAudio = it; preferences.edit { putBoolean("disconnect_audio_profiles", it) } }) }),
                                 SettingsItemData(resourceContext.getString(R.string.ui_volume_buttons_control_host_volume), resourceContext.getString(R.string.ui_only_while_multimedia_is_open), { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = MaterialTheme.colorScheme.primary) }, { Switch(volumeControlsHost, { volumeControlsHost = it; preferences.edit { putBoolean(HARDWARE_VOLUME_REMOTE_PREFERENCE, it) } }) }),
+                                SettingsItemData("媒体控制与手势", "软件预设、一键换候选键、全屏媒体手势、发送日志与配置管理", { Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.primary) }, { showMediaSettings = true }),
                             ),
                         )
                         Spacer(Modifier.height(32.dp))

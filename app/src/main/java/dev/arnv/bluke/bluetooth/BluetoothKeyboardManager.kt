@@ -259,14 +259,14 @@ class BluetoothKeyboardManager(private val context: Context) {
 
     // 8-byte Keyboard HID report parameters
     private val reportId = 1
-    private var activeModifiers = 0
-    private val activeKeys = ByteArray(6)
+    private val inputStateLock = Any()
+    private val inputRegistry = InputOwnershipRegistry()
 
     // Cross-platform translation sits in front of the raw HID report packer. It reads the
     // target host, keyboard scheme and auto-translate preferences for every keystroke.
     private val keyboardTranslatorLock = Any()
     private val keyboardTranslator = CrossPlatformKeyboardTranslator { keyCode, isPress ->
-        sendRawKey(keyCode, isPress)
+        sendRawKey(keyCode, isPress, InputOwner.KEYBOARD)
     }
 
     // Discovery receiver to catch found devices and scanning events
@@ -1082,7 +1082,13 @@ class BluetoothKeyboardManager(private val context: Context) {
         _lifecycleState.value = HidLifecycleState.Connected(device.address)
         if (!publishServiceState(BluetoothState.Connected(device.name ?: "Paired Host"))) return
         _statusMessage.value = "Link established with '${device.name ?: "Host"}'! Keyboard active."
-        if (isNewLink) resetKeyboardState()
+        if (isNewLink) {
+            resetKeyboardState()
+            // After a (re)connect, send all-zero reports matching each descriptor report length.
+            submitReport(device, reportId, ByteArray(8))
+            submitReport(device, 2, ByteArray(4))
+            submitReport(device, CONSUMER_CONTROL_REPORT_ID, buildConsumerUsageReport(null))
+        }
         updateBondedDevices()
         if (appPreferences.getBoolean(PREF_DISCONNECT_AUDIO_PROFILES, false) && !audioProfilesDisconnectedForSession) {
             audioProfilesDisconnectedForSession = true
@@ -1450,78 +1456,71 @@ class BluetoothKeyboardManager(private val context: Context) {
         }
     }
 
+    /**
+     * Keyboard report 1 packing with ownership tags. Only the owner's keys and modifiers are
+     * touched; other modes' held keys stay in the report.
+     */
     @SuppressLint("MissingPermission")
-    private fun sendRawKey(keyCode: Int, isPress: Boolean) {
-        val dev = _connectedDevice.value
-        
-        val report = ByteArray(8)
-        synchronized(activeKeys) {
-            // Update local HID state variables (Modifiers or standard key codes)
-            if (keyCode in 0xE0..0xE7) {
-                // It's a modifier key (Left Ctrl to Right GUI)
-                val bitMask = 1 shl (keyCode - 0xE0)
-                activeModifiers = if (isPress) {
-                    activeModifiers or bitMask
-                } else {
-                    activeModifiers and bitMask.inv()
-                }
-            } else {
-                // It's a standard key
-                if (isPress) {
-                    // Find empty slot (0x00) or check if already placed
-                    var placed = false
-                    for (j in 0 until 6) {
-                        if (activeKeys[j] == keyCode.toByte()) {
-                            placed = true
-                            break
-                        }
-                    }
-                    if (!placed) {
-                        for (j in 0 until 6) {
-                            if (activeKeys[j] == 0.toByte()) {
-                                activeKeys[j] = keyCode.toByte()
-                                break
-                            }
-                        }
-                    }
-                } else {
-                    // Key release: remove from slots and shift left
-                    for (j in 0 until 6) {
-                        if (activeKeys[j] == keyCode.toByte()) {
-                            activeKeys[j] = 0.toByte()
-                        }
-                    }
-                    // Compact active keys
-                    val compact = ByteArray(6)
-                    var writeIdx = 0
-                    for (j in 0 until 6) {
-                        if (activeKeys[j] != 0.toByte()) {
-                            compact[writeIdx++] = activeKeys[j]
-                        }
-                    }
-                    compact.copyInto(activeKeys)
-                }
-            }
-
-            // Package report: 8 bytes
-            // byte 0: Modifiers
-            // byte 1: Reserved (0x00)
-            // bytes 2-7: Scancodes
-            report[0] = activeModifiers.toByte()
-            report[1] = 0x00.toByte()
-            for (j in 0 until 6) {
-                report[j + 2] = activeKeys[j]
-            }
+    private fun sendRawKey(keyCode: Int, isPress: Boolean, owner: InputOwner) {
+        val changed = synchronized(inputStateLock) {
+            if (isPress) inputRegistry.pressKey(keyCode, owner) else inputRegistry.releaseKey(keyCode, owner)
         }
+        if (!changed) return
+        val dev = _connectedDevice.value ?: return
+        val report = synchronized(inputStateLock) { inputRegistry.keyboardReport() }
+        submitReport(dev, reportId, report)
+    }
 
-        // Transmit HID report
-        if (dev != null) {
+    /**
+     * Media-layer keyboard key: sent raw on report ID 1 (no shortcut translation), tagged MEDIA so
+     * releasing the media layer never releases a keyboard or mouse key.
+     */
+    @SuppressLint("MissingPermission")
+    fun sendMediaKey(keyCode: Int, isPress: Boolean) {
+        if (keyCode !in 0x04..0xE7) return
+        sendRawKey(keyCode, isPress, InputOwner.MEDIA)
+    }
+
+    /** Releases only media-owned keys, modifiers and system media usage. */
+    @SuppressLint("MissingPermission")
+    fun releaseMediaInputs() {
+        val keyboardChanged = synchronized(inputStateLock) {
+            inputRegistry.releaseOwner(InputOwner.MEDIA)
+        }
+        val consumerChanged = synchronized(inputStateLock) {
+            inputRegistry.releaseConsumer(InputOwner.MEDIA)
+        }
+        val dev = _connectedDevice.value ?: return
+        if (keyboardChanged) {
+            val report = synchronized(inputStateLock) { inputRegistry.keyboardReport() }
             submitReport(dev, reportId, report)
+        }
+        if (consumerChanged) {
+            submitReport(dev, CONSUMER_CONTROL_REPORT_ID, buildConsumerUsageReport(null))
+        }
+        val mouseChanged = synchronized(inputStateLock) {
+            inputRegistry.mouseButtons(InputOwner.MEDIA) != 0
+        }
+        if (mouseChanged) {
+            synchronized(inputStateLock) {
+                inputRegistry.setMouseButtons(0, InputOwner.MEDIA)
+            }
+            val buttons = synchronized(inputStateLock) { inputRegistry.mouseButtons() }
+            val report = ByteArray(4)
+            report[0] = buttons.toByte()
+            submitReport(dev, 2, report)
         }
     }
 
     @SuppressLint("MissingPermission")
-    fun sendMouseReport(buttons: Byte, x: Byte, y: Byte, wheel: Byte) {
+    fun sendMouseReport(
+        buttons: Byte,
+        x: Byte,
+        y: Byte,
+        wheel: Byte,
+        owner: InputOwner = InputOwner.MOUSE,
+    ) {
+        synchronized(inputStateLock) { inputRegistry.setMouseButtons(buttons.toInt(), owner) }
         val dev = _connectedDevice.value
         if (dev != null) {
             val report = ByteArray(4)
@@ -1537,20 +1536,20 @@ class BluetoothKeyboardManager(private val context: Context) {
         synchronized(keyboardTranslatorLock) {
             keyboardTranslator.reset()
         }
-        synchronized(activeKeys) {
-            activeModifiers = 0
-            activeKeys.fill(0)
+        synchronized(inputStateLock) {
+            inputRegistry.clearKeyboardAndMouse()
         }
     }
 
-    /** Release input without tearing down the Bluetooth session when its UI leaves foreground. */
+    /** Global reset: discards queued reports and sends all-zero reports for keyboard, mouse and media. */
     fun releaseAllInputs() {
         connectionEpoch.incrementAndGet() // Discard held-input reports that have not been sent yet.
-        resetKeyboardState()
+        synchronized(keyboardTranslatorLock) { keyboardTranslator.reset() }
+        synchronized(inputStateLock) { inputRegistry.clear() }
         val device = _connectedDevice.value ?: return
         submitReport(device, reportId, ByteArray(8))
-        sendMouseReport(0, 0, 0, 0)
-        sendConsumerControl(null)
+        submitReport(device, 2, ByteArray(4))
+        submitReport(device, CONSUMER_CONTROL_REPORT_ID, buildConsumerUsageReport(null))
     }
 
     @SuppressLint("MissingPermission")
@@ -1662,7 +1661,39 @@ class BluetoothKeyboardManager(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun sendConsumerControl(control: ConsumerControl?) {
+        sendConsumerUsage(control?.usageId, InputOwner.KEYBOARD)
+    }
+
+    /** Media-layer system media key (Consumer usage), tagged MEDIA. */
+    @SuppressLint("MissingPermission")
+    fun sendMediaConsumerUsage(usageId: Int?) {
+        sendConsumerUsage(usageId, InputOwner.MEDIA)
+    }
+
+    /**
+     * Sends one fixed Consumer Control usage (or null to release the caller's own usage).
+     * The usage must be declared by the fixed HID descriptor; undeclared usages are dropped.
+     * Releasing one owner never clears a usage that another owner still holds.
+     */
+    @SuppressLint("MissingPermission")
+    fun sendConsumerUsage(usageId: Int?, owner: InputOwner = InputOwner.KEYBOARD) {
+        if (usageId != null && !isConsumerUsageDeclared(usageId)) return
+        val shouldSend = synchronized(inputStateLock) {
+            if (usageId == null) {
+                val currentOwner = inputRegistry.consumerOwner()
+                if (currentOwner != null && currentOwner != owner) {
+                    false
+                } else {
+                    inputRegistry.releaseConsumer(owner)
+                    true
+                }
+            } else {
+                inputRegistry.setConsumer(usageId, owner)
+                true
+            }
+        }
+        if (!shouldSend) return
         val device = _connectedDevice.value ?: return
-        submitReport(device, 4, buildConsumerControlReport(control))
+        submitReport(device, CONSUMER_CONTROL_REPORT_ID, buildConsumerUsageReport(usageId))
     }
 }

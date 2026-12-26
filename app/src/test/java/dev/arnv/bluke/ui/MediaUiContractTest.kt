@@ -1,0 +1,305 @@
+package dev.arnv.bluke.ui
+
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
+import dev.arnv.bluke.media.ActionBinding
+import dev.arnv.bluke.media.HostFamily
+import dev.arnv.bluke.media.MediaAction
+import dev.arnv.bluke.media.MediaDefaults
+import dev.arnv.bluke.media.MediaProfileStore
+import dev.arnv.bluke.ui.theme.MyApplicationTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w360dp-h780dp-port-xhdpi")
+class MediaUiContractTest {
+    @get:Rule
+    val composeTestRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val manager by lazy { BluetoothKeyboardManager(context) }
+
+    @After
+    fun closeManager() {
+        runCatching { manager.close() }
+    }
+
+    @Test
+    fun repairDialogShowsPlainChineseTestFeedbackSwitchesCandidateAndSaves() {
+        val web = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.WEB_ID }
+        val current = web.binding(MediaAction.PREV)
+        var tested: ActionBinding? = null
+        var saved: ActionBinding? = null
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaRepairDialog(
+                    action = MediaAction.PREV,
+                    profile = web,
+                    currentBinding = current,
+                    onDismiss = {},
+                    onTest = {
+                        tested = it
+                        true
+                    },
+                    onSave = { saved = it },
+                    onRestoreDefault = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("可试按键 2/6：左方括号键").assertExists()
+        composeTestRule.onNodeWithText("内置候选", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("系统媒体键", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("测试发送").performClick()
+        composeTestRule.onNodeWithText("已发送，请在主机确认；没反应就换下一个").assertExists()
+        composeTestRule.onNodeWithText("没反应，换下一个").performClick()
+        composeTestRule.onNodeWithText("可试按键 3/6：右方括号键").assertExists()
+        assertEquals(KeyboardLayouts.KEY_RBRACKET, tested!!.keyCode)
+        composeTestRule.onNodeWithText("这个有效，保存").performClick()
+        assertEquals(KeyboardLayouts.KEY_RBRACKET, saved!!.keyCode)
+    }
+
+    @Test
+    fun portraitNormalModeShowsShortChineseLabelsEditEntryAndFullscreenWorks() {
+        val prefs = context.getSharedPreferences("media-ui-contract-portrait", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                    // 不传 postureOverride：由真实屏幕宽高（qualifiers 为竖屏）决定竖屏重排。
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("关闭").assertExists()
+        composeTestRule.onNodeWithText("退出媒体模式").assertDoesNotExist()
+        composeTestRule.onNodeWithText("编辑按键").assertExists()
+        composeTestRule.onNodeWithText("播放/暂停").assertExists()
+        composeTestRule.onNodeWithText("视频全屏").assertExists()
+        // 正常模式不显示键名小字。
+        composeTestRule.onNodeWithText("F9键", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("F7键", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("空格键", substring = true).assertDoesNotExist()
+
+        // 显式“编辑按键”入口进入编辑模式后显示中文键名。
+        composeTestRule.onNodeWithText("编辑按键").performClick()
+        composeTestRule.onNodeWithText("完成编辑").assertExists()
+        composeTestRule.onNodeWithText("系统播放/暂停键 · 改", substring = true).assertExists()
+        composeTestRule.onNodeWithText("完成编辑").performClick()
+
+        // 界面全屏：顶部栏收起，但媒体按钮仍可用，并有退出全屏按钮。
+        composeTestRule.onNodeWithTag("media_interface_fullscreen_btn").performClick()
+        composeTestRule.onNodeWithText("退出全屏").assertExists()
+        composeTestRule.onNodeWithText("播放/暂停").assertExists()
+        composeTestRule.onNodeWithText("编辑按键").assertDoesNotExist()
+
+        // 系统返回键退出界面全屏并恢复布局。
+        composeTestRule.runOnUiThread {
+            composeTestRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("退出全屏").assertDoesNotExist()
+        composeTestRule.onNodeWithText("编辑按键").assertExists()
+        composeTestRule.onNodeWithText("播放/暂停").assertExists()
+    }
+
+    @Test
+    fun portraitGridShowsAllFunctionsAndBlindGesturePanelMatchesSwitch() {
+        val prefs = context.getSharedPreferences("media-ui-contract-portrait-grid", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.KEKE_SCRIPT_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                    postureOverride = MultimediaPosture.PORTRAIT_HELD,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        // 顶部只显示短场景名，不带键位细节，不截断。
+        composeTestRule.onNodeWithText("当前场景：可可影视脚本").assertExists()
+        // 竖屏上部一次显示全部中文功能名，不再有“常用 / 播放与选集 / 工具与自定义”分页。
+        listOf(
+            "播放/暂停", "上一集", "下一集", "快退", "快进",
+            "音量加", "音量减", "静音", "换源", "倍速",
+            "亮度加", "亮度减", "视频全屏",
+        ).forEach { label ->
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
+        composeTestRule.onNodeWithText("工具与自定义").assertDoesNotExist()
+        composeTestRule.onNodeWithText("播放与选集").assertDoesNotExist()
+        // 中部模式切换 + 下部控制面板；盲操区状态与开关一致。
+        composeTestRule.onNodeWithText("方向盘/确认").assertExists()
+        composeTestRule.onNodeWithText("盲操手势区").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("手势未开启：不会监听触摸，也不会拦截任何操作。").assertExists()
+        composeTestRule.onNodeWithText("开启手势").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("手势已开启").assertExists()
+        composeTestRule.onNodeWithText("在此框内单击或滑动").assertExists()
+        composeTestRule.onNodeWithText("关闭手势").assertExists()
+        composeTestRule.onNodeWithText("手势未开启：不会监听触摸，也不会拦截任何操作。").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("media_gesture_surface").assertExists()
+        composeTestRule.onNodeWithTag("media_gesture_pad_area").assertExists()
+        // 切走再切回，手势开启状态保持。
+        composeTestRule.onNodeWithText("触控板/滚轮").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("multimedia_touchpad").assertExists()
+        composeTestRule.onNodeWithText("滑动移动指针 · 轻点单击").assertExists()
+        composeTestRule.onNodeWithText("盲操手势区").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("手势已开启").assertExists()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w1200dp-h420dp-land-xhdpi")
+    fun landscapeTopBarUsesLabeledSwitchesAndUntruncatedProfileName() {
+        val prefs = context.getSharedPreferences("media-ui-contract-landscape", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.KEKE_SCRIPT_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                    // 不传 postureOverride：由真实屏幕宽高（qualifiers 为横屏）决定横屏布局。
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        // 顶栏回归简洁：关闭（不是“退出媒体模式”）、三点仅图标、媒体图标、精简开关。
+        composeTestRule.onNodeWithText("关闭").assertExists()
+        composeTestRule.onNodeWithText("退出媒体模式").assertDoesNotExist()
+        composeTestRule.onNodeWithText("切换输入").assertDoesNotExist()
+        composeTestRule.onNodeWithContentDescription("切换输入").assertExists()
+        composeTestRule.onNodeWithText("多媒体").assertExists()
+        composeTestRule.onNodeWithText("震动：开").assertDoesNotExist()
+        composeTestRule.onNodeWithText("震动：关").assertDoesNotExist()
+        composeTestRule.onNodeWithText("手势：关").assertDoesNotExist()
+        composeTestRule.onNodeWithText("手势：开").assertDoesNotExist()
+        composeTestRule.onNodeWithText("软件：可可影视脚本").assertExists()
+        composeTestRule.onNodeWithContentDescription("媒体手势已关闭，点按开启").assertExists()
+        composeTestRule.onNodeWithTag("media_gesture_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("媒体手势已开启，点按关闭").assertExists()
+        composeTestRule.onNodeWithContentDescription("震动已开启，点按关闭").assertExists()
+        composeTestRule.onNodeWithTag("media_vibration_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithContentDescription("震动已关闭，点按开启").assertExists()
+        composeTestRule.onNodeWithText("播放/暂停").assertExists()
+    }
+
+    @Test
+    fun profilePickerShowsStatusOnceWithoutTruncatingCustomProfile() {
+        val prefs = context.getSharedPreferences("media-ui-contract-picker", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(MediaDefaults.defaultConfig())
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                    postureOverride = MultimediaPosture.PORTRAIT_HELD,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        if (composeTestRule.onAllNodesWithTag("media_tip_bar").fetchSemanticsNodes().isNotEmpty()) {
+            composeTestRule.onNodeWithText("收起").performClick()
+            composeTestRule.waitForIdle()
+        }
+        composeTestRule.onNodeWithTag("media_profile_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_profile_picker").assertExists()
+        composeTestRule.onNodeWithText("短视频/信息流（保守模板）", substring = true).assertExists()
+        composeTestRule.onNodeWithText("（保守模板，未验证）（未验证）", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("（未验证）", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("已验证）", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("○ 我的自定义覆盖").assertExists()
+        composeTestRule.onNodeWithText("适用软件：可可影视（kkys04.com）").assertExists()
+        composeTestRule.onNodeWithTag("media_profile_picker_close").performClick()
+    }
+
+    @Test
+    fun tipBarCollapsesReopensAndCanBeSuppressed() {
+        val prefs = context.getSharedPreferences("media-ui-contract-tip", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.WEB_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                    postureOverride = MultimediaPosture.PORTRAIT_HELD,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        if (composeTestRule.onAllNodesWithTag("media_tip_bar").fetchSemanticsNodes().isNotEmpty()) {
+            composeTestRule.onNodeWithText("收起").performClick()
+            composeTestRule.waitForIdle()
+        }
+        composeTestRule.onNodeWithTag("media_tip_bar").assertDoesNotExist()
+
+        // 点顶部“提示”可再看；提示条包含网页焦点提醒，不是常驻黄底遮挡条。
+        composeTestRule.onNodeWithTag("media_tip_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_tip_bar").assertExists()
+        composeTestRule.onNodeWithText("先在主机点击视频画面或页面获取焦点", substring = true).assertExists()
+
+        // “不再提示”收起；仍可手动再看，再点“收起”收起。
+        composeTestRule.onNodeWithText("不再提示").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_tip_bar").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("media_tip_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_tip_bar").assertExists()
+        composeTestRule.onNodeWithText("收起").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_tip_bar").assertDoesNotExist()
+    }
+}

@@ -128,6 +128,17 @@ class SettingsActivity : BlukeActivity() {
                                         startActivity(Intent(this@SettingsActivity, BehaviorActivity::class.java))
                                     }
                                 ),
+                                SettingsItemData(
+                                    title = "媒体控制与手势",
+                                    subtitle = "软件预设、一键换候选键、全屏媒体手势与发送日志",
+                                    icon = { Icon(Icons.Default.PlayArrow, null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = {
+                                        startActivity(
+                                            Intent(this@SettingsActivity, BehaviorActivity::class.java)
+                                                .putExtra("open_media_settings", true)
+                                        )
+                                    }
+                                ),
                             )
                         )
                         SettingsCardGroup(

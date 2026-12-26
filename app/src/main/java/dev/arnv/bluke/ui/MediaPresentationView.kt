@@ -10,8 +10,20 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.view.KeyEvent
 import android.view.OrientationEventListener
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,26 +47,42 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.BrightnessLow
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Gesture
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,15 +91,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -80,16 +114,64 @@ import dev.arnv.bluke.R
 import dev.arnv.bluke.RemoteVolumeKeyHost
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.bluetooth.ConsumerControl
+import dev.arnv.bluke.media.MediaAction
+import dev.arnv.bluke.media.MediaActionController
+import dev.arnv.bluke.media.MediaDefaults
+import dev.arnv.bluke.media.MediaGestureConfig
+import dev.arnv.bluke.media.MediaProfile
+import dev.arnv.bluke.media.MediaProfileStore
+import dev.arnv.bluke.media.MediaTransport
+import dev.arnv.bluke.media.MediaVerification
+import dev.arnv.bluke.media.ProfileCategory
+import dev.arnv.bluke.media.mediaGestureLegend
+import dev.arnv.bluke.media.mediaPresetTip
+import dev.arnv.bluke.media.resolveHostFamily
 import dev.arnv.bluke.sound.MouseSoundButton
 import dev.arnv.bluke.sound.MouseSoundPlayer
 import kotlin.math.abs
 import kotlin.math.min
 import androidx.compose.foundation.layout.statusBarsPadding
+import kotlinx.coroutines.delay
 
-private val RemoteCanvasColor = Color(0xFF1D1D1D)
-private val RemoteButtonColor = Color(0xFF333333)
-private val RemoteTouchpadColor = Color(0xFF333333)
-private val RemoteContentColor = Color(0xFFF4F4F6)
+// 明度分层（由暗到亮）：画布 → 控制面板 → 面板/顶栏 → 次要按钮 → 常用媒体按钮 → 选中态。
+private val RemoteCanvasColor = Color(0xFF171C24)
+private val MediaControlPanelColor = Color(0xFF1A222C)
+private val MediaPanelColor = Color(0xFF202834)
+private val MediaBorderColor = Color(0xFF34404F)
+private val RemoteFixedButtonColor = Color(0xFF27313D)
+private val RemoteToolButtonColor = Color(0xFF2A3544)
+private val RemoteButtonColor = Color(0xFF334458)
+private val RemoteTouchpadColor = Color(0xFF243040)
+private val RemoteContentColor = Color(0xFFF0F4FA)
+private val RemoteMutedColor = Color(0xFFB7C3D3)
+private val MediaSelectedColor = Color(0xFF39567F)
+private val MediaSelectedBorder = Color(0xFF6E9AD6)
+private val MediaSwitchOnColor = Color(0xFF3F6A55)
+private val TipWarmColor = Color(0xFF3A342C).copy(alpha = 0.94f)
+private val TipWarmText = Color(0xFFF5EDE0)
+private val TipWarmAccent = Color(0xFFFFD9A3)
+private val MediaDialogCardColor = Color(0xFF1D232C)
+
+private fun isToolAction(action: MediaAction): Boolean = when (action) {
+    MediaAction.SOURCE_SWITCH, MediaAction.SPEED,
+    MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN -> true
+    else -> false
+}
+
+private fun mediaButtonColor(action: MediaAction): Color =
+    if (isToolAction(action)) RemoteToolButtonColor else RemoteButtonColor
+
+/** 柔和彩色图标：只改图标颜色，不改变按钮底色和文字对比。 */
+private fun mediaActionIconTint(action: MediaAction): Color = when (action) {
+    MediaAction.PLAY_PAUSE -> Color(0xFF9AD6A8)
+    MediaAction.PREV, MediaAction.NEXT -> Color(0xFF9DC2F0)
+    MediaAction.REWIND, MediaAction.FAST_FORWARD -> Color(0xFFE6BE86)
+    MediaAction.VIDEO_FULLSCREEN -> Color(0xFF8ECFD2)
+    MediaAction.SOURCE_SWITCH -> Color(0xFFE7A98A)
+    MediaAction.SPEED -> Color(0xFFC2B2EF)
+    MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE -> Color(0xFF9DC2F0)
+    MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN -> Color(0xFFE8D08E)
+}
 
 internal enum class MultimediaPosture {
     LANDSCAPE,
@@ -149,6 +231,12 @@ internal fun consumerControlForHardwareVolumeKey(keyCode: Int): ConsumerControl?
     else -> null
 }
 
+internal fun mediaActionForHardwareVolumeKey(keyCode: Int): MediaAction? = when (keyCode) {
+    KeyEvent.KEYCODE_VOLUME_UP -> MediaAction.VOL_UP
+    KeyEvent.KEYCODE_VOLUME_DOWN -> MediaAction.VOL_DOWN
+    else -> null
+}
+
 @Composable
 internal fun MediaPresentationView(
     btManager: BluetoothKeyboardManager,
@@ -177,6 +265,111 @@ internal fun MediaPresentationView(
     var isVibrationEnabled by remember {
         mutableStateOf(sharedPrefs.getBoolean("touchpad_vibration_enabled", true))
     }
+    val mediaStore = remember(sharedPrefs) { MediaProfileStore(sharedPrefs) }
+    var mediaConfig by remember { mutableStateOf(mediaStore.load()) }
+    var showProfilePicker by remember { mutableStateOf(false) }
+    var repairTarget by remember { mutableStateOf<MediaAction?>(null) }
+    var interfaceFullscreen by remember {
+        mutableStateOf(sharedPrefs.getBoolean(INTERFACE_FULLSCREEN_PREFERENCE, false))
+    }
+    var editMode by rememberSaveable { mutableStateOf(false) }
+    var bottomMode by rememberSaveable { mutableIntStateOf(0) }
+    var tipExpanded by rememberSaveable { mutableStateOf(false) }
+    var tipSuppressed by remember {
+        mutableStateOf(sharedPrefs.getBoolean(TIP_SUPPRESSED_PREFERENCE, false))
+    }
+    val connectedDevice by btManager.connectedDevice.collectAsState()
+    val connectedDeviceName = try {
+        (connectedDevice ?: btManager.getReconnectTarget())?.name
+    } catch (_: SecurityException) {
+        null
+    }
+    val connectedAddress = try {
+        connectedDevice?.address
+    } catch (_: SecurityException) {
+        null
+    }
+    val configuration = LocalConfiguration.current
+    val hostFamily = resolveHostFamily(mediaConfig.manualHost, connectedDeviceName)
+    val activeProfile = mediaConfig.activeProfile(hostFamily)
+    val gestureConfig = remember(mediaConfig.gestureSensitivity) {
+        MediaGestureConfig(sensitivity = mediaConfig.gestureSensitivity)
+    }
+    val mediaScope = rememberCoroutineScope()
+    val mediaController = remember(btManager) {
+        MediaActionController(
+            transport = object : MediaTransport {
+                override fun sendConsumer(usageId: Int?) = btManager.sendMediaConsumerUsage(usageId)
+                override fun sendKey(keyCode: Int, isPress: Boolean) = btManager.sendMediaKey(keyCode, isPress)
+                override fun releaseAll() = btManager.releaseMediaInputs()
+            },
+            scope = mediaScope,
+            watchdogMillis = mediaConfig.watchdogMillis.toLong(),
+        )
+    }
+    val selectProfile: (String) -> Unit = { profileId ->
+        val updated = if (mediaConfig.manualHost == null) {
+            mediaConfig.copy(activeProfileIdByHost = dev.arnv.bluke.media.HostFamily.entries.associateWith { profileId })
+        } else {
+            mediaConfig.withActiveProfile(hostFamily, profileId)
+        }
+        mediaConfig = mediaStore.save(updated)
+        showProfilePicker = false
+    }
+    val toggleGesture: () -> Unit = {
+        mediaConfig = mediaStore.save(mediaConfig.copy(gestureEnabled = !mediaConfig.gestureEnabled))
+    }
+    val updateInterfaceFullscreen: (Boolean) -> Unit = { value ->
+        interfaceFullscreen = value
+        sharedPrefs.edit { putBoolean(INTERFACE_FULLSCREEN_PREFERENCE, value) }
+    }
+
+    DisposableEffect(mediaController) {
+        onDispose { mediaController.releaseAll() }
+    }
+    LaunchedEffect(activeProfile, mediaConfig.forceShowAll) {
+        mediaController.setForceShowAll(mediaConfig.forceShowAll)
+        mediaController.setProfile(activeProfile)
+    }
+    LaunchedEffect(mediaConfig.watchdogMillis) {
+        mediaController.setWatchdogMillis(mediaConfig.watchdogMillis.toLong())
+    }
+    LaunchedEffect(isConnected, connectedAddress) {
+        mediaController.releaseAll()
+    }
+    // Rotation or fold/unfold changes the configuration size; release held input first.
+    LaunchedEffect(configuration.screenWidthDp, configuration.screenHeightDp) {
+        mediaController.releaseAll()
+    }
+    val isWebLike = MediaDefaults.presetCategory(activeProfile) == ProfileCategory.WEB ||
+        MediaDefaults.presetCategory(activeProfile) == ProfileCategory.SCRIPT
+    val presetTipText = remember(activeProfile.id, activeProfile.bindings, mediaConfig.gestureEnabled, isWebLike) {
+        mediaPresetTip(activeProfile, isWebLike, mediaConfig.gestureEnabled)
+    }
+    val tipText = if (editMode) {
+        "编辑模式：点媒体按钮修改按键；中间的上下方向键、左方向键、右方向键、回车键、退格键、空格键、退出键和触控板/滚轮是固定按键，不随预设变化。"
+    } else if (isConnected) {
+        presetTipText
+    } else {
+        presetTipText + " · 未连接主机：只能编辑和修复预设，按键不会发送。"
+    }
+    LaunchedEffect(activeProfile.id, mediaConfig.gestureEnabled) {
+        if (!tipSuppressed && !editMode) {
+            tipExpanded = true
+            delay(3500)
+            if (!editMode) tipExpanded = false
+        }
+    }
+    LaunchedEffect(editMode) {
+        if (editMode) {
+            tipExpanded = true
+        } else if (!tipSuppressed) {
+            tipExpanded = true
+            delay(2800)
+            if (!editMode) tipExpanded = false
+        }
+    }
+    BackHandler(enabled = interfaceFullscreen) { updateInterfaceFullscreen(false) }
 
     @Suppress("DEPRECATION")
     fun triggerVibration(milliseconds: Long) {
@@ -209,7 +402,14 @@ internal fun MediaPresentationView(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> isForeground = true
-                Lifecycle.Event.ON_STOP -> isForeground = false
+                Lifecycle.Event.ON_RESUME -> mediaConfig = mediaStore.load()
+                Lifecycle.Event.ON_PAUSE -> {
+                    mediaController.releaseAll()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    isForeground = false
+                    mediaController.releaseAll()
+                }
                 else -> Unit
             }
         }
@@ -220,18 +420,34 @@ internal fun MediaPresentationView(
     DisposableEffect(volumeKeyHost, useHardwareVolumeButtons, isForeground, btManager) {
         if (useHardwareVolumeButtons && isForeground) {
             volumeKeyHost?.setRemoteVolumeKeyHandler { keyCode, isPressed ->
-                consumerControlForHardwareVolumeKey(keyCode)?.let { control ->
-                    btManager.sendConsumerControl(if (isPressed) control else null)
+                mediaActionForHardwareVolumeKey(keyCode)?.let { action ->
+                    if (isPressed) {
+                        mediaController.onActionDown(action, source = "音量键")
+                    } else {
+                        mediaController.onActionUp(action)
+                    }
                 }
             }
         }
         onDispose {
             volumeKeyHost?.setRemoteVolumeKeyHandler(null)
-            btManager.sendConsumerControl(null)
+            mediaController.releaseAll()
         }
     }
 
-    val resolvedPosture = postureOverride ?: posture
+    // 以真实屏幕方向/宽高比判断竖屏：竖屏立即走竖屏重排，不依赖方向传感器是否可用。
+    val configurationPortrait = configuration.screenWidthDp <= configuration.screenHeightDp
+    val resolvedPosture = postureOverride ?: if (configurationPortrait) {
+        MultimediaPosture.PORTRAIT_HELD
+    } else {
+        posture
+    }
+    LaunchedEffect(resolvedPosture) {
+        mediaController.releaseAll()
+    }
+    LaunchedEffect(hostFamily) {
+        mediaController.releaseAll()
+    }
     val cycleSensitivity = {
         sensitivity = nextTouchpadSpeed(sensitivity)
         sharedPrefs.edit { putFloat("touchpad_sensitivity", sensitivity) }
@@ -256,57 +472,373 @@ internal fun MediaPresentationView(
         .statusBarsPadding()
         .testTag("media_presentation_view_root")
 
+    val tipCollapse: () -> Unit = { tipExpanded = false }
+    val tipNever: () -> Unit = {
+        tipSuppressed = true
+        sharedPrefs.edit { putBoolean(TIP_SUPPRESSED_PREFERENCE, true) }
+        tipExpanded = false
+    }
     if (resolvedPosture == MultimediaPosture.LANDSCAPE) {
         Column(modifier = rootModifier) {
-            MultimediaTopBar(
-                btManager = btManager,
-                onClose = onClose,
-                launchMode = launchMode,
-                onModeChange = onModeChange,
-                sharedPrefs = sharedPrefs,
-                isConnected = isConnected,
-                sensitivity = sensitivity,
-                onSensitivityChange = cycleSensitivity,
-                scrollSensitivity = scrollSensitivity,
-                onScrollSensitivityChange = cycleScrollSensitivity,
-                isVibrationEnabled = isVibrationEnabled,
-                onToggleVibration = toggleVibration,
+            if (interfaceFullscreen) {
+                FullscreenExitBar(onExit = { updateInterfaceFullscreen(false) })
+            } else {
+                MultimediaTopBar(
+                    btManager = btManager,
+                    onClose = onClose,
+                    launchMode = launchMode,
+                    onModeChange = onModeChange,
+                    sharedPrefs = sharedPrefs,
+                    isConnected = isConnected,
+                    sensitivity = sensitivity,
+                    onSensitivityChange = cycleSensitivity,
+                    scrollSensitivity = scrollSensitivity,
+                    onScrollSensitivityChange = cycleScrollSensitivity,
+                    isVibrationEnabled = isVibrationEnabled,
+                    onToggleVibration = toggleVibration,
+                    profileName = MediaDefaults.shortName(activeProfile),
+                    gestureEnabled = mediaConfig.gestureEnabled,
+                    onProfileClick = { showProfilePicker = true },
+                    onToggleGesture = toggleGesture,
+                    onInterfaceFullscreenToggle = { updateInterfaceFullscreen(true) },
+                    editMode = editMode,
+                    onEditToggle = { editMode = !editMode },
+                    onTipClick = { tipExpanded = true },
+                    tipExpanded = tipExpanded,
+                )
+            }
+            TipBarHost(
+                visible = tipExpanded && !interfaceFullscreen,
+                text = tipText,
+                onCollapse = tipCollapse,
+                onNever = tipNever,
             )
-            MultimediaControlCanvas(
-                btManager = btManager,
-                posture = resolvedPosture,
-                sensitivity = sensitivity,
-                scrollSensitivity = scrollSensitivity,
-                triggerVibration = ::triggerVibration,
-                mouseSoundPlayer = mouseSoundPlayer,
-                modifier = Modifier.fillMaxSize(),
-            )
+            Box(Modifier.fillMaxSize()) {
+                // 手势层放在按钮层下面：只有没被按钮/触控板处理的空间才进入手势层。
+                MediaGestureSurface(
+                    enabled = mediaConfig.gestureEnabled,
+                    config = gestureConfig,
+                    profile = activeProfile,
+                    controller = mediaController,
+                    triggerVibration = ::triggerVibration,
+                    modifier = Modifier.fillMaxSize().zIndex(0f),
+                )
+                MultimediaControlCanvas(
+                    btManager = btManager,
+                    posture = resolvedPosture,
+                    sensitivity = sensitivity,
+                    scrollSensitivity = scrollSensitivity,
+                    triggerVibration = ::triggerVibration,
+                    mouseSoundPlayer = mouseSoundPlayer,
+                    profile = activeProfile,
+                    forceShowAll = mediaConfig.forceShowAll,
+                    mediaController = mediaController,
+                    editMode = editMode,
+                    onRepair = { repairTarget = it },
+                    modifier = Modifier.fillMaxSize().zIndex(1f),
+                )
+            }
         }
     } else {
-        Row(modifier = rootModifier) {
-            MultimediaUprightBar(
-                btManager = btManager,
-                onClose = onClose,
-                onModeSelect = cycleMode,
-                onModeDisplayClick = { modeDisplayTarget(launchMode)?.let(onModeChange) },
-                isConnected = isConnected,
-                sensitivity = sensitivity,
-                onSensitivityChange = cycleSensitivity,
-                scrollSensitivity = scrollSensitivity,
-                onScrollSensitivityChange = cycleScrollSensitivity,
-                isVibrationEnabled = isVibrationEnabled,
-                onToggleVibration = toggleVibration,
+        Column(modifier = rootModifier) {
+            if (interfaceFullscreen) {
+                FullscreenExitBar(onExit = { updateInterfaceFullscreen(false) })
+            } else {
+                MultimediaPortraitTopBar(
+                    btManager = btManager,
+                    onClose = onClose,
+                    isConnected = isConnected,
+                    profileName = MediaDefaults.shortName(activeProfile),
+                    onProfileClick = { showProfilePicker = true },
+                    onInterfaceFullscreenToggle = { updateInterfaceFullscreen(true) },
+                    editMode = editMode,
+                    onEditToggle = { editMode = !editMode },
+                    onTipClick = { tipExpanded = true },
+                    tipExpanded = tipExpanded,
+                )
+            }
+            TipBarHost(
+                visible = tipExpanded && !interfaceFullscreen,
+                text = tipText,
+                onCollapse = tipCollapse,
+                onNever = tipNever,
             )
-            MultimediaControlCanvas(
-                btManager = btManager,
-                posture = resolvedPosture,
-                sensitivity = sensitivity,
-                scrollSensitivity = scrollSensitivity,
-                triggerVibration = ::triggerVibration,
-                mouseSoundPlayer = mouseSoundPlayer,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
+            Box(Modifier.fillMaxSize()) {
+                MediaGestureSurface(
+                    enabled = mediaConfig.gestureEnabled,
+                    config = gestureConfig,
+                    profile = activeProfile,
+                    controller = mediaController,
+                    triggerVibration = ::triggerVibration,
+                    modifier = Modifier.fillMaxSize().zIndex(0f),
+                )
+                MultimediaPortraitControls(
+                    btManager = btManager,
+                    sensitivity = sensitivity,
+                    scrollSensitivity = scrollSensitivity,
+                    triggerVibration = ::triggerVibration,
+                    mouseSoundPlayer = mouseSoundPlayer,
+                    profile = activeProfile,
+                    forceShowAll = mediaConfig.forceShowAll,
+                    mediaController = mediaController,
+                    editMode = editMode,
+                    gestureConfig = gestureConfig,
+                    bottomMode = bottomMode,
+                    onBottomModeChange = { bottomMode = it },
+                    gestureEnabled = mediaConfig.gestureEnabled,
+                    onToggleGesture = toggleGesture,
+                    onRepair = { repairTarget = it },
+                    modifier = Modifier.fillMaxSize().zIndex(1f),
+                )
+            }
         }
+    }
+
+    if (showProfilePicker) {
+        MediaProfilePickerDialog(
+            profiles = mediaConfig.profiles,
+            activeProfileId = activeProfile.id,
+            isConnected = isConnected,
+            onSelect = { selectProfile(it) },
+            onDismiss = { showProfilePicker = false },
+        )
+    }
+
+    repairTarget?.let { action ->
+        MediaRepairDialog(
+            action = action,
+            profile = activeProfile,
+            currentBinding = activeProfile.binding(action),
+            onDismiss = { repairTarget = null },
+            onTest = { binding -> mediaController.testBinding(action, binding, "测试") },
+            onSave = { binding ->
+                mediaConfig = mediaStore.saveBindingEdit(mediaConfig, activeProfile.id, action, binding)
+                repairTarget = null
+            },
+            onRestoreDefault = {
+                mediaConfig = mediaStore.restoreBinding(mediaConfig, activeProfile.id, action)
+                repairTarget = null
+            },
+        )
+    }
+}
+
+private const val INTERFACE_FULLSCREEN_PREFERENCE = "media_interface_fullscreen"
+private const val TIP_SUPPRESSED_PREFERENCE = "media_tip_suppressed"
+
+/** 半透明暖灰提示条：位于布局流中，不覆盖按钮、滚轮和触控区；自动淡出后收起为顶部“提示”图标。 */
+@Composable
+private fun TipBarHost(
+    visible: Boolean,
+    text: String,
+    onCollapse: () -> Unit,
+    onNever: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+    ) {
+        Surface(
+            color = TipWarmColor,
+            shape = RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("media_tip_bar"),
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Info, null, tint = TipWarmAccent, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text,
+                    color = TipWarmText,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onCollapse,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                ) { Text("收起", color = TipWarmAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                TextButton(
+                    onClick = onNever,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                ) { Text("不再提示", color = TipWarmAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
+    }
+}
+
+/** 界面全屏时唯一保留的退出按钮，位于布局流中，不遮挡任何媒体按钮。 */
+@Composable
+private fun FullscreenExitBar(onExit: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ToolbarPill(
+            onClick = onExit,
+            containerColor = MediaSelectedColor,
+            modifier = Modifier.testTag("media_interface_fullscreen_exit_btn"),
+        ) {
+            Icon(Icons.Default.FullscreenExit, "退出全屏", tint = Color.White, modifier = Modifier.size(12.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("退出全屏", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun MediaProfilePickerDialog(
+    profiles: List<MediaProfile>,
+    activeProfileId: String,
+    isConnected: Boolean,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val basePresets = profiles.filter { it.builtIn && it.category != ProfileCategory.CUSTOM }
+    val customProfiles = profiles.filter { !it.builtIn }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        val screenHeight = LocalConfiguration.current.screenHeightDp.dp
+        val listMaxHeight = (screenHeight - 168.dp).coerceAtLeast(120.dp)
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MediaDialogCardColor,
+            contentColor = RemoteContentColor,
+            tonalElevation = 0.dp,
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .testTag("media_profile_picker"),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "选择软件 / 场景",
+                    color = RemoteContentColor,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = listMaxHeight)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (!isConnected) {
+                        Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFF4A3614)) {
+                            Text(
+                                "未连接主机：可以切换、编辑和修复预设；连接主机后按键才会发送。",
+                                color = Color(0xFFFFE0B2),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            )
+                        }
+                    }
+                    Text("按行为类型", color = RemoteMutedColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    basePresets.forEach { profile ->
+                        PickerProfileRow(profile, profile.id == activeProfileId, onSelect)
+                    }
+                    if (customProfiles.isNotEmpty()) {
+                        Text("我的自定义覆盖", color = RemoteMutedColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        customProfiles.forEach { profile ->
+                            PickerProfileRow(profile, profile.id == activeProfileId, onSelect)
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("media_profile_picker_close"),
+                    ) {
+                        Text("关闭", color = Color(0xFFA9C8F5), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PickerProfileRow(
+    profile: MediaProfile,
+    selected: Boolean,
+    onSelect: (String) -> Unit,
+) {
+    val status = MediaDefaults.verificationOf(profile)
+    val apps = MediaDefaults.applicableAppsOf(profile)
+    Surface(
+        onClick = { onSelect(profile.id) },
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) Color(0xFF2E4668) else Color(0xFF27313D),
+        border = BorderStroke(1.dp, if (selected) MediaSelectedBorder else MediaBorderColor),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    (if (selected) "● " else "○ ") + MediaDefaults.displayName(profile),
+                    color = RemoteContentColor,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                PresetStatusBadge(status)
+            }
+            if (apps.isNotEmpty()) {
+                Text(
+                    "适用软件：${apps.joinToString("、")}",
+                    color = RemoteMutedColor,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PresetStatusBadge(status: MediaVerification) {
+    val (container, content) = when (status) {
+        MediaVerification.VERIFIED -> Color(0xFF2E5944) to Color(0xFFD8F2E2)
+        MediaVerification.UNVERIFIED -> Color(0xFF5A4526) to Color(0xFFFFE0B2)
+        MediaVerification.LOW_CONFIDENCE -> Color(0xFF46505D) to Color(0xFFE3E9F1)
+    }
+    Surface(shape = RoundedCornerShape(6.dp), color = container) {
+        Text(
+            status.label,
+            color = content,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
     }
 }
 
@@ -318,6 +850,11 @@ private fun MultimediaControlCanvas(
     scrollSensitivity: Float,
     triggerVibration: (Long) -> Unit,
     mouseSoundPlayer: MouseSoundPlayer?,
+    profile: MediaProfile,
+    forceShowAll: Boolean,
+    mediaController: MediaActionController,
+    editMode: Boolean,
+    onRepair: (MediaAction) -> Unit,
     modifier: Modifier,
 ) {
     BoxWithConstraints(
@@ -328,7 +865,7 @@ private fun MultimediaControlCanvas(
             bottom = if (posture == MultimediaPosture.LANDSCAPE) 22.dp else 28.dp,
         ),
     ) {
-        val compact = maxHeight < 280.dp
+        val compact = maxHeight < 320.dp
         val controlWidth = when {
             posture == MultimediaPosture.PORTRAIT_HELD -> 48.5f.dp
             compact -> 46.dp
@@ -357,6 +894,11 @@ private fun MultimediaControlCanvas(
                 horizontalGap = horizontalGap,
                 verticalGap = verticalGap,
                 triggerVibration = triggerVibration,
+                profile = profile,
+                forceShowAll = forceShowAll,
+                mediaController = mediaController,
+                editMode = editMode,
+                onRepair = onRepair,
                 modifier = Modifier
                     .weight(if (posture == MultimediaPosture.LANDSCAPE) 1.025f else 1f)
                     .fillMaxHeight(),
@@ -386,32 +928,40 @@ private fun MultimediaButtonDeck(
     horizontalGap: Dp,
     verticalGap: Dp,
     triggerVibration: (Long) -> Unit,
+    profile: MediaProfile,
+    forceShowAll: Boolean,
+    mediaController: MediaActionController,
+    editMode: Boolean,
+    onRepair: (MediaAction) -> Unit,
     modifier: Modifier,
 ) {
-    val resourceContext = androidx.compose.ui.platform.LocalContext.current
     val contentRotation = if (posture == MultimediaPosture.PORTRAIT_HELD) -90f else 0f
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(horizontalGap * 3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val mediaRows = if (posture == MultimediaPosture.LANDSCAPE) {
-            landscapeMediaRows
-        } else {
-            portraitHeldMediaRows
-        }
+        // 按当前预设显示全部已绑定动作；未绑定动作隐藏；强制显示全部时才显示兜底。
+        val actionRows = MediaDefaults.panelRows(profile, forceShowAll)
         Column(verticalArrangement = Arrangement.spacedBy(verticalGap)) {
-            mediaRows.forEach { row ->
+            actionRows.forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(horizontalGap)) {
                     row.forEach { action ->
-                        MultimediaActionButton(
+                        MultimediaMediaActionButton(
                             action = action,
-                            btManager = btManager,
+                            profile = profile,
+                            forceShowAll = forceShowAll,
+                            mediaController = mediaController,
                             width = buttonWidth,
                             height = buttonHeight,
                             contentRotation = contentRotation,
                             triggerVibration = triggerVibration,
+                            editMode = editMode,
+                            onLongPress = { onRepair(action) },
                         )
+                    }
+                    repeat(3 - row.size) {
+                        Spacer(Modifier.width(buttonWidth).height(buttonHeight))
                     }
                 }
             }
@@ -423,35 +973,39 @@ private fun MultimediaButtonDeck(
                 horizontalArrangement = Arrangement.Center,
             ) {
                 MultimediaActionButton(
-                    RemoteAction.Key(resourceContext.getString(R.string.ui_up), Icons.Default.KeyboardArrowUp, KeyboardLayouts.KEY_UP),
+                    RemoteAction.Key("上方向键", Icons.Default.KeyboardArrowUp, KeyboardLayouts.KEY_UP),
                     btManager,
                     buttonWidth,
                     buttonHeight,
                     triggerVibration = triggerVibration,
+                    editMode = editMode,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(horizontalGap)) {
                 MultimediaActionButton(
-                    RemoteAction.Key(resourceContext.getString(R.string.ui_left), Icons.AutoMirrored.Filled.KeyboardArrowLeft, KeyboardLayouts.KEY_LEFT),
+                    RemoteAction.Key("左方向键", Icons.AutoMirrored.Filled.KeyboardArrowLeft, KeyboardLayouts.KEY_LEFT),
                     btManager,
                     buttonWidth,
                     buttonHeight,
                     triggerVibration = triggerVibration,
+                    editMode = editMode,
                 )
                 MultimediaActionButton(
-                    RemoteAction.Key("OK", null, KeyboardLayouts.KEY_ENTER),
+                    RemoteAction.Key("回车", null, KeyboardLayouts.KEY_ENTER),
                     btManager,
                     buttonWidth,
                     buttonHeight,
                     contentRotation,
                     triggerVibration,
+                    editMode,
                 )
                 MultimediaActionButton(
-                    RemoteAction.Key(resourceContext.getString(R.string.ui_right), Icons.AutoMirrored.Filled.KeyboardArrowRight, KeyboardLayouts.KEY_RIGHT),
+                    RemoteAction.Key("右方向键", Icons.AutoMirrored.Filled.KeyboardArrowRight, KeyboardLayouts.KEY_RIGHT),
                     btManager,
                     buttonWidth,
                     buttonHeight,
                     triggerVibration = triggerVibration,
+                    editMode = editMode,
                 )
             }
             Row(
@@ -459,37 +1013,41 @@ private fun MultimediaButtonDeck(
                 horizontalArrangement = Arrangement.Center,
             ) {
                 MultimediaActionButton(
-                    RemoteAction.Key(resourceContext.getString(R.string.ui_down), Icons.Default.KeyboardArrowDown, KeyboardLayouts.KEY_DOWN),
+                    RemoteAction.Key("下方向键", Icons.Default.KeyboardArrowDown, KeyboardLayouts.KEY_DOWN),
                     btManager,
                     buttonWidth,
                     buttonHeight,
                     triggerVibration = triggerVibration,
+                    editMode = editMode,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(horizontalGap)) {
                 MultimediaActionButton(
-                    RemoteAction.Key(resourceContext.getString(R.string.ui_back), null, KeyboardLayouts.KEY_BACKSPACE),
+                    RemoteAction.Key("退格", null, KeyboardLayouts.KEY_BACKSPACE),
                     btManager,
                     buttonWidth,
                     buttonHeight,
                     contentRotation,
                     triggerVibration,
+                    editMode,
                 )
                 MultimediaActionButton(
-                    RemoteAction.Key("Space", null, KeyboardLayouts.KEY_SPACE),
+                    RemoteAction.Key("空格", null, KeyboardLayouts.KEY_SPACE),
                     btManager,
                     buttonWidth,
                     buttonHeight,
                     contentRotation,
                     triggerVibration,
+                    editMode,
                 )
                 MultimediaActionButton(
-                    RemoteAction.Key("Esc", null, KeyboardLayouts.KEY_ESC),
+                    RemoteAction.Key("退出", null, KeyboardLayouts.KEY_ESC),
                     btManager,
                     buttonWidth,
                     buttonHeight,
                     contentRotation,
                     triggerVibration,
+                    editMode,
                 )
             }
         }
@@ -561,8 +1119,9 @@ private fun MultimediaTouchpad(
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(
             modifier = Modifier.weight(1f).fillMaxHeight()
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(RemoteTouchpadColor)
+                .border(1.dp, MediaBorderColor, RoundedCornerShape(10.dp))
                 .testTag("multimedia_touchpad"),
         ) {
             TouchGestureLayer(
@@ -574,6 +1133,31 @@ private fun MultimediaTouchpad(
                 showNumpadLed = false,
                 mouseSoundPlayer = mouseSoundPlayer,
             )
+            // 触控提示不拦截触摸，只说明操作方式，避免看起来是一大块空白。
+            Column(
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Icon(
+                    Icons.Default.Gesture,
+                    null,
+                    tint = RemoteMutedColor.copy(alpha = 0.5f),
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    "触控板",
+                    color = RemoteMutedColor.copy(alpha = 0.72f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    "滑动移动指针 · 轻点单击",
+                    color = RemoteMutedColor.copy(alpha = 0.55f),
+                    fontSize = 9.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         MouseWheelStrip(
             btManager = btManager,
@@ -590,16 +1174,15 @@ private fun SlideNavigationColumn(
     gap: Dp,
     triggerVibration: (Long) -> Unit,
 ) {
-    val resourceContext = androidx.compose.ui.platform.LocalContext.current
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(gap)) {
         MultimediaActionButton(
-            RemoteAction.Key(resourceContext.getString(R.string.ui_previous_slide), Icons.Default.KeyboardArrowUp, KeyboardLayouts.KEY_PAGEUP),
+            RemoteAction.Key("上一页键", Icons.Default.KeyboardArrowUp, KeyboardLayouts.KEY_PAGEUP),
             btManager,
             Modifier.weight(1f).fillMaxWidth(),
             triggerVibration = triggerVibration,
         )
         MultimediaActionButton(
-            RemoteAction.Key(resourceContext.getString(R.string.ui_next_slide), Icons.Default.KeyboardArrowDown, KeyboardLayouts.KEY_PAGEDOWN),
+            RemoteAction.Key("下一页键", Icons.Default.KeyboardArrowDown, KeyboardLayouts.KEY_PAGEDOWN),
             btManager,
             Modifier.weight(1f).fillMaxWidth(),
             triggerVibration = triggerVibration,
@@ -614,16 +1197,15 @@ private fun SlideNavigationRow(
     gap: Dp,
     triggerVibration: (Long) -> Unit,
 ) {
-    val resourceContext = androidx.compose.ui.platform.LocalContext.current
     Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(gap)) {
         MultimediaActionButton(
-            RemoteAction.Key(resourceContext.getString(R.string.ui_previous_slide), Icons.AutoMirrored.Filled.KeyboardArrowLeft, KeyboardLayouts.KEY_PAGEUP),
+            RemoteAction.Key("上一页键", Icons.AutoMirrored.Filled.KeyboardArrowLeft, KeyboardLayouts.KEY_PAGEUP),
             btManager,
             Modifier.weight(1f).fillMaxHeight(),
             triggerVibration = triggerVibration,
         )
         MultimediaActionButton(
-            RemoteAction.Key(resourceContext.getString(R.string.ui_next_slide), Icons.AutoMirrored.Filled.KeyboardArrowRight, KeyboardLayouts.KEY_PAGEDOWN),
+            RemoteAction.Key("下一页键", Icons.AutoMirrored.Filled.KeyboardArrowRight, KeyboardLayouts.KEY_PAGEDOWN),
             btManager,
             Modifier.weight(1f).fillMaxHeight(),
             triggerVibration = triggerVibration,
@@ -685,7 +1267,7 @@ private fun MouseHoldButton(
         showLabel = false,
         cornerRadius = 8.dp,
         showBorder = false,
-        containerColor = RemoteButtonColor,
+        containerColor = RemoteFixedButtonColor,
         contentColor = RemoteContentColor,
         onPressFeedback = { triggerVibration(15) },
         onPressedChange = { pressed ->
@@ -696,22 +1278,135 @@ private fun MouseHoldButton(
 }
 
 @Composable
+private fun MultimediaMediaActionButton(
+    action: MediaAction,
+    profile: MediaProfile,
+    forceShowAll: Boolean,
+    mediaController: MediaActionController,
+    width: Dp,
+    height: Dp,
+    contentRotation: Float = 0f,
+    triggerVibration: (Long) -> Unit,
+    editMode: Boolean = false,
+    onLongPress: () -> Unit,
+) {
+    val binding = remember(profile, action, forceShowAll) {
+        MediaDefaults.effectiveBinding(action, profile, forceShowAll)
+    }
+    val savedBinding = profile.binding(action)
+    val enabled = binding != null
+    val icon = mediaActionIcon(action)
+    // 正常模式只显示大图标 + 中文功能名；键名只在编辑/修复/提示模式显示。
+    val label = MediaDefaults.buttonLabel(action, profile)
+    val badgeName = when {
+        savedBinding.isBound -> MediaDefaults.bindingDisplayName(action, savedBinding)
+        binding != null -> MediaDefaults.bindingDisplayName(action, binding)
+        else -> "未绑定"
+    }
+    Box(Modifier.width(width).height(height)) {
+        RemoteHoldButton(
+            label = label,
+            icon = icon,
+            iconTint = mediaActionIconTint(action),
+            iconSize = 16.dp,
+            labelFontSize = 9.sp,
+            labelMaxLines = 2,
+            modifier = Modifier.fillMaxSize(),
+            fillHeight = true,
+            showLabel = true,
+            compactLabel = true,
+            contentRotation = contentRotation,
+            cornerRadius = 8.dp,
+            showBorder = false,
+            containerColor = mediaButtonColor(action),
+            contentColor = RemoteContentColor,
+            enabled = enabled,
+            onPressFeedback = { if (enabled) triggerVibration(15) },
+            onLongPress = if (enabled) onLongPress else null,
+            onPressedChange = { pressed ->
+                if (editMode) {
+                    if (pressed) onLongPress()
+                } else if (pressed) {
+                    mediaController.onActionDown(action, source = "按钮")
+                } else {
+                    mediaController.onActionUp(action)
+                }
+            },
+        )
+        if (editMode) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = Color(0xFF11151B).copy(alpha = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 2.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = "$badgeName · 改",
+                    color = Color(0xFFFFE082),
+                    fontSize = 6.sp,
+                    lineHeight = 7.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .graphicsLayer { rotationZ = contentRotation }
+                        .padding(horizontal = 3.dp, vertical = 1.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun mediaActionIcon(action: MediaAction): ImageVector? = when (action) {
+    MediaAction.PLAY_PAUSE -> Icons.Default.PlayArrow
+    MediaAction.NEXT -> Icons.Default.SkipNext
+    MediaAction.PREV -> Icons.Default.SkipPrevious
+    MediaAction.REWIND -> Icons.Default.FastRewind
+    MediaAction.FAST_FORWARD -> Icons.Default.FastForward
+    MediaAction.VIDEO_FULLSCREEN -> Icons.Default.Fullscreen
+    MediaAction.SOURCE_SWITCH -> Icons.Default.SwapHoriz
+    MediaAction.SPEED -> Icons.Default.Speed
+    MediaAction.VOL_UP -> Icons.AutoMirrored.Filled.VolumeUp
+    MediaAction.VOL_DOWN -> Icons.AutoMirrored.Filled.VolumeDown
+    MediaAction.MUTE -> Icons.AutoMirrored.Filled.VolumeOff
+    MediaAction.BRIGHTNESS_UP -> Icons.Default.BrightnessHigh
+    MediaAction.BRIGHTNESS_DOWN -> Icons.Default.BrightnessLow
+}
+
+@Composable
 private fun MultimediaActionButton(
-    action: RemoteAction,
+    action: RemoteAction.Key,
     btManager: BluetoothKeyboardManager,
     width: Dp,
     height: Dp,
     contentRotation: Float = 0f,
     triggerVibration: (Long) -> Unit,
+    editMode: Boolean = false,
 ) {
     Box(Modifier.width(width).height(height)) {
         MultimediaActionButton(action, btManager, Modifier.fillMaxSize(), contentRotation, triggerVibration)
+        if (editMode) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = Color(0xFF11151B).copy(alpha = 0.92f),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(1.dp),
+            ) {
+                Text(
+                    text = "固定",
+                    color = Color(0xFFB7C0CE),
+                    fontSize = 6.sp,
+                    lineHeight = 7.sp,
+                    modifier = Modifier.graphicsLayer { rotationZ = contentRotation }.padding(horizontal = 3.dp),
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun MultimediaActionButton(
-    action: RemoteAction,
+    action: RemoteAction.Key,
     btManager: BluetoothKeyboardManager,
     modifier: Modifier,
     contentRotation: Float = 0f,
@@ -720,35 +1415,26 @@ private fun MultimediaActionButton(
     RemoteHoldButton(
         label = action.label,
         icon = action.icon,
+        iconTint = Color(0xFFD5DFEC),
+        iconSize = 16.dp,
+        labelFontSize = 10.sp,
+        labelMaxLines = 1,
         modifier = modifier,
         fillHeight = true,
         showLabel = action.icon == null,
         contentRotation = contentRotation,
         cornerRadius = 8.dp,
         showBorder = false,
-        containerColor = RemoteButtonColor,
+        containerColor = RemoteFixedButtonColor,
         contentColor = RemoteContentColor,
         onPressFeedback = { triggerVibration(15) },
-        onPressedChange = { pressed ->
-            when (action) {
-                is RemoteAction.Consumer -> {
-                    btManager.sendConsumerControl(if (pressed) action.control else null)
-                }
-                is RemoteAction.Key -> btManager.sendKey(action.keyCode, pressed)
-            }
-        },
+        onPressedChange = { pressed -> btManager.sendKey(action.keyCode, pressed) },
     )
 }
 
 private sealed interface RemoteAction {
     val label: String
     val icon: ImageVector?
-
-    data class Consumer(
-        override val label: String,
-        override val icon: ImageVector,
-        val control: ConsumerControl,
-    ) : RemoteAction
 
     data class Key(
         override val label: String,
@@ -757,34 +1443,612 @@ private sealed interface RemoteAction {
     ) : RemoteAction
 }
 
-private val muteAction = RemoteAction.Consumer("Mute", Icons.AutoMirrored.Filled.VolumeOff, ConsumerControl.MUTE)
-private val volumeUpAction = RemoteAction.Consumer("Volume up", Icons.AutoMirrored.Filled.VolumeUp, ConsumerControl.VOLUME_UP)
-private val volumeDownAction = RemoteAction.Consumer("Volume down", Icons.AutoMirrored.Filled.VolumeDown, ConsumerControl.VOLUME_DOWN)
-private val previousAction = RemoteAction.Consumer("Previous track", Icons.Default.SkipPrevious, ConsumerControl.PREVIOUS_TRACK)
-private val playAction = RemoteAction.Consumer("Play or pause", Icons.Default.PlayArrow, ConsumerControl.PLAY_PAUSE)
-private val nextAction = RemoteAction.Consumer("Next track", Icons.Default.SkipNext, ConsumerControl.NEXT_TRACK)
-private val escapeAction = RemoteAction.Key("Esc", null, KeyboardLayouts.KEY_ESC)
-private val homeAction = RemoteAction.Key("Home", null, KeyboardLayouts.KEY_HOME)
-private val endAction = RemoteAction.Key("End", null, KeyboardLayouts.KEY_END)
-private val pageUpAction = RemoteAction.Key("PgUp", null, KeyboardLayouts.KEY_PAGEUP)
-private val pageDownAction = RemoteAction.Key("PgDn", null, KeyboardLayouts.KEY_PAGEDOWN)
-private val tabAction = RemoteAction.Key("Tab", null, KeyboardLayouts.KEY_TAB)
+@Composable
+private fun MultimediaPortraitTopBar(
+    btManager: BluetoothKeyboardManager,
+    onClose: () -> Unit,
+    isConnected: Boolean,
+    profileName: String,
+    onProfileClick: () -> Unit,
+    onInterfaceFullscreenToggle: () -> Unit,
+    editMode: Boolean,
+    onEditToggle: () -> Unit,
+    onTipClick: () -> Unit,
+    tipExpanded: Boolean,
+) {
+    val connectedDevice by btManager.connectedDevice.collectAsState()
+    val hostLabel = try {
+        (connectedDevice ?: btManager.getReconnectTarget())?.name
+            ?: if (isConnected) "主机" else "未连接主机"
+    } catch (_: SecurityException) {
+        if (isConnected) "主机" else "未连接主机"
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MediaPanelColor)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ToolbarPill(
+                onClick = onClose,
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier.semantics { contentDescription = "关闭多媒体" },
+            ) {
+                Icon(Icons.Default.Close, null, tint = RemoteContentColor, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("关闭", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (isConnected) Color(0xFF7BD69A) else Color(0xFFE6B26A)),
+            )
+            Text(
+                hostLabel,
+                color = RemoteContentColor,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            ToolbarPill(
+                onClick = onTipClick,
+                containerColor = if (tipExpanded) MediaSelectedColor else RemoteToolButtonColor,
+                modifier = Modifier.testTag("media_tip_btn"),
+            ) {
+                Icon(Icons.Default.Info, null, tint = if (tipExpanded) Color(0xFFBBD4F7) else RemoteContentColor, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("提示", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
+            ToolbarPill(
+                onClick = onInterfaceFullscreenToggle,
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_interface_fullscreen_btn")
+                    .semantics { contentDescription = "界面全屏" },
+            ) {
+                Icon(Icons.Default.Fullscreen, null, tint = RemoteContentColor, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("全屏", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ToolbarPill(
+                onClick = onProfileClick,
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier.weight(1f).testTag("media_profile_btn"),
+            ) {
+                Icon(Icons.Default.Tune, "当前软件/场景选择", tint = Color(0xFFBBD4F7), modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "当前场景：$profileName",
+                    color = RemoteContentColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Surface(
+                onClick = onEditToggle,
+                shape = RoundedCornerShape(8.dp),
+                color = if (editMode) MediaSelectedColor else RemoteToolButtonColor,
+                border = BorderStroke(1.dp, if (editMode) MediaSelectedBorder else MediaBorderColor),
+                modifier = Modifier.height(28.dp).testTag("media_edit_toggle_btn"),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Edit, "编辑按键", tint = if (editMode) Color(0xFFBBD4F7) else RemoteContentColor, modifier = Modifier.size(12.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        if (editMode) "完成编辑" else "编辑按键",
+                        color = RemoteContentColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
 
-private val landscapeMediaRows = listOf(
-    listOf(muteAction, volumeUpAction, volumeDownAction),
-    listOf(previousAction, playAction, nextAction),
-    listOf(escapeAction, homeAction, endAction),
-    listOf(pageUpAction, pageDownAction, tabAction),
-)
+private fun portraitGridActions(
+    profile: MediaProfile,
+    forceShowAll: Boolean,
+): List<MediaAction> {
+    val order = listOf(
+        MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
+        MediaAction.REWIND, MediaAction.FAST_FORWARD,
+        MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
+        MediaAction.SOURCE_SWITCH, MediaAction.SPEED,
+        MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
+        MediaAction.VIDEO_FULLSCREEN,
+    )
+    return order.filter { forceShowAll || profile.binding(it).isBound }
+}
 
-// Content is rotated -90 degrees when held upright, so later rows appear further to the
-// user's left. Next sits above Play and Previous below it so they read Previous, Play, Next.
-private val portraitHeldMediaRows = listOf(
-    listOf(muteAction, volumeUpAction, volumeDownAction),
-    listOf(nextAction, escapeAction, tabAction),
-    listOf(playAction, pageDownAction, endAction),
-    listOf(previousAction, pageUpAction, homeAction),
-)
+@Composable
+private fun MultimediaPortraitControls(
+    btManager: BluetoothKeyboardManager,
+    sensitivity: Float,
+    scrollSensitivity: Float,
+    triggerVibration: (Long) -> Unit,
+    mouseSoundPlayer: MouseSoundPlayer?,
+    profile: MediaProfile,
+    forceShowAll: Boolean,
+    mediaController: MediaActionController,
+    gestureConfig: MediaGestureConfig,
+    editMode: Boolean,
+    bottomMode: Int,
+    onBottomModeChange: (Int) -> Unit,
+    gestureEnabled: Boolean,
+    onToggleGesture: () -> Unit,
+    onRepair: (MediaAction) -> Unit,
+    modifier: Modifier,
+) {
+    val bottomModes = listOf("触控板/滚轮", "方向盘/确认", "盲操手势区")
+    val actions = remember(profile, forceShowAll) {
+        portraitGridActions(profile, forceShowAll)
+    }
+    Column(
+        modifier = modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // 上部：中文大图标功能网格（一次显示当前预设的全部已绑定动作）。
+        Surface(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            shape = RoundedCornerShape(14.dp),
+            color = MediaPanelColor,
+            border = BorderStroke(1.dp, MediaBorderColor),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "媒体控制",
+                    color = RemoteMutedColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+                if (actions.isEmpty()) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Text(
+                            "当前预设没有已绑定动作；点顶部“编辑按键”添加或修改。",
+                            color = RemoteMutedColor,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        actions.chunked(3).forEach { rowActions ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowActions.forEach { action ->
+                                    MultimediaGridActionButton(
+                                        action = action,
+                                        profile = profile,
+                                        forceShowAll = forceShowAll,
+                                        mediaController = mediaController,
+                                        editMode = editMode,
+                                        triggerVibration = triggerVibration,
+                                        onRepair = { onRepair(action) },
+                                        modifier = Modifier.weight(1f).height(78.dp),
+                                    )
+                                }
+                                repeat(3 - rowActions.size) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 中部：直白的控制区模式切换。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            bottomModes.forEachIndexed { index, label ->
+                val selected = bottomMode == index
+                Surface(
+                    onClick = { onBottomModeChange(index) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) MediaSelectedColor else RemoteToolButtonColor,
+                    border = BorderStroke(1.dp, if (selected) MediaSelectedBorder else MediaBorderColor),
+                    modifier = Modifier.weight(1f).height(34.dp).testTag("media_bottom_mode_$index"),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            label,
+                            color = if (selected) Color(0xFFF2F7FF) else RemoteMutedColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        // 下部：独立面板色的控制区，与上方图标网格明显区分。
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(196.dp),
+            shape = RoundedCornerShape(14.dp),
+            color = MediaControlPanelColor,
+            border = BorderStroke(1.dp, MediaBorderColor),
+        ) {
+            Box(Modifier.fillMaxSize().padding(8.dp)) {
+                when (bottomMode) {
+                    0 -> Column(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "触控板 / 滚轮",
+                            color = RemoteMutedColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        MultimediaTouchpad(
+                            btManager = btManager,
+                            sensitivity = sensitivity,
+                            scrollSensitivity = scrollSensitivity,
+                            triggerVibration = triggerVibration,
+                            mouseSoundPlayer = mouseSoundPlayer,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
+                    1 -> PortraitDpad(
+                        btManager = btManager,
+                        triggerVibration = triggerVibration,
+                        editMode = editMode,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    else -> PortraitGesturePanel(
+                        profile = profile,
+                        gestureEnabled = gestureEnabled,
+                        onToggleGesture = onToggleGesture,
+                        config = gestureConfig,
+                        controller = mediaController,
+                        triggerVibration = triggerVibration,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultimediaGridActionButton(
+    action: MediaAction,
+    profile: MediaProfile,
+    forceShowAll: Boolean,
+    mediaController: MediaActionController,
+    editMode: Boolean,
+    triggerVibration: (Long) -> Unit,
+    onRepair: () -> Unit,
+    modifier: Modifier,
+) {
+    val binding = remember(profile, action, forceShowAll) {
+        MediaDefaults.effectiveBinding(action, profile, forceShowAll)
+    }
+    val savedBinding = profile.binding(action)
+    val enabled = binding != null
+    val label = MediaDefaults.buttonLabel(action, profile)
+    val badgeName = when {
+        savedBinding.isBound -> MediaDefaults.bindingDisplayName(action, savedBinding)
+        binding != null -> MediaDefaults.bindingDisplayName(action, binding)
+        else -> "未绑定"
+    }
+    Box(modifier) {
+        RemoteHoldButton(
+            label = label,
+            icon = mediaActionIcon(action),
+            iconTint = mediaActionIconTint(action),
+            iconSize = 24.dp,
+            labelFontSize = 12.sp,
+            labelMaxLines = 2,
+            modifier = Modifier.fillMaxSize(),
+            fillHeight = true,
+            showLabel = true,
+            cornerRadius = 10.dp,
+            showBorder = false,
+            containerColor = mediaButtonColor(action),
+            contentColor = RemoteContentColor,
+            enabled = enabled,
+            onPressFeedback = { if (enabled) triggerVibration(15) },
+            onLongPress = if (enabled) onRepair else null,
+            onPressedChange = { pressed ->
+                if (editMode) {
+                    if (pressed) onRepair()
+                } else if (pressed) {
+                    mediaController.onActionDown(action, source = "按钮")
+                } else {
+                    mediaController.onActionUp(action)
+                }
+            },
+        )
+        if (editMode) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = Color(0xFF11151B).copy(alpha = 0.94f),
+                modifier = Modifier.align(Alignment.TopEnd).padding(3.dp),
+            ) {
+                Text(
+                    "$badgeName · 改",
+                    color = Color(0xFFFFE082),
+                    fontSize = 8.sp,
+                    lineHeight = 10.sp,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortraitFixedKeyButton(
+    label: String,
+    icon: ImageVector?,
+    keyCode: Int,
+    btManager: BluetoothKeyboardManager,
+    triggerVibration: (Long) -> Unit,
+    modifier: Modifier,
+    showLabel: Boolean = true,
+    editMode: Boolean = false,
+) {
+    Box(modifier) {
+        RemoteHoldButton(
+            label = label,
+            icon = icon,
+            iconTint = Color(0xFFD5DFEC),
+            iconSize = 18.dp,
+            labelFontSize = 10.sp,
+            labelMaxLines = 1,
+            modifier = Modifier.fillMaxSize(),
+            fillHeight = true,
+            showLabel = showLabel,
+            cornerRadius = 8.dp,
+            showBorder = false,
+            containerColor = RemoteFixedButtonColor,
+            contentColor = RemoteContentColor,
+            onPressFeedback = { triggerVibration(15) },
+            onPressedChange = { pressed -> btManager.sendKey(keyCode, pressed) },
+        )
+        if (editMode) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = Color(0xFF11151B).copy(alpha = 0.9f),
+                modifier = Modifier.align(Alignment.TopEnd).padding(2.dp),
+            ) {
+                Text(
+                    "固定",
+                    color = Color(0xFFB7C3D3),
+                    fontSize = 6.sp,
+                    lineHeight = 7.sp,
+                    modifier = Modifier.padding(horizontal = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortraitDpad(
+    btManager: BluetoothKeyboardManager,
+    triggerVibration: (Long) -> Unit,
+    editMode: Boolean,
+    modifier: Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            "固定按键（不随预设变化，不可改；编辑模式会标注“固定”）",
+            color = RemoteMutedColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1.4f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    Spacer(Modifier.weight(1f))
+                    PortraitFixedKeyButton(
+                        "上方向键", Icons.Default.KeyboardArrowUp, KeyboardLayouts.KEY_UP,
+                        btManager, triggerVibration, Modifier.weight(1f).fillMaxHeight(),
+                        showLabel = false, editMode = editMode,
+                    )
+                    Spacer(Modifier.weight(1f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PortraitFixedKeyButton(
+                        "左方向键", Icons.AutoMirrored.Filled.KeyboardArrowLeft, KeyboardLayouts.KEY_LEFT,
+                        btManager, triggerVibration, Modifier.weight(1f).fillMaxHeight(),
+                        showLabel = false, editMode = editMode,
+                    )
+                    PortraitFixedKeyButton(
+                        "回车", null, KeyboardLayouts.KEY_ENTER,
+                        btManager, triggerVibration, Modifier.weight(1f).fillMaxHeight(),
+                        editMode = editMode,
+                    )
+                    PortraitFixedKeyButton(
+                        "右方向键", Icons.AutoMirrored.Filled.KeyboardArrowRight, KeyboardLayouts.KEY_RIGHT,
+                        btManager, triggerVibration, Modifier.weight(1f).fillMaxHeight(),
+                        showLabel = false, editMode = editMode,
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    Spacer(Modifier.weight(1f))
+                    PortraitFixedKeyButton(
+                        "下方向键", Icons.Default.KeyboardArrowDown, KeyboardLayouts.KEY_DOWN,
+                        btManager, triggerVibration, Modifier.weight(1f).fillMaxHeight(),
+                        showLabel = false, editMode = editMode,
+                    )
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PortraitFixedKeyButton(
+                    "空格", null, KeyboardLayouts.KEY_SPACE,
+                    btManager, triggerVibration, Modifier.weight(1f).fillMaxWidth(),
+                    editMode = editMode,
+                )
+                PortraitFixedKeyButton(
+                    "退格", null, KeyboardLayouts.KEY_BACKSPACE,
+                    btManager, triggerVibration, Modifier.weight(1f).fillMaxWidth(),
+                    editMode = editMode,
+                )
+                PortraitFixedKeyButton(
+                    "退出", null, KeyboardLayouts.KEY_ESC,
+                    btManager, triggerVibration, Modifier.weight(1f).fillMaxWidth(),
+                    editMode = editMode,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortraitGesturePanel(
+    profile: MediaProfile,
+    gestureEnabled: Boolean,
+    onToggleGesture: () -> Unit,
+    config: MediaGestureConfig,
+    controller: MediaActionController,
+    triggerVibration: (Long) -> Unit,
+    modifier: Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "盲操手势区",
+                color = RemoteContentColor,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (gestureEnabled) MediaSwitchOnColor else Color(0xFF4A3A22),
+            ) {
+                Text(
+                    if (gestureEnabled) "手势已开启" else "手势未开启",
+                    color = if (gestureEnabled) Color(0xFFD8F2E2) else Color(0xFFFFE0B2),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF131B25))
+                .border(1.dp, if (gestureEnabled) MediaSelectedBorder else MediaBorderColor, RoundedCornerShape(10.dp))
+                .testTag("media_gesture_pad_area"),
+        ) {
+            MediaGesturePad(
+                enabled = gestureEnabled,
+                config = config,
+                controller = controller,
+                triggerVibration = triggerVibration,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        if (gestureEnabled) "在此框内单击或滑动" else "手势未开启：不会监听触摸，也不会拦截任何操作。",
+                        color = if (gestureEnabled) Color(0xFFD5E6FA) else Color(0xFFFFD9A3),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        mediaGestureLegend(profile),
+                        color = RemoteMutedColor,
+                        fontSize = 9.sp,
+                        lineHeight = 13.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                "按钮不受手势影响；手势只在空白区和此框内生效。",
+                color = RemoteMutedColor,
+                fontSize = 9.sp,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                onClick = onToggleGesture,
+                shape = RoundedCornerShape(8.dp),
+                color = if (gestureEnabled) MediaSelectedColor else MediaSwitchOnColor,
+                modifier = Modifier.height(28.dp).testTag("media_gesture_panel_toggle"),
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        if (gestureEnabled) "关闭手势" else "开启手势",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun MultimediaUprightBar(
@@ -799,10 +2063,14 @@ private fun MultimediaUprightBar(
     onScrollSensitivityChange: () -> Unit,
     isVibrationEnabled: Boolean,
     onToggleVibration: () -> Unit,
+    profileName: String,
+    gestureEnabled: Boolean,
+    onProfileClick: () -> Unit,
+    onToggleGesture: () -> Unit,
+    onInterfaceFullscreenToggle: () -> Unit,
 ) {
     val resourceContext = androidx.compose.ui.platform.LocalContext.current
-    val context = LocalContext.current
-    val hostStatusDescription = if (isConnected) resourceContext.getString(R.string.ui_host_connected) else resourceContext.getString(R.string.ui_host_offline)
+    val hostStatusDescription = if (isConnected) "主机已连接" else "未连接主机"
     Column(
         modifier = Modifier
             .width(42.dp)
@@ -812,14 +2080,31 @@ private fun MultimediaUprightBar(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        UprightToolbarButton("Close Multimedia", onClose) {
+        UprightToolbarButton("关闭多媒体", onClose) {
             Icon(Icons.Default.Close, null, tint = Color.White, modifier = Modifier.size(13.dp))
         }
-        UprightToolbarButton("Next input mode", onModeSelect) {
+        UprightToolbarButton("下一个输入模式", onModeSelect) {
             Icon(Icons.Default.MoreVert, null, tint = Color.White, modifier = Modifier.size(13.dp))
         }
-        UprightToolbarButton("Multimedia mode", onModeDisplayClick) {
-            Icon(Icons.Default.Mouse, null, tint = Color.White, modifier = Modifier.size(13.dp))
+        UprightToolbarButton("多媒体", onModeDisplayClick) {
+            Icon(Icons.Default.SmartDisplay, null, tint = Color.White, modifier = Modifier.size(13.dp))
+        }
+        UprightToolbarButton("当前软件：$profileName", onProfileClick) {
+            Icon(Icons.Default.Tune, null, tint = Color.White, modifier = Modifier.size(13.dp))
+        }
+        UprightToolbarButton(
+            if (gestureEnabled) "关闭媒体手势" else "开启媒体手势",
+            onToggleGesture,
+        ) {
+            Icon(
+                Icons.Default.Gesture,
+                null,
+                tint = if (gestureEnabled) Color(0xFF39FF14) else Color.White,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+        UprightToolbarButton("界面全屏", onInterfaceFullscreenToggle) {
+            Icon(Icons.Default.Fullscreen, null, tint = Color.White, modifier = Modifier.size(13.dp))
         }
         Box(
             Modifier
@@ -832,26 +2117,26 @@ private fun MultimediaUprightBar(
         )
         ReconnectHostButton(btManager, iconOnly = true)
         Spacer(Modifier.weight(1f))
-        UprightToolbarButton(resourceContext.getString(R.string.ui_pointer_sensitivity_sx, sensitivity.toString()), onSensitivityChange) {
+        UprightToolbarButton("指针灵敏度：$sensitivity 倍", onSensitivityChange) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Default.Speed, null, tint = Color.White, modifier = Modifier.size(10.dp))
-                Text("${sensitivity}x", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                Text("${sensitivity}倍", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold)
             }
         }
-        UprightToolbarButton(resourceContext.getString(R.string.ui_scroll_sensitivity_sx, scrollSensitivity.toString()), onScrollSensitivityChange) {
+        UprightToolbarButton("滚动灵敏度：$scrollSensitivity 倍", onScrollSensitivityChange) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Icons.Default.KeyboardArrowUp, null, tint = Color.White, modifier = Modifier.size(10.dp))
-                Text("${scrollSensitivity}x", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold)
+                Text("${scrollSensitivity}倍", color = Color.White, fontSize = 7.sp, fontWeight = FontWeight.Bold)
             }
         }
         UprightToolbarButton(
-            if (isVibrationEnabled) "Disable vibration" else "Enable vibration",
+            if (isVibrationEnabled) "关闭震动" else "开启震动",
             onToggleVibration,
         ) {
             Icon(
@@ -902,32 +2187,47 @@ private fun MultimediaTopBar(
     onScrollSensitivityChange: () -> Unit,
     isVibrationEnabled: Boolean,
     onToggleVibration: () -> Unit,
+    profileName: String,
+    gestureEnabled: Boolean,
+    onProfileClick: () -> Unit,
+    onToggleGesture: () -> Unit,
+    onInterfaceFullscreenToggle: () -> Unit,
+    editMode: Boolean,
+    onEditToggle: () -> Unit,
+    onTipClick: () -> Unit,
+    tipExpanded: Boolean,
 ) {
     val context = LocalContext.current
     val connectedDevice by btManager.connectedDevice.collectAsState()
     val hostLabel = try {
-        (connectedDevice ?: btManager.getReconnectTarget())?.name ?: "No Host"
+        (connectedDevice ?: btManager.getReconnectTarget())?.name
+            ?: if (isConnected) "主机" else "未连接主机"
     } catch (_: SecurityException) {
-        if (isConnected) "Host" else "No Host"
+        if (isConnected) "主机" else "未连接主机"
     }
-    val hostStatusDescription = if (isConnected) "Host connected" else "Host offline"
+    val hostStatusDescription = if (isConnected) "主机已连接" else "未连接主机"
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .height(42.dp)
-            .background(Color.Black.copy(alpha = 0.45f))
+            .background(MediaPanelColor)
             .padding(horizontal = 8.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
+            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ToolbarPill(onClick = onClose) {
-                Icon(Icons.Default.Close, "Close", tint = Color.White, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Close", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            ToolbarPill(
+                onClick = onClose,
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier.semantics { contentDescription = "关闭多媒体" },
+            ) {
+                Icon(Icons.Default.Close, null, tint = RemoteContentColor, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("关闭", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
             ToolbarPill(
                 onClick = {
@@ -936,70 +2236,148 @@ private fun MultimediaTopBar(
                 onLongClick = {
                     context.startActivity(Intent(context, QuickCycleActivity::class.java))
                 },
-                modifier = Modifier.testTag("media_mode_select_btn"),
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_mode_select_btn")
+                    .semantics { contentDescription = "切换输入" },
             ) {
-                Icon(Icons.Default.MoreVert, "Next input mode", tint = Color.White, modifier = Modifier.size(14.dp))
+                Icon(Icons.Default.MoreVert, null, tint = RemoteContentColor, modifier = Modifier.size(14.dp))
             }
             ToolbarPill(
                 onClick = { modeDisplayTarget(launchMode)?.let(onModeChange) },
-                modifier = Modifier.testTag("media_mode_display_btn"),
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_mode_display_btn")
+                    .semantics { contentDescription = "多媒体" },
             ) {
-                Icon(Icons.Default.Mouse, "Multimedia mode", tint = Color.White, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(modeDisplayLabel(launchMode) ?: "", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Icon(Icons.Default.SmartDisplay, null, tint = Color(0xFFBBD4F7), modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("多媒体", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
             Box(
                 Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(if (isConnected) Color(0xFF39FF14) else Color(0xFFFF9800))
+                    .background(if (isConnected) Color(0xFF7BD69A) else Color(0xFFE6B26A))
                     .semantics {
                         contentDescription = hostStatusDescription
                     },
             )
             Text(
                 hostLabel,
-                color = Color.White,
-                fontSize = 10.sp,
+                color = RemoteContentColor,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 100.dp),
+                modifier = Modifier.widthIn(max = 96.dp),
             )
             ReconnectHostButton(btManager, iconOnly = true)
-            if (!isConnected) {
-                Text("[offline]", color = Color.White.copy(alpha = 0.45f), fontSize = 9.sp)
+            ToolbarPill(
+                onClick = onProfileClick,
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier.testTag("media_profile_btn"),
+            ) {
+                Icon(Icons.Default.Tune, "当前软件/场景选择", tint = Color(0xFFBBD4F7), modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    "软件：$profileName",
+                    color = RemoteContentColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+            // 有中文标签和开/关状态的开关，不再使用无文字图标。
+            ToolbarPill(
+                onClick = onToggleGesture,
+                containerColor = if (gestureEnabled) MediaSelectedColor else RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_gesture_toggle")
+                    .semantics {
+                        contentDescription = if (gestureEnabled) "媒体手势已开启，点按关闭" else "媒体手势已关闭，点按开启"
+                    },
+            ) {
+                Icon(
+                    Icons.Default.Gesture,
+                    null,
+                    tint = if (gestureEnabled) Color(0xFFBBD4F7) else RemoteMutedColor,
+                    modifier = Modifier.size(12.dp),
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    "手势",
+                    color = if (gestureEnabled) Color(0xFFEAF3FF) else RemoteMutedColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
+            ToolbarPill(
+                onClick = onEditToggle,
+                containerColor = if (editMode) MediaSelectedColor else RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_edit_toggle_btn")
+                    .semantics { contentDescription = if (editMode) "完成编辑" else "编辑按键" },
+            ) {
+                Icon(Icons.Default.Edit, null, tint = if (editMode) Color(0xFFBBD4F7) else RemoteContentColor, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    if (editMode) "完成" else "编辑",
+                    color = RemoteContentColor,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            ToolbarPill(
+                onClick = onTipClick,
+                containerColor = if (tipExpanded) MediaSelectedColor else RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_tip_btn")
+                    .semantics { contentDescription = "提示" },
+            ) {
+                Icon(Icons.Default.Info, null, tint = if (tipExpanded) Color(0xFFBBD4F7) else RemoteContentColor, modifier = Modifier.size(13.dp))
+            }
+            ToolbarPill(
+                onClick = onInterfaceFullscreenToggle,
+                containerColor = RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_interface_fullscreen_btn")
+                    .semantics { contentDescription = "界面全屏" },
+            ) {
+                Icon(Icons.Default.Fullscreen, null, tint = RemoteContentColor, modifier = Modifier.size(13.dp))
             }
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ToolbarPill(onClick = onSensitivityChange) {
-                Icon(Icons.Default.Speed, "Sensitivity", tint = Color.White, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("${sensitivity}x", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            ToolbarPill(onClick = onSensitivityChange, containerColor = RemoteToolButtonColor) {
+                Icon(Icons.Default.Speed, "指针灵敏度", tint = RemoteContentColor, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("${sensitivity}倍", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
-            ToolbarPill(onClick = onScrollSensitivityChange) {
-                Icon(Icons.Default.KeyboardArrowUp, "Scroll speed", tint = Color.White, modifier = Modifier.size(12.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("${scrollSensitivity}x", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            ToolbarPill(onClick = onScrollSensitivityChange, containerColor = RemoteToolButtonColor) {
+                Icon(Icons.Default.KeyboardArrowUp, "滚动灵敏度", tint = RemoteContentColor, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("${scrollSensitivity}倍", color = RemoteContentColor, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
-            Surface(
+            ToolbarPill(
                 onClick = onToggleVibration,
-                modifier = Modifier.size(28.dp),
-                shape = RoundedCornerShape(8.dp),
-                color = Color.White.copy(alpha = 0.15f),
+                containerColor = if (isVibrationEnabled) MediaSwitchOnColor else RemoteToolButtonColor,
+                modifier = Modifier
+                    .testTag("media_vibration_toggle")
+                    .semantics {
+                        contentDescription = if (isVibrationEnabled) "震动已开启，点按关闭" else "震动已关闭，点按开启"
+                    },
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Default.Vibration,
-                        if (isVibrationEnabled) "Disable vibration" else "Enable vibration",
-                        tint = if (isVibrationEnabled) Color.White else Color.White.copy(alpha = 0.4f),
-                        modifier = Modifier.size(12.dp),
-                    )
-                }
+                Icon(
+                    Icons.Default.Vibration,
+                    null,
+                    tint = if (isVibrationEnabled) Color(0xFFD8F2E2) else RemoteMutedColor,
+                    modifier = Modifier.size(13.dp),
+                )
             }
         }
     }

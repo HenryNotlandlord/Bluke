@@ -749,4 +749,16 @@
     <string name="phone_input_hint">Tap here to type with the system keyboard</string>
     <string name="phone_pinyin_fallback_hint">For Chinese input, set your phone keyboard to pinyin or English direct mode.</string>
     <string name="phone_clipboard_hid_typed">ASCII text typed over HID.</string>
+    <string name="ui_media_honest_boundaries">Media controls and gestures: honest limits</string>
+    <string name="ui_media_boundary_1">The keyboard protocol has no ACK. Bluke cannot read play state, progress, song titles or real volume values. Play/pause only sends a toggle command; vibration only means the command was sent.</string>
+    <string name="ui_media_boundary_2">The system media volume keys control the system master volume. With several players open, media keys may be routed by the host to another player. Absolute seek is not possible.</string>
+    <string name="ui_media_boundary_3">Bluke cannot detect page focus or whether a website registered a Media Session. The web script preset only matches kkys04.com; another domain needs a changed script. Most sites have no default next/previous shortcut.</string>
+    <string name="ui_media_boundary_4">There is no background key guessing or automatic fallback. Candidate switching only happens when you tap No reaction, try next.</string>
+    <string name="ui_media_boundary_5">Bluke cannot detect the foreground app or website. If iPad treats F9-F12 as system media keys, enable Use F1, F2, etc. keys as standard function keys in iPad Settings &gt; General &gt; Keyboard &gt; Hardware Keyboard, or pick another candidate.</string>
+    <string name="ui_media_boundary_6">Click the video or page first on the host to give it focus; arrow keys and Space can otherwise scroll the page or move the caret. Background and lock-screen gestures are unavailable. A crash or force stop cannot send releases.</string>
+    <string name="ui_media_troubleshooting_title">Media controls troubleshooting</string>
+    <string name="ui_media_troubleshooting_1">Open Settings &gt; Controls &amp; connection &gt; Media controls and gestures (also available from Behavior).</string>
+    <string name="ui_media_troubleshooting_2">If a key does nothing, tap Edit keys at the top of the media panel and tap that button (or long-press it), then tap No reaction, try next to switch the candidate and test it. Tap This works, save when it works.</string>
+    <string name="ui_media_troubleshooting_3">You can also tap Edit in the media settings action list. The send log shows source, preset, action, report ID, key code and modifier bitmap.</string>
+    <string name="ui_media_troubleshooting_4">If a key seems stuck, wait for the watchdog auto release or reconnect. Switching mode, leaving the app, locking the screen or disconnecting releases all keys, modifiers and mouse buttons.</string>
 </resources>

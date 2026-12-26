@@ -409,14 +409,9 @@ class CrossPlatformKeyboardTest {
             setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_0),
             pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_0),
         )
-        assertEquals(
-            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_F),
-            pressedDuring(KeyboardLayouts.KEY_F11),
-        )
-        assertEquals(
-            setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.MOD_LALT, KeyboardLayouts.KEY_I),
-            pressedDuring(KeyboardLayouts.KEY_F12),
-        )
+        // Bare F11/F12 are sent as plain standard function keys, never rewritten.
+        assertEquals(setOf(KeyboardLayouts.KEY_F11), pressedDuring(KeyboardLayouts.KEY_F11))
+        assertEquals(setOf(KeyboardLayouts.KEY_F12), pressedDuring(KeyboardLayouts.KEY_F12))
         assertEquals(
             setOf(KeyboardLayouts.MOD_LWIN, KeyboardLayouts.KEY_UP),
             pressedDuring(KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.KEY_HOME),

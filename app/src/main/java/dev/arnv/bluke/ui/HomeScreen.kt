@@ -209,6 +209,9 @@ fun HomeScreen(
                     enabledModes.first()
                 }
                 devModeRefreshTrigger++
+            } else if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                // Background, lock screen, notification overlay or rotation must not leave held input.
+                btManager.releaseAllInputs()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -265,8 +268,8 @@ fun HomeScreen(
     var descriptorRefreshRequired by rememberSaveable { mutableStateOf(false) }
     fun switchInputMode(newMode: Int) {
         if (newMode != launchMode) {
-            // Switching modes must never leave a mouse button held on the host.
-            btManager.sendMouseReport(0, 0, 0, 0)
+            // Switching modes must never leave keys, modifiers, Consumer or mouse buttons held.
+            btManager.releaseAllInputs()
         }
         launchMode = newMode
         sharedPrefs.edit { putInt("launch_mode", newMode) }
@@ -418,12 +421,23 @@ fun HomeScreen(
     val systemNumLock = homeUiState.numLock
     val systemScrollLock = homeUiState.scrollLock
 
-    LaunchedEffect(isConnected, systemCapsLock, systemNumLock, systemScrollLock, lockSyncMode) {
+    // 本地按键立即切换键盘大小写界面（iPad 等主机不回指示灯报告时也不会卡住）；
+    // 只有主机真的发来指示灯报告时才覆盖同步。
+    LaunchedEffect(isConnected, lockSyncMode) {
         if (isConnected && lockSyncMode == "host") {
             isCapsLockActive = systemCapsLock
             isNumLockActive = systemNumLock
             isScrollLockActive = systemScrollLock
         }
+    }
+    LaunchedEffect(systemCapsLock) {
+        if (isConnected && lockSyncMode == "host") isCapsLockActive = systemCapsLock
+    }
+    LaunchedEffect(systemNumLock) {
+        if (isConnected && lockSyncMode == "host") isNumLockActive = systemNumLock
+    }
+    LaunchedEffect(systemScrollLock) {
+        if (isConnected && lockSyncMode == "host") isScrollLockActive = systemScrollLock
     }
 
     // Track last connected device for reconnection
@@ -447,14 +461,17 @@ fun HomeScreen(
     // Phone Keyboard needs the soft keyboard; screen casting also keeps system bars and follows
     // the device orientation rather than using the immersive landscape keyboard plate.
     val screenCastActive = isKeyboardActive && launchMode == InputMode.SCREEN_CAST.id
+    // 多媒体界面跟随真实设备方向：不强制横屏、不隐藏系统栏，竖屏时由媒体界面自行重排。
+    val mediaPresentationActive = isKeyboardActive && launchMode == InputMode.MEDIA_PRESENTATION.id
     val portraitUtilityActive = isKeyboardActive &&
         (launchMode == InputMode.PHONE_KEYBOARD.id || launchMode == MULTIFUNCTION_MOUSE_MODE_ID)
     val immersiveKeyboard = isKeyboardActive &&
         !portraitUtilityActive &&
-        !screenCastActive
+        !screenCastActive &&
+        !mediaPresentationActive
 
     // Toggle orientation and full-screen layout helper automatically
-    LaunchedEffect(immersiveKeyboard, screenCastActive) {
+    LaunchedEffect(immersiveKeyboard, screenCastActive, mediaPresentationActive) {
         val activity = context as? Activity ?: return@LaunchedEffect
         val window = activity.window ?: return@LaunchedEffect
         if (immersiveKeyboard) {
@@ -485,10 +502,11 @@ fun HomeScreen(
         } else {
             try {
                 @Suppress("SourceLockedOrientationActivity")
-                activity.requestedOrientation = if (screenCastActive) {
-                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                } else {
-                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                activity.requestedOrientation = when {
+                    // 媒体界面和投屏跟随传感器旋转，不锁定横屏或竖屏。
+                    mediaPresentationActive -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                    screenCastActive -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    else -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 }
             } catch (e: Exception) {
                 Log.e("HomeScreen", "Error setting orientation to portrait: ${e.message}")
@@ -628,14 +646,12 @@ fun HomeScreen(
                 soundSynth.playPress(keyCode)
                 sendTranslatedKey(keyCode, true)
 
-                // Only toggle status indicators locally if we are disconnected OR in device-controlled mode.
-                // In Host-Controlled mode, we wait for the Host OS to send an LED Output Report (to ensure true sync).
-                if (!isConnected || lockSyncMode == "device") {
-                    when (keyCode) {
-                        0x39 -> isCapsLockActive = !isCapsLockActive // KEY_CAPSLOCK
-                        0x47 -> isScrollLockActive = !isScrollLockActive // KEY_SCROLL_LOCK
-                        0x53 -> isNumLockActive = !isNumLockActive // KEY_NUM_LOCK
-                    }
+                // Toggle locally on every press so the keyboard UI updates immediately. If the host
+                // later sends an LED output report, the effects above sync to the host value.
+                when (keyCode) {
+                    0x39 -> isCapsLockActive = !isCapsLockActive // KEY_CAPSLOCK
+                    0x47 -> isScrollLockActive = !isScrollLockActive // KEY_SCROLL_LOCK
+                    0x53 -> isNumLockActive = !isNumLockActive // KEY_NUM_LOCK
                 }
             }
         } else {
@@ -946,12 +962,8 @@ fun HomeScreen(
                                                 if (isConnected) {
                                                     btManager.sendKey(0x39, true)
                                                     btManager.sendKey(0x39, false)
-                                                    if (lockSyncMode == "device") {
-                                                        isCapsLockActive = !isCapsLockActive
-                                                    }
-                                                } else {
-                                                    isCapsLockActive = !isCapsLockActive
                                                 }
+                                                isCapsLockActive = !isCapsLockActive
                                             }
                                             .padding(horizontal = 4.dp, vertical = 2.dp)
                                     ) {
@@ -983,12 +995,8 @@ fun HomeScreen(
                                                 if (isConnected) {
                                                     btManager.sendKey(0x53, true)
                                                     btManager.sendKey(0x53, false)
-                                                    if (lockSyncMode == "device") {
-                                                        isNumLockActive = !isNumLockActive
-                                                    }
-                                                } else {
-                                                    isNumLockActive = !isNumLockActive
                                                 }
+                                                isNumLockActive = !isNumLockActive
                                             }
                                             .padding(horizontal = 4.dp, vertical = 2.dp)
                                     ) {
@@ -1020,12 +1028,8 @@ fun HomeScreen(
                                                 if (isConnected) {
                                                     btManager.sendKey(0x47, true)
                                                     btManager.sendKey(0x47, false)
-                                                    if (lockSyncMode == "device") {
-                                                        isScrollLockActive = !isScrollLockActive
-                                                    }
-                                                } else {
-                                                    isScrollLockActive = !isScrollLockActive
                                                 }
+                                                isScrollLockActive = !isScrollLockActive
                                             }
                                             .padding(horizontal = 4.dp, vertical = 2.dp)
                                     ) {

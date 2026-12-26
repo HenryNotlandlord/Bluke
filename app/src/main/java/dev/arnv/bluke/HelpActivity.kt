@@ -143,6 +143,30 @@ class HelpActivity : BlukeActivity() {
                             )
                         )
                         
+                        StepSection(
+                            icon = Icons.Default.Warning,
+                            title = resourceContext.getString(R.string.ui_media_honest_boundaries),
+                            steps = listOf(
+                                resourceContext.getString(R.string.ui_media_boundary_1),
+                                resourceContext.getString(R.string.ui_media_boundary_2),
+                                resourceContext.getString(R.string.ui_media_boundary_3),
+                                resourceContext.getString(R.string.ui_media_boundary_4),
+                                resourceContext.getString(R.string.ui_media_boundary_5),
+                                resourceContext.getString(R.string.ui_media_boundary_6),
+                            ),
+                        )
+
+                        StepSection(
+                            icon = Icons.Default.BluetoothConnected,
+                            title = resourceContext.getString(R.string.ui_media_troubleshooting_title),
+                            steps = listOf(
+                                resourceContext.getString(R.string.ui_media_troubleshooting_1),
+                                resourceContext.getString(R.string.ui_media_troubleshooting_2),
+                                resourceContext.getString(R.string.ui_media_troubleshooting_3),
+                                resourceContext.getString(R.string.ui_media_troubleshooting_4),
+                            ),
+                        )
+
                         Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
