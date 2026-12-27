@@ -251,7 +251,7 @@ internal fun MediaRepairDialog(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        repairHintText(action),
+                        repairHintText(action, profile, candidate),
                         color = RepairMutedColor,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
@@ -262,14 +262,27 @@ internal fun MediaRepairDialog(
     }
 }
 
-private fun repairHintText(action: MediaAction): String {
+private fun repairHintText(action: MediaAction, profile: MediaProfile, candidate: ActionBinding): String {
+    val shortVideo = MediaDefaults.presetCategory(profile) == dev.arnv.bluke.media.ProfileCategory.SHORT_VIDEO
+    val mouseTip = if (candidate.channel == dev.arnv.bluke.media.MediaChannel.MOUSE_CLICK) {
+        "鼠标左键：请先切到触控板/多功能鼠标模式，并把主机的指针放到视频画面中心再点。"
+    } else {
+        ""
+    }
+    if (shortVideo) {
+        return mouseTip +
+            "短视频：上下条优先试下一页/上一页键，其次滚轮、方向键、系统下一曲/上一曲键；" +
+            "播放/暂停优先试系统播放/暂停键，其次空格键、鼠标左键、F9键、K键；" +
+            "没反应就点“没反应，换下一个”，有效后点“这个有效，保存”。" +
+            "若全部按键都无效，该App可能不支持外部键，请切触控板/多功能鼠标模式点击画面暂停或选集。"
+    }
     val brightness = action == MediaAction.BRIGHTNESS_UP || action == MediaAction.BRIGHTNESS_DOWN
     val brightnessTip = if (brightness) {
         "亮度加/亮度减走系统亮度键；如果主机没有反应，说明主机不接受亮度键，可向主机确认或换其他按键。"
     } else {
         ""
     }
-    return brightnessTip +
+    return brightnessTip + mouseTip +
         "若全部按键都无效：先在主机点击视频画面或页面获取焦点；" +
         "iPad 可到“设置→通用→键盘→实体键盘”开启“使用 F1、F2 等键作为标准功能键”；" +
         "也可能是该软件不支持，或网页脚本没有监听这个按键。"

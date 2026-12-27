@@ -401,8 +401,9 @@ class MediaProfileStoreTest {
             .withBinding(MediaAction.SOURCE_SWITCH, MediaDefaults.keyTap(KeyboardLayouts.KEY_F4))
             .withBinding(MediaAction.SPEED, MediaDefaults.keyTap(KeyboardLayouts.KEY_F6))
         val oldShort = defaults[MediaDefaults.SHORT_VIDEO_ID]!!
-            .withBinding(MediaAction.PREV, MediaDefaults.keyTap(KeyboardLayouts.KEY_PAGEUP))
-            .withBinding(MediaAction.NEXT, MediaDefaults.keyTap(KeyboardLayouts.KEY_PAGEDOWN))
+            .withBinding(MediaAction.PREV, MediaDefaults.wheel(MediaDefaults.SHORT_WHEEL_STEPS))
+            .withBinding(MediaAction.NEXT, MediaDefaults.wheel(-MediaDefaults.SHORT_WHEEL_STEPS))
+            .withBinding(MediaAction.PLAY_PAUSE, MediaDefaults.keyTap(KeyboardLayouts.KEY_SPACE))
         val oldSystem = defaults[MediaDefaults.SYSTEM_ID]!!
             .withBinding(MediaAction.VIDEO_FULLSCREEN, MediaDefaults.keyTap(KeyboardLayouts.KEY_F))
         val customShort = defaults[MediaDefaults.SHORT_VIDEO_ID]!!.copy(
@@ -421,15 +422,17 @@ class MediaProfileStoreTest {
             .withAddedProfile(customShort)
         val decoded = MediaProfileJson.decode(MediaProfileJson.encode(old)).getOrThrow()
 
-        // 旧内置通用网页的 F4/F6 默认被去掉；旧内置短视频刷新为整页滚轮；旧内置系统去掉能力外动作。
+        // 旧内置通用网页的 F4/F6 默认被去掉；旧内置短视频刷新为 PageUp/PageDown + 系统播放/暂停键；旧内置系统去掉能力外动作。
         val web = decoded.profileById(MediaDefaults.WEB_ID)!!
         assertFalse(web.binding(MediaAction.SOURCE_SWITCH).isBound)
         assertFalse(web.binding(MediaAction.SPEED).isBound)
         val short = decoded.profileById(MediaDefaults.SHORT_VIDEO_ID)!!
-        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.NEXT).channel)
-        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
-        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.PREV).channel)
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
+        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.NEXT).channel)
+        assertEquals(KeyboardLayouts.KEY_PAGEDOWN, short.binding(MediaAction.NEXT).keyCode)
+        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.PREV).channel)
+        assertEquals(KeyboardLayouts.KEY_PAGEUP, short.binding(MediaAction.PREV).keyCode)
+        assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.PLAY_PAUSE).channel)
+        assertEquals(0xCD, short.binding(MediaAction.PLAY_PAUSE).consumerUsage)
         val system = decoded.profileById(MediaDefaults.SYSTEM_ID)!!
         assertFalse(system.binding(MediaAction.VIDEO_FULLSCREEN).isBound)
         assertEquals(MediaChannel.CONSUMER, system.binding(MediaAction.PLAY_PAUSE).channel)
@@ -441,9 +444,17 @@ class MediaProfileStoreTest {
         val custom = decoded.profileById("custom_short_feed")!!
         assertEquals(KeyboardLayouts.KEY_PAGEDOWN, custom.binding(MediaAction.NEXT).keyCode)
 
-        // 浮点滚轮步数写入并读取后保持不变。
-        val wheelRoundTrip = MediaProfileJson.decode(MediaProfileJson.encode(decoded)).getOrThrow()
-        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, wheelRoundTrip.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.NEXT).wheelSteps)
+        // 自定义副本里的滚轮步数写入并读取后保持不变。
+        val customWheel = customShort.copy(
+            bindings = customShort.bindings +
+                (MediaAction.NEXT to MediaDefaults.wheel(-MediaDefaults.SHORT_WHEEL_STEPS)),
+        )
+        val withCustomWheel = decoded.withProfile(customWheel)
+        val wheelRoundTrip = MediaProfileJson.decode(MediaProfileJson.encode(withCustomWheel)).getOrThrow()
+        assertEquals(
+            -MediaDefaults.SHORT_WHEEL_STEPS,
+            wheelRoundTrip.profileById("custom_short_feed")!!.binding(MediaAction.NEXT).wheelSteps,
+        )
     }
 
     @Test

@@ -132,13 +132,19 @@ class MediaProfileTest {
         assertEquals(KeyboardLayouts.KEY_F6, profile(MediaDefaults.KEKE_SCRIPT_ID).binding(MediaAction.SPEED).keyCode)
 
         val short = profile(MediaDefaults.SHORT_VIDEO_ID)
-        // 短视频默认整条/整屏翻页：一次滚轮报告 6 步（网页信息流可跨过整条吸附，桌面端按一次滚动处理）。
-        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.PREV).channel)
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
-        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.NEXT).channel)
-        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
-        assertEquals("滚轮向下", MediaDefaults.bindingDisplayName(MediaAction.NEXT, short.binding(MediaAction.NEXT)))
-        assertEquals("滚轮向上", MediaDefaults.bindingDisplayName(MediaAction.PREV, short.binding(MediaAction.PREV)))
+        // 短视频默认：上/下一条为 PageUp/PageDown 单次按键，播放/暂停为系统播放/暂停键 0xCD。
+        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.PREV).channel)
+        assertEquals(KeyboardLayouts.KEY_PAGEUP, short.binding(MediaAction.PREV).keyCode)
+        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.NEXT).channel)
+        assertEquals(KeyboardLayouts.KEY_PAGEDOWN, short.binding(MediaAction.NEXT).keyCode)
+        assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.PLAY_PAUSE).channel)
+        assertEquals(MediaDefaults.USAGE_PLAY_PAUSE, short.binding(MediaAction.PLAY_PAUSE).consumerUsage)
+        assertEquals("下一页键", MediaDefaults.bindingDisplayName(MediaAction.NEXT, short.binding(MediaAction.NEXT)))
+        assertEquals("上一页键", MediaDefaults.bindingDisplayName(MediaAction.PREV, short.binding(MediaAction.PREV)))
+        assertEquals("系统播放/暂停键", MediaDefaults.bindingDisplayName(MediaAction.PLAY_PAUSE, short.binding(MediaAction.PLAY_PAUSE)))
+        // 滚轮仍在候选列表里，且不再作为默认。
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.NEXT, short).any { it.channel == MediaChannel.WHEEL })
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.PREV, short).any { it.channel == MediaChannel.WHEEL })
         assertEquals("上一个", MediaDefaults.actionLabel(MediaAction.PREV, short))
         assertEquals("下一个", MediaDefaults.actionLabel(MediaAction.NEXT, short))
         assertEquals("上一个", MediaDefaults.buttonLabel(MediaAction.PREV, short))

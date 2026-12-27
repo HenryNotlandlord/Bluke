@@ -118,17 +118,11 @@ object MediaProfileJson {
             val latestDefaults = MediaDefaults.defaultProfiles().associateBy { it.id }
             val K = dev.arnv.bluke.ui.KeyboardLayouts
             fun needsLegacyRefresh(profile: MediaProfile): Boolean = when (profile.id) {
-                // 旧短视频默认（方向键 / PageUp、PageDown）以及旧能力外的绑定都刷新为整页滚轮默认。
+                // 旧短视频内置默认（滚轮 ±6、方向键、空格播放暂停、未绑定）以及能力外绑定
+                // 刷新为最新默认：PageDown/PageUp 上下条 + 系统播放/暂停键 0xCD。
                 MediaDefaults.SHORT_VIDEO_ID -> {
-                    val prev = profile.binding(MediaAction.PREV)
-                    val next = profile.binding(MediaAction.NEXT)
-                    prev == MediaDefaults.keyTap(K.KEY_UP) ||
-                        prev == MediaDefaults.keyTap(K.KEY_PAGEUP) ||
-                        next == MediaDefaults.keyTap(K.KEY_DOWN) ||
-                        next == MediaDefaults.keyTap(K.KEY_PAGEDOWN) ||
-                        MediaAction.entries.any { action ->
-                            action !in MediaDefaults.allowedActions(profile) && profile.binding(action).isBound
-                        }
+                    val latest = latestDefaults[MediaDefaults.SHORT_VIDEO_ID]
+                    latest == null || profile.bindings != latest.bindings
                 }
                 // 旧系统默认绑定了视频全屏/快退快进/亮度/换源/倍速，或主键不是系统媒体键。
                 MediaDefaults.SYSTEM_ID ->

@@ -390,20 +390,27 @@ class MediaActionControllerTest {
     }
 
     @Test
-    fun shortVideoGestureSendsOneWheelReportPerSwipeAndTapHoldsPlayPause() = runTest {
+    fun shortVideoGestureSendsPageDownPageUpAndConsumerPlayPause() = runTest {
         val transport = RecordingTransport()
         val controller = MediaActionController(transport, this)
         controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
         assertTrue(controller.onGestureAction(MediaAction.NEXT))
-        assertEquals(listOf("wheel:${-MediaDefaults.SHORT_WHEEL_STEPS}"), transport.events)
-        assertTrue(controller.onGestureAction(MediaAction.PREV))
-        assertEquals(listOf("wheel:${-MediaDefaults.SHORT_WHEEL_STEPS}", "wheel:${MediaDefaults.SHORT_WHEEL_STEPS}"), transport.events)
-        transport.events.clear()
-        assertTrue(controller.onGestureAction(MediaAction.PLAY_PAUSE))
-        assertEquals(listOf("key:0x2c:down"), transport.events)
+        assertEquals(listOf("key:0x4e:down"), transport.events)
         advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
         runCurrent()
-        assertEquals(listOf("key:0x2c:down", "key:0x2c:up"), transport.events)
+        assertEquals(listOf("key:0x4e:down", "key:0x4e:up"), transport.events)
+        transport.events.clear()
+        assertTrue(controller.onGestureAction(MediaAction.PREV))
+        assertEquals(listOf("key:0x4b:down"), transport.events)
+        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        runCurrent()
+        assertEquals(listOf("key:0x4b:down", "key:0x4b:up"), transport.events)
+        transport.events.clear()
+        assertTrue(controller.onGestureAction(MediaAction.PLAY_PAUSE))
+        assertEquals(listOf("consumer:0xcd"), transport.events)
+        advanceTimeBy(MediaActionController.CONSUMER_GESTURE_HOLD_MILLIS)
+        runCurrent()
+        assertEquals(listOf("consumer:0xcd", "consumer:release"), transport.events)
         // 短视频不支持快进/快退：手势不发送。
         transport.events.clear()
         assertFalse(controller.onGestureAction(MediaAction.REWIND))

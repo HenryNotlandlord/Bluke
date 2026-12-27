@@ -673,18 +673,18 @@ object MediaDefaults {
         ),
     )
 
-    // 短视频客户端/网页：一次上/下滑或按键发送一次整页滚轮（6 步）；
-    // 桌面端抖音/快手可用方向键或滚轮，网页信息流可用整页滚动/PageDown，
-    // 候选修复依次提供 PageDown/PageUp、滚轮、方向键、系统下一曲/上一曲键等。
+    // 短视频客户端/网页：上/下一条默认发一次 PageDown/PageUp（一次触发一条）；
+    // 播放/暂停默认发系统播放/暂停键（0xCD，安卓媒体会话与多数桌面播放器可识别）；
+    // 滚轮、方向键、系统下一曲/上一曲键都保留在候选里，没反应可一键换下一个并记住。
     private fun shortVideoProfile() = profileOf(
         SHORT_VIDEO_ID,
         "短视频/信息流（保守模板，未验证）",
         ProfileCategory.SHORT_VIDEO,
         true,
         volumeBindings(includeBrightness = false) + mapOf(
-            MediaAction.PLAY_PAUSE to keyTap(K.KEY_SPACE),
-            MediaAction.PREV to wheel(SHORT_WHEEL_STEPS),
-            MediaAction.NEXT to wheel(-SHORT_WHEEL_STEPS),
+            MediaAction.PLAY_PAUSE to consumer(MediaAction.PLAY_PAUSE),
+            MediaAction.PREV to keyTap(K.KEY_PAGEUP),
+            MediaAction.NEXT to keyTap(K.KEY_PAGEDOWN),
         ),
     )
 

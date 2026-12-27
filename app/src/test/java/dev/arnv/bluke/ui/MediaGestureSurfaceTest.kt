@@ -238,7 +238,7 @@ class MediaGestureSurfaceTest {
     }
 
     @Test
-    fun shortVideoSwipeUpAndDownEachSendsOneFullPageWheelFromCurrentBinding() {
+    fun shortVideoSwipeUpAndDownEachSendsOnePageKeyFromCurrentBinding() {
         val transport = RecordingTransport()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
@@ -259,19 +259,13 @@ class MediaGestureSurfaceTest {
             swipeUp(startY = bottom - 20f, endY = top + 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        assertEquals(
-            listOf("wheel:${-MediaDefaults.SHORT_WHEEL_STEPS}"),
-            transport.events,
-        )
+        assertEquals(listOf("key:0x4e:down", "key:0x4e:up"), transport.events)
         transport.events.clear()
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
             swipeDown(startY = top + 20f, endY = bottom - 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        assertEquals(
-            listOf("wheel:${MediaDefaults.SHORT_WHEEL_STEPS}"),
-            transport.events,
-        )
+        assertEquals(listOf("key:0x4b:down", "key:0x4b:up"), transport.events)
     }
 
     @Test
@@ -305,7 +299,7 @@ class MediaGestureSurfaceTest {
         composeTestRule.waitForIdle()
         assertEquals(
             "一次滑动只触发一次整页切换: ${transport.events}",
-            listOf("wheel:${-MediaDefaults.SHORT_WHEEL_STEPS}"),
+            listOf("key:0x4e:down", "key:0x4e:up"),
             transport.events,
         )
     }
