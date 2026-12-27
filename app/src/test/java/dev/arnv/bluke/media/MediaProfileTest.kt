@@ -132,19 +132,32 @@ class MediaProfileTest {
         assertEquals(KeyboardLayouts.KEY_F6, profile(MediaDefaults.KEKE_SCRIPT_ID).binding(MediaAction.SPEED).keyCode)
 
         val short = profile(MediaDefaults.SHORT_VIDEO_ID)
-        // 短视频默认：上/下一条为 PageUp/PageDown 单次按键，播放/暂停为系统播放/暂停键 0xCD。
-        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.PREV).channel)
-        assertEquals(KeyboardLayouts.KEY_PAGEUP, short.binding(MediaAction.PREV).keyCode)
-        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.NEXT).channel)
-        assertEquals(KeyboardLayouts.KEY_PAGEDOWN, short.binding(MediaAction.NEXT).keyCode)
-        assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.PLAY_PAUSE).channel)
-        assertEquals(MediaDefaults.USAGE_PLAY_PAUSE, short.binding(MediaAction.PLAY_PAUSE).consumerUsage)
-        assertEquals("下一页键", MediaDefaults.bindingDisplayName(MediaAction.NEXT, short.binding(MediaAction.NEXT)))
-        assertEquals("上一页键", MediaDefaults.bindingDisplayName(MediaAction.PREV, short.binding(MediaAction.PREV)))
-        assertEquals("系统播放/暂停键", MediaDefaults.bindingDisplayName(MediaAction.PLAY_PAUSE, short.binding(MediaAction.PLAY_PAUSE)))
-        // 滚轮仍在候选列表里，且不再作为默认。
-        assertTrue(MediaDefaults.candidatesFor(MediaAction.NEXT, short).any { it.channel == MediaChannel.WHEEL })
-        assertTrue(MediaDefaults.candidatesFor(MediaAction.PREV, short).any { it.channel == MediaChannel.WHEEL })
+        // 短视频默认：播放/暂停为鼠标左键点击画面中心；上/下一条为长行程连续小步滚轮。
+        assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.PLAY_PAUSE).channel)
+        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.PREV).channel)
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
+        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.PREV).repeatIntervalMs)
+        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.NEXT).channel)
+        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
+        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.NEXT).repeatIntervalMs)
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, 10)
+        assertEquals(MediaChannel.HOLD_NATIVE, short.binding(MediaAction.REWIND).channel)
+        assertEquals(KeyboardLayouts.KEY_LEFT, short.binding(MediaAction.REWIND).keyCode)
+        assertEquals(MediaChannel.HOLD_NATIVE, short.binding(MediaAction.FAST_FORWARD).channel)
+        assertEquals(KeyboardLayouts.KEY_RIGHT, short.binding(MediaAction.FAST_FORWARD).keyCode)
+        assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.SPEED).channel)
+        assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.BRIGHTNESS_UP).channel)
+        assertEquals(0x6F, short.binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
+        assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.BRIGHTNESS_DOWN).channel)
+        assertEquals(0x70, short.binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
+        assertEquals("鼠标左键（点击画面中心）", MediaDefaults.bindingDisplayName(MediaAction.PLAY_PAUSE, short.binding(MediaAction.PLAY_PAUSE)))
+        assertEquals("滚轮向下（长行程）", MediaDefaults.bindingDisplayName(MediaAction.NEXT, short.binding(MediaAction.NEXT)))
+        assertEquals("滚轮向上（长行程）", MediaDefaults.bindingDisplayName(MediaAction.PREV, short.binding(MediaAction.PREV)))
+        // 反向滚轮与 PageDown/PageUp 等仍在候选列表里，可一键反转方向。
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.NEXT, short).any { it.channel == MediaChannel.WHEEL && it.wheelSteps > 0 })
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.PREV, short).any { it.channel == MediaChannel.WHEEL && it.wheelSteps < 0 })
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.NEXT, short).any { it.channel == MediaChannel.KEY_TAP && it.keyCode == KeyboardLayouts.KEY_PAGEDOWN })
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.PREV, short).any { it.channel == MediaChannel.KEY_TAP && it.keyCode == KeyboardLayouts.KEY_PAGEUP })
         assertEquals("上一个", MediaDefaults.actionLabel(MediaAction.PREV, short))
         assertEquals("下一个", MediaDefaults.actionLabel(MediaAction.NEXT, short))
         assertEquals("上一个", MediaDefaults.buttonLabel(MediaAction.PREV, short))
@@ -177,8 +190,14 @@ class MediaProfileTest {
             MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
             MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
         )
+        val shortMatrix = setOf(
+            MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
+            MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.SPEED,
+            MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
+            MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
+        )
         assertEquals(compact, MediaDefaults.allowedActions(system).toSet())
-        assertEquals(compact, MediaDefaults.allowedActions(short).toSet())
+        assertEquals(shortMatrix, MediaDefaults.allowedActions(short).toSet())
         assertTrue(MediaDefaults.allowedActions(web).containsAll(MediaAction.entries))
 
         // 网页/长视频保留完整能力：播放、选集、快退快进、音量、静音、视频全屏、换源、倍速、亮度都可用。
@@ -195,14 +214,19 @@ class MediaProfileTest {
         assertFalse(MediaAction.SPEED in webShown)
         val webForced = MediaDefaults.panelRows(web, forceShowAll = true).flatten()
         assertTrue(webForced.containsAll(listOf(MediaAction.SOURCE_SWITCH, MediaAction.SPEED)))
-        // 音乐/系统媒体与短视频只显示 6 个有效键，不出现视频全屏/亮度/上一集/快退/快进。
-        listOf(system, short).forEach { p ->
-            val shown = MediaDefaults.panelRows(p, forceShowAll = false).flatten()
-            assertEquals(compact, shown.toSet())
-            MediaAction.entries.filter { it !in compact }.forEach { action ->
-                assertFalse("${p.name} 不应显示 ${action.label}", action in shown)
-                assertNull("${p.name} 不应发送 ${action.label}", MediaDefaults.effectiveBinding(action, p, forceShowAll = true))
-            }
+        // 音乐/系统媒体只显示 6 个有效键，不出现视频全屏/亮度/上一集/快退/快进。
+        val systemShown = MediaDefaults.panelRows(system, forceShowAll = false).flatten()
+        assertEquals(compact, systemShown.toSet())
+        MediaAction.entries.filter { it !in compact }.forEach { action ->
+            assertFalse("${system.name} 不应显示 ${action.label}", action in systemShown)
+            assertNull("${system.name} 不应发送 ${action.label}", MediaDefaults.effectiveBinding(action, system, forceShowAll = true))
+        }
+        // 短视频/短剧动作矩阵：含快退/快进、倍速、亮度±，不显示视频全屏/换源。
+        val shortShown = MediaDefaults.panelRows(short, forceShowAll = false).flatten()
+        assertEquals(shortMatrix, shortShown.toSet())
+        listOf(MediaAction.VIDEO_FULLSCREEN, MediaAction.SOURCE_SWITCH).forEach { action ->
+            assertFalse("${short.name} 不应显示 ${action.label}", action in shortShown)
+            assertNull("${short.name} 不应发送 ${action.label}", MediaDefaults.effectiveBinding(action, short, forceShowAll = true))
         }
     }
 
@@ -233,8 +257,8 @@ class MediaProfileTest {
             names(MediaAction.NEXT),
         )
         assertEquals(listOf("F9键", "空格键", "K键"), names(MediaAction.PLAY_PAUSE))
-        assertEquals(listOf("F10键", "左方向键", "J键"), names(MediaAction.REWIND))
-        assertEquals(listOf("F11键", "右方向键", "L键"), names(MediaAction.FAST_FORWARD))
+        assertEquals(listOf("F10键", "左方向键（按住）", "J键（连发）"), names(MediaAction.REWIND))
+        assertEquals(listOf("F11键", "右方向键（按住）", "L键（连发）"), names(MediaAction.FAST_FORWARD))
         assertEquals(
             listOf("F12键", "F11键", "F键", "控制键+命令键+F键"),
             names(MediaAction.VIDEO_FULLSCREEN),
@@ -265,21 +289,46 @@ class MediaProfileTest {
         assertEquals(listOf("系统上一曲键", "上一页键", "左方括号键"), names(MediaAction.PREV, legacyMusic))
         assertEquals(listOf("系统下一曲键", "下一页键", "右方括号键"), names(MediaAction.NEXT, legacyMusic))
 
-        // 短视频候选修复包含 PageDown/PageUp、滚轮上下、方向键、系统下一曲/上一曲键。
+        // 短视频候选修复：上下条优先长行程滚轮，紧跟反向滚轮、PageDown/PageUp、方向键、系统上下曲键。
         val short = profile(MediaDefaults.SHORT_VIDEO_ID)
         assertEquals(
-            listOf("下一页键", "滚轮向下", "下方向键", "系统下一曲键", "F8键", "右方括号键", "P键"),
+            listOf(
+                "滚轮向下（长行程）", "滚轮向上（长行程）", "下一页键", "下方向键",
+                "系统下一曲键", "F8键", "右方括号键", "P键",
+            ),
             names(MediaAction.NEXT, short),
         )
         assertEquals(
-            listOf("上一页键", "滚轮向上", "上方向键", "系统上一曲键", "F7键", "左方括号键", "N键"),
+            listOf(
+                "滚轮向上（长行程）", "滚轮向下（长行程）", "上一页键", "上方向键",
+                "系统上一曲键", "F7键", "左方括号键", "N键",
+            ),
             names(MediaAction.PREV, short),
         )
-        // 播放/暂停候选含空格、系统播放暂停键、鼠标左键点击画面中心。
+        // 播放/暂停默认和首选候选都是鼠标左键点击画面中心；空格、系统播放暂停键、F9、K 作候选。
         assertEquals(
-            listOf("空格键", "系统播放/暂停键", "鼠标左键", "F9键", "K键"),
+            listOf("鼠标左键（点击画面中心）", "空格键", "系统播放/暂停键", "F9键", "K键"),
             names(MediaAction.PLAY_PAUSE, short),
         )
+        // 快退/快进候选：左右方向键按住/连发/单次、系统快退快进键 0xB4/0xB3、鼠标侧边点击。
+        assertEquals(
+            listOf(
+                "左方向键（按住）", "左方向键（连发）", "左方向键", "系统快退键",
+                "J键", "鼠标左键（屏幕左侧点击）",
+            ),
+            names(MediaAction.REWIND, short),
+        )
+        assertEquals(
+            listOf(
+                "右方向键（按住）", "右方向键（连发）", "右方向键", "系统快进键",
+                "L键", "鼠标左键（屏幕右侧点击）",
+            ),
+            names(MediaAction.FAST_FORWARD, short),
+        )
+        // 倍速默认鼠标点击倍速菜单，候选 F6；亮度走已声明的系统亮度键。
+        assertEquals(listOf("鼠标左键（点击倍速菜单）", "F6键"), names(MediaAction.SPEED, short))
+        assertEquals(listOf("系统亮度加键"), names(MediaAction.BRIGHTNESS_UP, short))
+        assertEquals(listOf("系统亮度减键"), names(MediaAction.BRIGHTNESS_DOWN, short))
 
         // The fullscreen combo must be Ctrl+Cmd+F.
         val combo = MediaDefaults.candidatesFor(MediaAction.VIDEO_FULLSCREEN, web).last()
@@ -393,12 +442,20 @@ class MediaProfileTest {
                 profile(MediaDefaults.WEB_ID),
             ),
         )
-        // Local-player-only usages are rejected outside local player profiles.
+        // 系统快退/快进用途 0xB4/0xB3 描述符已声明；仅本地播放器预设和短视频预设允许作为候选发送。
         val web = profile(MediaDefaults.WEB_ID)
         val illegal = ActionBinding(channel = MediaChannel.CONSUMER, consumerUsage = CONSUMER_USAGE_REWIND)
         assertNotNull(MediaDefaults.validateBinding(illegal, web))
         val local = MediaProfile("local", "本地播放器", ProfileCategory.LOCAL_PLAYER, true, emptyMap())
         assertNull(MediaDefaults.validateBinding(illegal, local))
+        val shortProfile = profile(MediaDefaults.SHORT_VIDEO_ID)
+        assertNull(MediaDefaults.validateBinding(illegal, shortProfile))
+        assertNull(
+            MediaDefaults.validateBinding(
+                ActionBinding(channel = MediaChannel.CONSUMER, consumerUsage = CONSUMER_USAGE_FAST_FORWARD),
+                shortProfile,
+            ),
+        )
         // Forced fallback never uses B3/B4 in generic profiles and never uses undeclared usages.
         MediaAction.entries.forEach { action ->
             val fallback = MediaDefaults.forcedFallback(action)

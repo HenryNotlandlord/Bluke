@@ -263,16 +263,45 @@ internal fun MediaRepairDialog(
 }
 
 private fun repairHintText(action: MediaAction, profile: MediaProfile, candidate: ActionBinding): String {
-    val shortVideo = MediaDefaults.presetCategory(profile) == dev.arnv.bluke.media.ProfileCategory.SHORT_VIDEO
-    val mouseTip = if (candidate.channel == dev.arnv.bluke.media.MediaChannel.MOUSE_CLICK) {
-        "鼠标左键：请先切到触控板/多功能鼠标模式，并把主机的指针放到视频画面中心再点。"
+    val category = MediaDefaults.presetCategory(profile)
+    val shortVideo = category == dev.arnv.bluke.media.ProfileCategory.SHORT_VIDEO
+    val mouseClick = candidate.channel == dev.arnv.bluke.media.MediaChannel.MOUSE_CLICK
+    val mouseTip = if (mouseClick) {
+        when (action) {
+            MediaAction.PLAY_PAUSE ->
+                "鼠标左键：请先切到触控板/多功能鼠标模式，并把主机指针放到视频画面中心再点。"
+            MediaAction.SPEED ->
+                "鼠标左键：请先切到触控板/多功能鼠标模式，并把主机指针放到倍速菜单按钮上再点。"
+            MediaAction.REWIND ->
+                "鼠标左键：屏幕左侧点击（未经真机验证），请先切触控板/鼠标模式并把主机的指针放到画面左侧再点。"
+            MediaAction.FAST_FORWARD ->
+                "鼠标左键：屏幕右侧点击（未经真机验证），请先切触控板/鼠标模式并把主机的指针放到画面右侧再点。"
+            else ->
+                "鼠标左键：请先切到触控板/多功能鼠标模式，并把主机指针放到目标位置再点。"
+        }
     } else {
         ""
     }
     if (shortVideo) {
-        return mouseTip +
-            "短视频：上下条优先试下一页/上一页键，其次滚轮、方向键、系统下一曲/上一曲键；" +
-            "播放/暂停优先试系统播放/暂停键，其次空格键、鼠标左键、F9键、K键；" +
+        val specific = when (action) {
+            MediaAction.PLAY_PAUSE ->
+                "播放/暂停：默认鼠标左键点画面中心（需先切触控板/鼠标模式），候选有空格键、系统播放/暂停键、F9键、K键；"
+            MediaAction.PREV, MediaAction.NEXT ->
+                "上/下一条：默认滚轮长行程连续小步，一次点击/滑动会连续发多个小步报告后整条翻页，抬手停止；" +
+                    "方向不对就换反向滚轮候选，还可试上/下一页键、方向键、系统上/下一曲键；"
+            MediaAction.REWIND, MediaAction.FAST_FORWARD ->
+                "快退/快进：这类App没有统一外接键（未经真机验证）；候选有左右方向键按住/连发、" +
+                    "系统快退/快进键（描述符已声明）、鼠标侧边点击，请逐个测试；"
+            MediaAction.SPEED ->
+                "倍速：多为界面菜单倍速，通常没有标准快捷键，盲操不把倍速当默认有效；" +
+                    "请切触控板/鼠标点击倍速菜单（或试F6键），未经真机验证；"
+            MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN ->
+                "亮度：现有描述符已声明系统亮度键，会直接发送；主机不接受时请换触控板或主机侧亮度调节，不要盲发；"
+            MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE ->
+                "音量±/静音走系统媒体键；"
+            else -> ""
+        }
+        return mouseTip + specific +
             "没反应就点“没反应，换下一个”，有效后点“这个有效，保存”。" +
             "若全部按键都无效，该App可能不支持外部键，请切触控板/多功能鼠标模式点击画面暂停或选集。"
     }

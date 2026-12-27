@@ -260,8 +260,8 @@ object MediaKeyNames {
     }
 
     fun wheelName(steps: Int): String = when {
-        steps < 0 -> "滚轮向下"
-        steps > 0 -> "滚轮向上"
+        steps < 0 -> "滚轮向下（长行程）"
+        steps > 0 -> "滚轮向上（长行程）"
         else -> "滚轮"
     }
 
@@ -301,13 +301,16 @@ object MediaDefaults {
     const val USAGE_BRIGHTNESS_UP = 0x6F
     const val USAGE_BRIGHTNESS_DOWN = 0x70
 
-    /** 短视频整条/整屏翻页的滚轮步数：一次报告发 6 步，网页信息流可跨过整条吸附，桌面客户端按一次滚动处理。 */
-    const val SHORT_WHEEL_STEPS = 6
+    /** 短视频整条/整屏翻页的滚轮长行程：每次小步 1 格，连续发 10 个小步报告（默认间隔 60 毫秒）。 */
+    const val SHORT_WHEEL_STEPS = 10
+
+    /** 滚轮长行程每个小步报告之间的默认间隔（毫秒）。 */
+    const val WHEEL_INTERVAL_DEFAULT = 60
 
     /** 品牌只作为“适用软件”标签，不再拆成独立预设。 */
     val MUSIC_BRANDS = listOf("酷狗音乐", "网易云音乐", "QQ音乐", "汽水音乐", "番茄音乐", "酷我音乐", "波点音乐")
     val LONG_VIDEO_BRANDS = listOf("哔哩哔哩", "腾讯视频", "爱奇艺", "优酷", "芒果TV")
-    val SHORT_VIDEO_BRANDS = listOf("抖音", "快手", "小红书", "红果短剧")
+    val SHORT_VIDEO_BRANDS = listOf("抖音", "快手", "红果短剧", "番茄短剧", "小红书")
 
     /** 旧版按品牌拆分的预设编号 → 新行为类型预设编号。 */
     fun legacyPresetTarget(profileId: String): String? = when {
@@ -422,7 +425,7 @@ object MediaDefaults {
         else -> action.label
     }
 
-    /** 音乐/通用系统媒体只保留的 6 个有效动作；短视频也只保留这 6 个（叫法为上一个/下一个）。 */
+    /** 音乐/通用系统媒体只保留的 6 个有效动作。 */
     private val COMPACT_PLAYBACK_ACTIONS = setOf(
         MediaAction.PLAY_PAUSE,
         MediaAction.PREV,
@@ -433,13 +436,34 @@ object MediaDefaults {
     )
 
     /**
+     * 短视频/短剧动作矩阵：播放/暂停、上一条/下一条、快退/快进、倍速、
+     * 亮度加/减、音量±、静音；不包含视频全屏与换源。
+     */
+    private val SHORT_VIDEO_ACTIONS = setOf(
+        MediaAction.PLAY_PAUSE,
+        MediaAction.PREV,
+        MediaAction.NEXT,
+        MediaAction.REWIND,
+        MediaAction.FAST_FORWARD,
+        MediaAction.SPEED,
+        MediaAction.BRIGHTNESS_UP,
+        MediaAction.BRIGHTNESS_DOWN,
+        MediaAction.VOL_UP,
+        MediaAction.VOL_DOWN,
+        MediaAction.MUTE,
+    )
+
+    /**
      * 场景能力矩阵：界面显示、按键发送、手势执行、修复候选都以它为准。
-     * - 音乐/系统媒体、短视频/信息流：只允许播放/暂停、上/下一个（曲）、音量±、静音；
+     * - 音乐/系统媒体：只允许播放/暂停、上/下一曲、音量±、静音；
+     * - 短视频/信息流：允许上一条/下一条、播放/暂停、快退/快进、倍速、亮度±、音量±、静音；
      * - 长视频/网页/可可脚本/本地播放器/自定义：允许全部动作（换源、倍速、亮度、快退/快进、视频全屏）。
      */
     fun allowedActions(profile: MediaProfile?): List<MediaAction> = when (presetCategory(profile)) {
-        ProfileCategory.MUSIC, ProfileCategory.SYSTEM, ProfileCategory.SHORT_VIDEO ->
+        ProfileCategory.MUSIC, ProfileCategory.SYSTEM ->
             MediaAction.entries.filter { it in COMPACT_PLAYBACK_ACTIONS }
+        ProfileCategory.SHORT_VIDEO ->
+            MediaAction.entries.filter { it in SHORT_VIDEO_ACTIONS }
         else -> MediaAction.entries.toList()
     }
 
@@ -455,9 +479,9 @@ object MediaDefaults {
             MediaAction.PLAY_PAUSE -> when {
                 music -> listOf(consumer(MediaAction.PLAY_PAUSE), keyTap(K.KEY_SPACE))
                 short -> listOf(
+                    mouseClick(),
                     keyTap(K.KEY_SPACE),
                     consumer(MediaAction.PLAY_PAUSE),
-                    mouseClick(),
                     keyTap(K.KEY_F9),
                     keyTap(K.KEY_K),
                 )
@@ -466,8 +490,9 @@ object MediaDefaults {
             MediaAction.PREV -> when {
                 music -> listOf(consumer(MediaAction.PREV), keyTap(K.KEY_PAGEUP), keyTap(K.KEY_LBRACKET))
                 short -> listOf(
-                    keyTap(K.KEY_PAGEUP),
                     wheel(SHORT_WHEEL_STEPS),
+                    wheel(-SHORT_WHEEL_STEPS),
+                    keyTap(K.KEY_PAGEUP),
                     keyTap(K.KEY_UP),
                     consumer(MediaAction.PREV),
                     keyTap(K.KEY_F7),
@@ -486,8 +511,9 @@ object MediaDefaults {
             MediaAction.NEXT -> when {
                 music -> listOf(consumer(MediaAction.NEXT), keyTap(K.KEY_PAGEDOWN), keyTap(K.KEY_RBRACKET))
                 short -> listOf(
-                    keyTap(K.KEY_PAGEDOWN),
                     wheel(-SHORT_WHEEL_STEPS),
+                    wheel(SHORT_WHEEL_STEPS),
+                    keyTap(K.KEY_PAGEDOWN),
                     keyTap(K.KEY_DOWN),
                     consumer(MediaAction.NEXT),
                     keyTap(K.KEY_F8),
@@ -503,12 +529,26 @@ object MediaDefaults {
                     keyTap(K.KEY_P),
                 )
             }
-            MediaAction.REWIND -> listOf(
+            MediaAction.REWIND -> if (short) listOf(
+                holdKey(K.KEY_LEFT),
+                pulseKey(K.KEY_LEFT, PULSE_INTERVAL_DEFAULT),
+                keyTap(K.KEY_LEFT),
+                consumerUsage(USAGE_REWIND),
+                keyTap(K.KEY_J),
+                mouseClick(),
+            ) else listOf(
                 keyTap(K.KEY_F10),
                 holdKey(K.KEY_LEFT),
                 pulseKey(K.KEY_J, PULSE_INTERVAL_DEFAULT),
             )
-            MediaAction.FAST_FORWARD -> listOf(
+            MediaAction.FAST_FORWARD -> if (short) listOf(
+                holdKey(K.KEY_RIGHT),
+                pulseKey(K.KEY_RIGHT, PULSE_INTERVAL_DEFAULT),
+                keyTap(K.KEY_RIGHT),
+                consumerUsage(USAGE_FAST_FORWARD),
+                keyTap(K.KEY_L),
+                mouseClick(),
+            ) else listOf(
                 keyTap(K.KEY_F11),
                 holdKey(K.KEY_RIGHT),
                 pulseKey(K.KEY_L, PULSE_INTERVAL_DEFAULT),
@@ -520,7 +560,7 @@ object MediaDefaults {
                 combo(listOf(K.MOD_LCTRL, K.MOD_LWIN), K.KEY_F),
             )
             MediaAction.SOURCE_SWITCH -> listOf(keyTap(K.KEY_F4))
-            MediaAction.SPEED -> listOf(keyTap(K.KEY_F6))
+            MediaAction.SPEED -> if (short) listOf(mouseClick(), keyTap(K.KEY_F6)) else listOf(keyTap(K.KEY_F6))
             MediaAction.MUTE -> listOf(consumer(MediaAction.MUTE), keyTap(K.KEY_M))
             MediaAction.VOL_UP -> listOf(consumer(MediaAction.VOL_UP))
             MediaAction.VOL_DOWN -> listOf(consumer(MediaAction.VOL_DOWN))
@@ -585,8 +625,14 @@ object MediaDefaults {
             modifiers = modifiers,
         )
 
-    fun wheel(steps: Int = -SHORT_WHEEL_STEPS): ActionBinding =
-        ActionBinding(channel = MediaChannel.WHEEL, wheelSteps = steps.coerceIn(-127, 127))
+    fun wheel(
+        steps: Int = -SHORT_WHEEL_STEPS,
+        intervalMs: Int = WHEEL_INTERVAL_DEFAULT,
+    ): ActionBinding = ActionBinding(
+        channel = MediaChannel.WHEEL,
+        wheelSteps = steps.coerceIn(-127, 127),
+        repeatIntervalMs = intervalMs.coerceIn(PULSE_INTERVAL_MIN, PULSE_INTERVAL_MAX),
+    )
 
     fun mouseClick(): ActionBinding = ActionBinding(channel = MediaChannel.MOUSE_CLICK)
 
@@ -673,18 +719,25 @@ object MediaDefaults {
         ),
     )
 
-    // 短视频客户端/网页：上/下一条默认发一次 PageDown/PageUp（一次触发一条）；
-    // 播放/暂停默认发系统播放/暂停键（0xCD，安卓媒体会话与多数桌面播放器可识别）；
-    // 滚轮、方向键、系统下一曲/上一曲键都保留在候选里，没反应可一键换下一个并记住。
+    // 短视频/短剧（红果、番茄短剧、快手、抖音）：
+    // - 上/下一条默认滚轮长行程：一次点击/一次上下滑连续发 10 个小步滚轮报告（间隔 60 毫秒），抬手停止；
+    //   方向不对可换反向滚轮候选，PageDown/PageUp、方向键、系统上下曲键保留为候选。
+    // - 播放/暂停默认鼠标左键点击画面中心（报告 2，按下保持至少 45 毫秒）；空格、系统播放/暂停键、F9、K 为候选。
+    // - 快退/快进默认左右方向键按住，候选含方向键连发/单次、系统快退快进键 0xB4/0xB3、鼠标侧边点击；均未经真机验证。
+    // - 倍速默认鼠标左键点击倍速菜单（需触控板/鼠标模式），盲操不把倍速当默认有效。
+    // - 亮度走描述符已声明的系统亮度键 0x6F/0x70；音量±、静音走系统媒体键。
     private fun shortVideoProfile() = profileOf(
         SHORT_VIDEO_ID,
         "短视频/信息流（保守模板，未验证）",
         ProfileCategory.SHORT_VIDEO,
         true,
-        volumeBindings(includeBrightness = false) + mapOf(
-            MediaAction.PLAY_PAUSE to consumer(MediaAction.PLAY_PAUSE),
-            MediaAction.PREV to keyTap(K.KEY_PAGEUP),
-            MediaAction.NEXT to keyTap(K.KEY_PAGEDOWN),
+        volumeBindings() + mapOf(
+            MediaAction.PLAY_PAUSE to mouseClick(),
+            MediaAction.PREV to wheel(SHORT_WHEEL_STEPS),
+            MediaAction.NEXT to wheel(-SHORT_WHEEL_STEPS),
+            MediaAction.REWIND to holdKey(K.KEY_LEFT),
+            MediaAction.FAST_FORWARD to holdKey(K.KEY_RIGHT),
+            MediaAction.SPEED to mouseClick(),
         ),
     )
 
@@ -752,8 +805,10 @@ object MediaDefaults {
             MediaChannel.CONSUMER -> {
                 val usage = binding.consumerUsage ?: return "缺少系统媒体键"
                 if (!isConsumerUsageDeclared(usage)) return "描述符未声明该媒体键"
-                if (isLocalPlayerOnlyConsumerUsage(usage) && profile.category != ProfileCategory.LOCAL_PLAYER) {
-                    return "该媒体键仅限本地播放器预设"
+                val seekAllowed = profile.category == ProfileCategory.LOCAL_PLAYER ||
+                    presetCategory(profile) == ProfileCategory.SHORT_VIDEO
+                if (isLocalPlayerOnlyConsumerUsage(usage) && !seekAllowed) {
+                    return "该媒体键仅限本地播放器/短视频预设"
                 }
                 null
             }
@@ -789,6 +844,8 @@ object MediaDefaults {
             MediaChannel.WHEEL -> when {
                 binding.wheelSteps == 0 -> "缺少滚轮步数"
                 binding.wheelSteps !in -127..127 -> "滚轮步数无效"
+                binding.repeatIntervalMs !in PULSE_INTERVAL_MIN..PULSE_INTERVAL_MAX ->
+                    "滚轮间隔需在 ${PULSE_INTERVAL_MIN}-${PULSE_INTERVAL_MAX} 毫秒"
                 else -> null
             }
             MediaChannel.MOUSE_CLICK -> null
@@ -813,15 +870,22 @@ object MediaDefaults {
     fun bindingDisplayName(action: MediaAction, binding: ActionBinding): String = when (binding.channel) {
         MediaChannel.UNBOUND -> "未绑定"
         MediaChannel.CONSUMER -> MediaKeyNames.consumerName(binding.consumerUsage ?: defaultConsumerUsage(action))
-        MediaChannel.KEY_TAP, MediaChannel.HOLD_NATIVE, MediaChannel.PULSE_REPEAT ->
-            MediaKeyNames.keyName(binding.keyCode)
+        MediaChannel.KEY_TAP -> MediaKeyNames.keyName(binding.keyCode)
+        MediaChannel.HOLD_NATIVE -> "${MediaKeyNames.keyName(binding.keyCode)}（按住）"
+        MediaChannel.PULSE_REPEAT -> "${MediaKeyNames.keyName(binding.keyCode)}（连发）"
         MediaChannel.COMBO -> {
             val mods = binding.modifiers.joinToString("+") { MediaKeyNames.modifierName(it) }
             val key = MediaKeyNames.keyName(binding.keyCode)
             if (mods.isEmpty()) key else "$mods+$key"
         }
         MediaChannel.WHEEL -> MediaKeyNames.wheelName(binding.wheelSteps)
-        MediaChannel.MOUSE_CLICK -> "鼠标左键"
+        MediaChannel.MOUSE_CLICK -> when (action) {
+            MediaAction.PLAY_PAUSE -> "鼠标左键（点击画面中心）"
+            MediaAction.SPEED -> "鼠标左键（点击倍速菜单）"
+            MediaAction.REWIND -> "鼠标左键（屏幕左侧点击）"
+            MediaAction.FAST_FORWARD -> "鼠标左键（屏幕右侧点击）"
+            else -> "鼠标左键"
+        }
     }
 
     fun triggerDescription(binding: ActionBinding): String = when (binding.channel) {

@@ -279,6 +279,8 @@ private suspend fun PointerInputScope.detectMediaGesture(
         }
         // 一次手势最多触发一次完整动作；快划在移动中已触发，这里只处理剩余位移或单击。
         if (!fired) tryFire(endTime, allowTap = true)
+        // 抬手通知控制器：滚轮长行程立即停止连续发送（不足一轮时补满一轮再停）。
+        if (fired) controller.onGestureEnd()
     }
 }
 

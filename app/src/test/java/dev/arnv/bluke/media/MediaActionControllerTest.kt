@@ -390,32 +390,177 @@ class MediaActionControllerTest {
     }
 
     @Test
-    fun shortVideoGestureSendsPageDownPageUpAndConsumerPlayPause() = runTest {
+    fun shortVideoDefaultsAreMousePlayPauseAndLongStrokeWheelPaging() = runTest {
+        MediaSendLog.clear()
         val transport = RecordingTransport()
         val controller = MediaActionController(transport, this)
         controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
-        assertTrue(controller.onGestureAction(MediaAction.NEXT))
-        assertEquals(listOf("key:0x4e:down"), transport.events)
+
+        // 播放/暂停默认：鼠标左键，报告 2，按下保持至少 45 毫秒后抬起。
+        assertTrue(controller.onActionDown(MediaAction.PLAY_PAUSE, source = "按钮"))
+        assertEquals(listOf("mouse:down"), transport.events)
         advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
         runCurrent()
-        assertEquals(listOf("key:0x4e:down", "key:0x4e:up"), transport.events)
+        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
+        assertTrue(
+            MediaSendLog.snapshot().any {
+                it.contains("动作=play_pause") && it.contains("报告2") && it.contains("鼠标左键") &&
+                    it.contains("短按保持=45毫秒")
+            },
+        )
         transport.events.clear()
-        assertTrue(controller.onGestureAction(MediaAction.PREV))
-        assertEquals(listOf("key:0x4b:down"), transport.events)
-        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        controller.onActionUp(MediaAction.PLAY_PAUSE)
+
+        // 下一条默认：滚轮长行程连续小步报告（每次 -1，间隔 60 毫秒），不是单次 wheel。
+        assertTrue(controller.onActionDown(MediaAction.NEXT, source = "按钮"))
         runCurrent()
-        assertEquals(listOf("key:0x4b:down", "key:0x4b:up"), transport.events)
+        assertEquals(listOf("wheel:-1"), transport.events)
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong())
+        runCurrent()
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong())
+        runCurrent()
+        assertEquals(listOf("wheel:-1", "wheel:-1", "wheel:-1"), transport.events)
+        // 抬手停止：已发不足一轮时补满一轮（10 小步），之后不再继续。
+        controller.onActionUp(MediaAction.NEXT)
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 10L)
+        runCurrent()
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
+        assertTrue(transport.events.all { it == "wheel:-1" })
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
+        assertTrue(
+            MediaSendLog.snapshot().any {
+                it.contains("动作=next") && it.contains("方式=wheel") && it.contains("报告2") &&
+                    it.contains("滚轮步数=-10") && it.contains("最少=10步")
+            },
+        )
+        assertTrue(MediaSendLog.snapshot().any { it.contains("滚轮小步=10") })
         transport.events.clear()
+
+        // 按住超过一轮后抬手立即停止，不多发。
+        assertTrue(controller.onActionDown(MediaAction.NEXT))
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 11L)
+        runCurrent()
+        val heldCount = transport.events.size
+        assertTrue("按住时持续发送小步: $heldCount", heldCount >= MediaDefaults.SHORT_WHEEL_STEPS + 1)
+        controller.onActionUp(MediaAction.NEXT)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(heldCount, transport.events.size)
+        transport.events.clear()
+
+        // 上一条默认：同一条长行程，方向相反（每次 +1）。
+        assertTrue(controller.onActionDown(MediaAction.PREV))
+        runCurrent()
+        controller.onActionUp(MediaAction.PREV)
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 10L)
+        runCurrent()
+        assertEquals(List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:1" }, transport.events)
+        MediaSendLog.clear()
+    }
+
+    @Test
+    fun shortVideoGestureSendsWheelLongStrokeMousePlayPauseAndSeekKeys() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
+
         assertTrue(controller.onGestureAction(MediaAction.PLAY_PAUSE))
-        assertEquals(listOf("consumer:0xcd"), transport.events)
+        assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        runCurrent()
+        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
+        transport.events.clear()
+
+        // 上滑=下一条：连续多个小步滚轮报告，抬手停止并保证一轮长行程。
+        assertTrue(controller.onGestureAction(MediaAction.NEXT))
+        runCurrent()
+        assertEquals(listOf("wheel:-1"), transport.events)
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 2L)
+        runCurrent()
+        assertTrue(transport.events.size >= 2)
+        controller.onGestureEnd()
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 12L)
+        runCurrent()
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
+        assertTrue(transport.events.all { it == "wheel:-1" })
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
+        transport.events.clear()
+
+        // 下滑=上一条：反向长行程。
+        assertTrue(controller.onGestureAction(MediaAction.PREV))
+        controller.onGestureEnd()
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 12L)
+        runCurrent()
+        assertEquals(List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:1" }, transport.events)
+        transport.events.clear()
+
+        // 快退/快进已纳入短视频矩阵：默认按住左/右方向键，抬手释放。
+        assertTrue(controller.onGestureAction(MediaAction.REWIND))
+        assertEquals(listOf("key:0x50:down"), transport.events)
+        controller.onGestureCancelled()
+        assertEquals(listOf("key:0x50:down", "key:0x50:up"), transport.events)
+        transport.events.clear()
+        assertTrue(controller.onGestureAction(MediaAction.FAST_FORWARD))
+        assertEquals(listOf("key:0x4f:down"), transport.events)
+        controller.onGestureCancelled()
+        assertEquals(listOf("key:0x4f:down", "key:0x4f:up"), transport.events)
+    }
+
+    @Test
+    fun shortVideoSeekAndBrightnessAndSpeedCandidatesUseDeclaredChannels() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        val short = profile(MediaDefaults.SHORT_VIDEO_ID)
+        controller.setProfile(short)
+
+        // 快退：系统快退键 0xB4（报告 4，描述符已声明）可以测试发送。
+        val rewindConsumer = MediaDefaults.candidatesFor(MediaAction.REWIND, short)
+            .first { it.channel == MediaChannel.CONSUMER }
+        assertEquals(0xB4, rewindConsumer.consumerUsage)
+        assertTrue(controller.testBinding(MediaAction.REWIND, rewindConsumer, source = "测试"))
+        assertEquals(listOf("consumer:0xb4"), transport.events)
         advanceTimeBy(MediaActionController.CONSUMER_GESTURE_HOLD_MILLIS)
         runCurrent()
-        assertEquals(listOf("consumer:0xcd", "consumer:release"), transport.events)
-        // 短视频不支持快进/快退：手势不发送。
+        assertEquals(listOf("consumer:0xb4", "consumer:release"), transport.events)
         transport.events.clear()
-        assertFalse(controller.onGestureAction(MediaAction.REWIND))
-        assertFalse(controller.onGestureAction(MediaAction.FAST_FORWARD))
-        assertTrue(transport.events.isEmpty())
+
+        // 快进：系统快进键 0xB3。
+        val forwardConsumer = MediaDefaults.candidatesFor(MediaAction.FAST_FORWARD, short)
+            .first { it.channel == MediaChannel.CONSUMER }
+        assertEquals(0xB3, forwardConsumer.consumerUsage)
+        assertTrue(controller.testBinding(MediaAction.FAST_FORWARD, forwardConsumer, source = "测试"))
+        assertEquals(listOf("consumer:0xb3"), transport.events)
+        advanceTimeBy(MediaActionController.CONSUMER_GESTURE_HOLD_MILLIS)
+        runCurrent()
+        transport.events.clear()
+
+        // 亮度：系统亮度键 0x6F/0x70。
+        val brightnessUp = MediaDefaults.candidatesFor(MediaAction.BRIGHTNESS_UP, short).single()
+        assertEquals(0x6F, brightnessUp.consumerUsage)
+        assertTrue(controller.testBinding(MediaAction.BRIGHTNESS_UP, brightnessUp, source = "测试"))
+        assertEquals(listOf("consumer:0x6f"), transport.events)
+        advanceTimeBy(MediaActionController.CONSUMER_GESTURE_HOLD_MILLIS)
+        runCurrent()
+        transport.events.clear()
+
+        // 倍速默认：鼠标左键点击倍速菜单（报告 2，保持至少 45 毫秒）。
+        assertTrue(controller.onActionDown(MediaAction.SPEED))
+        assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        runCurrent()
+        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
+        transport.events.clear()
+
+        // 修复弹窗测试候选滚轮：走完整一轮长行程后自动停止。
+        val wheelCandidate = MediaDefaults.candidatesFor(MediaAction.NEXT, short).first()
+        assertTrue(controller.testBinding(MediaAction.NEXT, wheelCandidate, source = "测试"))
+        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 12L)
+        runCurrent()
+        assertEquals(List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:-1" }, transport.events)
     }
 
     @Test

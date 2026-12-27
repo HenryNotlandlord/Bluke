@@ -400,10 +400,16 @@ class MediaProfileStoreTest {
         val oldWeb = defaults[MediaDefaults.WEB_ID]!!
             .withBinding(MediaAction.SOURCE_SWITCH, MediaDefaults.keyTap(KeyboardLayouts.KEY_F4))
             .withBinding(MediaAction.SPEED, MediaDefaults.keyTap(KeyboardLayouts.KEY_F6))
+        // 上一版短视频内置默认：PageUp/PageDown + 系统播放/暂停键 0xCD，且没有快退/快进/倍速/亮度绑定。
         val oldShort = defaults[MediaDefaults.SHORT_VIDEO_ID]!!
-            .withBinding(MediaAction.PREV, MediaDefaults.wheel(MediaDefaults.SHORT_WHEEL_STEPS))
-            .withBinding(MediaAction.NEXT, MediaDefaults.wheel(-MediaDefaults.SHORT_WHEEL_STEPS))
-            .withBinding(MediaAction.PLAY_PAUSE, MediaDefaults.keyTap(KeyboardLayouts.KEY_SPACE))
+            .withBinding(MediaAction.PREV, MediaDefaults.keyTap(KeyboardLayouts.KEY_PAGEUP))
+            .withBinding(MediaAction.NEXT, MediaDefaults.keyTap(KeyboardLayouts.KEY_PAGEDOWN))
+            .withBinding(MediaAction.PLAY_PAUSE, MediaDefaults.consumer(MediaAction.PLAY_PAUSE))
+            .withBinding(MediaAction.REWIND, ActionBinding())
+            .withBinding(MediaAction.FAST_FORWARD, ActionBinding())
+            .withBinding(MediaAction.SPEED, ActionBinding())
+            .withBinding(MediaAction.BRIGHTNESS_UP, ActionBinding())
+            .withBinding(MediaAction.BRIGHTNESS_DOWN, ActionBinding())
         val oldSystem = defaults[MediaDefaults.SYSTEM_ID]!!
             .withBinding(MediaAction.VIDEO_FULLSCREEN, MediaDefaults.keyTap(KeyboardLayouts.KEY_F))
         val customShort = defaults[MediaDefaults.SHORT_VIDEO_ID]!!.copy(
@@ -422,17 +428,26 @@ class MediaProfileStoreTest {
             .withAddedProfile(customShort)
         val decoded = MediaProfileJson.decode(MediaProfileJson.encode(old)).getOrThrow()
 
-        // 旧内置通用网页的 F4/F6 默认被去掉；旧内置短视频刷新为 PageUp/PageDown + 系统播放/暂停键；旧内置系统去掉能力外动作。
+        // 旧内置通用网页的 F4/F6 默认被去掉；旧内置短视频刷新为长行程滚轮上下条 + 鼠标左键播放/暂停，
+        // 并补齐快退/快进、倍速、亮度绑定；旧内置系统去掉能力外动作。
         val web = decoded.profileById(MediaDefaults.WEB_ID)!!
         assertFalse(web.binding(MediaAction.SOURCE_SWITCH).isBound)
         assertFalse(web.binding(MediaAction.SPEED).isBound)
         val short = decoded.profileById(MediaDefaults.SHORT_VIDEO_ID)!!
-        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.NEXT).channel)
-        assertEquals(KeyboardLayouts.KEY_PAGEDOWN, short.binding(MediaAction.NEXT).keyCode)
-        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.PREV).channel)
-        assertEquals(KeyboardLayouts.KEY_PAGEUP, short.binding(MediaAction.PREV).keyCode)
-        assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.PLAY_PAUSE).channel)
-        assertEquals(0xCD, short.binding(MediaAction.PLAY_PAUSE).consumerUsage)
+        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.NEXT).channel)
+        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
+        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.NEXT).repeatIntervalMs)
+        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.PREV).channel)
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
+        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.PREV).repeatIntervalMs)
+        assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.PLAY_PAUSE).channel)
+        assertEquals(MediaChannel.HOLD_NATIVE, short.binding(MediaAction.REWIND).channel)
+        assertEquals(KeyboardLayouts.KEY_LEFT, short.binding(MediaAction.REWIND).keyCode)
+        assertEquals(MediaChannel.HOLD_NATIVE, short.binding(MediaAction.FAST_FORWARD).channel)
+        assertEquals(KeyboardLayouts.KEY_RIGHT, short.binding(MediaAction.FAST_FORWARD).keyCode)
+        assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.SPEED).channel)
+        assertEquals(0x6F, short.binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
+        assertEquals(0x70, short.binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
         val system = decoded.profileById(MediaDefaults.SYSTEM_ID)!!
         assertFalse(system.binding(MediaAction.VIDEO_FULLSCREEN).isBound)
         assertEquals(MediaChannel.CONSUMER, system.binding(MediaAction.PLAY_PAUSE).channel)
@@ -444,7 +459,7 @@ class MediaProfileStoreTest {
         val custom = decoded.profileById("custom_short_feed")!!
         assertEquals(KeyboardLayouts.KEY_PAGEDOWN, custom.binding(MediaAction.NEXT).keyCode)
 
-        // 自定义副本里的滚轮步数写入并读取后保持不变。
+        // 自定义副本里的滚轮步数与间隔写入并读取后保持不变。
         val customWheel = customShort.copy(
             bindings = customShort.bindings +
                 (MediaAction.NEXT to MediaDefaults.wheel(-MediaDefaults.SHORT_WHEEL_STEPS)),
@@ -454,6 +469,54 @@ class MediaProfileStoreTest {
         assertEquals(
             -MediaDefaults.SHORT_WHEEL_STEPS,
             wheelRoundTrip.profileById("custom_short_feed")!!.binding(MediaAction.NEXT).wheelSteps,
+        )
+        assertEquals(
+            MediaDefaults.WHEEL_INTERVAL_DEFAULT,
+            wheelRoundTrip.profileById("custom_short_feed")!!.binding(MediaAction.NEXT).repeatIntervalMs,
+        )
+    }
+
+    @Test
+    fun firstShortVideoEditDeepCopiesToMineAndRemembersCandidateAndDirectionReversal() {
+        val prefs = newPrefs()
+        val store = MediaProfileStore(prefs)
+        val start = store.load()
+        val builtIn = start.profileById(MediaDefaults.SHORT_VIDEO_ID)!!
+        assertFalse(builtIn.binding(MediaAction.NEXT).wheelSteps > 0)
+
+        // “没反应，换下一个”：下一条从滚轮向下切到反向滚轮向上；首次修改生成自定义副本并记住。
+        val reversedWheel = MediaDefaults.nextCandidate(MediaAction.NEXT, builtIn, builtIn.binding(MediaAction.NEXT))!!
+        assertEquals(MediaChannel.WHEEL, reversedWheel.channel)
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, reversedWheel.wheelSteps)
+        val edited = store.saveBindingEdit(start, MediaDefaults.SHORT_VIDEO_ID, MediaAction.NEXT, reversedWheel)
+        assertEquals(
+            -MediaDefaults.SHORT_WHEEL_STEPS,
+            edited.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.NEXT).wheelSteps,
+        )
+        val copy = edited.activeProfile(HostFamily.OTHER)
+        assertFalse(copy.builtIn)
+        assertEquals(MediaDefaults.SHORT_VIDEO_ID, copy.baseProfileId)
+        assertEquals(reversedWheel, copy.binding(MediaAction.NEXT))
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, copy.binding(MediaAction.PREV).wheelSteps)
+        val reloaded = MediaProfileStore(prefs).load()
+        val reloadedCopy = reloaded.profileById(copy.id)!!
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, reloadedCopy.binding(MediaAction.NEXT).wheelSteps)
+        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, reloadedCopy.binding(MediaAction.NEXT).repeatIntervalMs)
+
+        // 快退改到系统快退键 0xB4 后也记住（短视频允许候选发送已声明的 0xB4）。
+        val rewindConsumer = MediaDefaults.candidatesFor(MediaAction.REWIND, reloadedCopy)
+            .first { it.channel == MediaChannel.CONSUMER }
+        assertEquals(0xB4, rewindConsumer.consumerUsage)
+        val editedSeek = store.saveBindingEdit(reloaded, copy.id, MediaAction.REWIND, rewindConsumer)
+        val savedSeek = MediaProfileStore(prefs).load().profileById(copy.id)!!.binding(MediaAction.REWIND)
+        assertEquals(MediaChannel.CONSUMER, savedSeek.channel)
+        assertEquals(0xB4, savedSeek.consumerUsage)
+
+        // 恢复默认回到长行程滚轮。
+        val restored = store.restoreBinding(editedSeek, copy.id, MediaAction.NEXT)
+        assertEquals(
+            MediaDefaults.wheel(-MediaDefaults.SHORT_WHEEL_STEPS),
+            restored.profileById(copy.id)!!.binding(MediaAction.NEXT),
         )
     }
 

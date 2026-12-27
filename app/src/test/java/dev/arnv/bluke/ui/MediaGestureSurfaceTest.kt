@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -238,7 +239,7 @@ class MediaGestureSurfaceTest {
     }
 
     @Test
-    fun shortVideoSwipeUpAndDownEachSendsOnePageKeyFromCurrentBinding() {
+    fun shortVideoSwipeUpAndDownSendsLongStrokeWheelBursts() {
         val transport = RecordingTransport()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
@@ -259,13 +260,50 @@ class MediaGestureSurfaceTest {
             swipeUp(startY = bottom - 20f, endY = top + 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        assertEquals(listOf("key:0x4e:down", "key:0x4e:up"), transport.events)
+        idleMainLooper(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 14L)
+        assertEquals(
+            "一次上滑发一整轮小步滚轮向下: ${transport.events}",
+            List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:-1" },
+            transport.events,
+        )
+        idleMainLooper(500)
+        assertEquals("抬手后发满一轮就停", MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
         transport.events.clear()
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
             swipeDown(startY = top + 20f, endY = bottom - 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        assertEquals(listOf("key:0x4b:down", "key:0x4b:up"), transport.events)
+        idleMainLooper(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 14L)
+        assertEquals(
+            "一次下滑发一整轮小步滚轮向上: ${transport.events}",
+            List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:1" },
+            transport.events,
+        )
+    }
+
+    @Test
+    fun shortVideoTapSendsMouseClickAtCenterWithMinimumHold() {
+        val transport = RecordingTransport()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(shortProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = shortProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("mouse:down"), transport.events)
+        idleMainLooper(MediaActionController.DEFAULT_TAP_HOLD_MILLIS + 30)
+        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
     }
 
     @Test
@@ -297,17 +335,17 @@ class MediaGestureSurfaceTest {
             up()
         }
         composeTestRule.waitForIdle()
+        idleMainLooper(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 14L)
         assertEquals(
-            "一次滑动只触发一次整页切换: ${transport.events}",
-            listOf("key:0x4e:down", "key:0x4e:up"),
+            "一次滑动只触发一轮长行程: ${transport.events}",
+            List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:-1" },
             transport.events,
         )
     }
 
     @Test
-    fun shortVideoLeftRightSwipeIsNotSupportedShowsHintAndDoesNotSend() {
+    fun shortVideoLeftRightSwipeSendsSeekHoldAndReleases() {
         val transport = RecordingTransport()
-        val vibrations = mutableListOf<Long>()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
             val controller = remember {
@@ -318,7 +356,7 @@ class MediaGestureSurfaceTest {
                     profile = shortProfile,
                     config = MediaGestureConfig(sensitivity = 1f),
                     controller = controller,
-                    triggerVibration = { vibrations += it },
+                    triggerVibration = {},
                     onExit = {},
                 )
             }
@@ -327,14 +365,21 @@ class MediaGestureSurfaceTest {
             swipeLeft(startX = right - 20f, endX = left + 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        assertTrue("短视频左右滑不应发送: ${transport.events}", transport.events.isEmpty())
-        composeTestRule.onNodeWithText("当前场景不支持：快退").assertExists()
-        idleMainLooper(150)
-        assertEquals(listOf(22L, 22L), vibrations)
+        assertEquals("key:0x50:down", transport.events.firstOrNull())
+        idleMainLooper(MediaActionController.DEFAULT_GESTURE_HOLD_MILLIS + 30)
+        assertEquals("key:0x50:up", transport.events.last())
+        transport.events.clear()
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            swipeRight(startX = left + 20f, endX = right - 20f, durationMillis = 100)
+        }
+        composeTestRule.waitForIdle()
+        assertEquals("key:0x4f:down", transport.events.firstOrNull())
+        idleMainLooper(MediaActionController.DEFAULT_GESTURE_HOLD_MILLIS + 30)
+        assertEquals("key:0x4f:up", transport.events.last())
     }
 
     @Test
-    fun shortVideoOverlayHintIsScenarioAwareAndHasNoSeekHint() {
+    fun shortVideoOverlayHintIsScenarioAwareAndLegendListsSeekCandidates() {
         val transport = RecordingTransport()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
@@ -352,8 +397,10 @@ class MediaGestureSurfaceTest {
             }
         }
         composeTestRule.onNodeWithText("上滑 下一个 · 下滑 上一个 · 单击 播放/暂停").assertExists()
-        composeTestRule.onNodeWithText("快退", substring = true).assertDoesNotExist()
-        composeTestRule.onNodeWithText("快进", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithTag("media_gesture_help_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("左滑 快退", substring = true).assertExists()
+        composeTestRule.onNodeWithText("右滑 快进", substring = true).assertExists()
     }
 
     @Test

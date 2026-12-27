@@ -118,8 +118,9 @@ object MediaProfileJson {
             val latestDefaults = MediaDefaults.defaultProfiles().associateBy { it.id }
             val K = dev.arnv.bluke.ui.KeyboardLayouts
             fun needsLegacyRefresh(profile: MediaProfile): Boolean = when (profile.id) {
-                // 旧短视频内置默认（滚轮 ±6、方向键、空格播放暂停、未绑定）以及能力外绑定
-                // 刷新为最新默认：PageDown/PageUp 上下条 + 系统播放/暂停键 0xCD。
+                // 旧短视频内置默认（滚轮 ±6、方向键、空格播放暂停、PageDown/PageUp、系统播放/暂停键 0xCD、未绑定）
+                // 刷新为最新默认：长行程连续小步滚轮上下条 + 鼠标左键点击画面中心播放/暂停，
+                // 并补齐快退/快进、倍速、亮度绑定。
                 MediaDefaults.SHORT_VIDEO_ID -> {
                     val latest = latestDefaults[MediaDefaults.SHORT_VIDEO_ID]
                     latest == null || profile.bindings != latest.bindings
@@ -363,6 +364,11 @@ object MediaProfileJson {
                     MediaAction.PREV -> MediaDefaults.SHORT_WHEEL_STEPS
                     else -> -MediaDefaults.SHORT_WHEEL_STEPS
                 },
+                repeatIntervalMs = (if (previous.channel == MediaChannel.WHEEL) {
+                    previous.repeatIntervalMs
+                } else {
+                    MediaDefaults.WHEEL_INTERVAL_DEFAULT
+                }).coerceIn(MediaDefaults.PULSE_INTERVAL_MIN, MediaDefaults.PULSE_INTERVAL_MAX),
             )
             MediaChannel.MOUSE_CLICK -> ActionBinding(channel = MediaChannel.MOUSE_CLICK)
         }
@@ -374,7 +380,9 @@ object MediaProfileJson {
         profile: MediaProfile,
     ): Int? {
         if (action != MediaAction.REWIND && action != MediaAction.FAST_FORWARD) return null
-        if (profile.category != ProfileCategory.LOCAL_PLAYER) {
+        val seekAllowed = profile.category == ProfileCategory.LOCAL_PLAYER ||
+            MediaDefaults.presetCategory(profile) == ProfileCategory.SHORT_VIDEO
+        if (!seekAllowed) {
             return previousUsage?.takeIf { !dev.arnv.bluke.bluetooth.isLocalPlayerOnlyConsumerUsage(it) }
         }
         return previousUsage ?: MediaDefaults.defaultConsumerUsage(action)

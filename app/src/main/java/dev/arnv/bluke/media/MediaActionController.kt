@@ -82,6 +82,11 @@ class MediaActionController(
     private var repeatJob: Job? = null
     private var watchdogJob: Job? = null
     private var autoStopJob: Job? = null
+    private var wheelJob: Job? = null
+    private var wheelSent: Int = 0
+    private var wheelMinimum: Int = 0
+    private var wheelReleasePending: Boolean = false
+    private var wheelReleaseLog: Boolean = false
 
     fun setProfile(newProfile: MediaProfile) {
         releaseAll()
@@ -107,7 +112,7 @@ class MediaActionController(
 
     /** 按下按钮/硬件键开始动作。返回 false 表示当前预设未绑定或无效，且没有发任何东西。 */
     fun onActionDown(action: MediaAction, source: String = "按钮"): Boolean {
-        releaseActive()
+        releaseActive(force = true)
         val binding = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
         return startAction(action, binding, source)
     }
@@ -115,12 +120,13 @@ class MediaActionController(
     /**
      * 松开按钮结束当前动作，只释放当前动作按下的部分。
      * 单击类绑定（按键/鼠标左键）由短按时长定时释放，保证主机看到完整的按下→释放间隔。
+     * 滚轮长行程抬手停止连续发送；已发小步不足一轮时补满一轮再停。
      */
     fun onActionUp(action: MediaAction) {
         val current = active ?: return
         if (current.action != action) return
         if (isMinimumHoldChannel(current.binding.channel)) return
-        releaseActive()
+        releaseActive(force = false)
     }
 
     private fun isMinimumHoldChannel(channel: MediaChannel): Boolean =
@@ -131,7 +137,7 @@ class MediaActionController(
      * 未绑定或不支持的动作不发送并返回 false（手势层据此轻提示并双短震）。
      */
     fun onGestureAction(action: MediaAction): Boolean {
-        releaseActive()
+        releaseActive(force = true)
         val binding = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
         if (!startAction(action, binding, "手势")) return false
         if (binding.channel == MediaChannel.WHEEL || isMinimumHoldChannel(binding.channel)) return true
@@ -144,16 +150,34 @@ class MediaActionController(
         autoStopJob?.cancel()
         autoStopJob = scope.launch {
             delay(hold)
-            if (gen == generation) releaseActive(logRelease = false)
+            if (gen == generation) releaseActive(force = true, logRelease = false)
         }
         return true
     }
 
-    /** 手势取消或多指时收尾：点击类让它按最短时长自然收尾，其余立即释放，避免卡键。 */
+    /**
+     * 手势抬手：滚轮长行程立即停止连续发送；若已发小步不足一轮，补满一轮后停止。
+     * 其余手势通道保持原有定时收尾，不在这里提前松开。
+     */
+    fun onGestureEnd(action: MediaAction? = null) {
+        val current = active ?: return
+        if (current.binding.channel != MediaChannel.WHEEL) return
+        if (action != null && current.action != action) return
+        releaseActive(force = false, logRelease = false)
+    }
+
+    /**
+     * 手势取消或多指时收尾：点击类让它按最短时长自然收尾；
+     * 滚轮长行程补满一轮后停止（滑出边缘也不算“只动一点”）；其余立即释放，避免卡键。
+     */
     fun onGestureCancelled() {
         val current = active ?: return
+        if (current.binding.channel == MediaChannel.WHEEL) {
+            releaseActive(force = false, logRelease = false)
+            return
+        }
         if (isMinimumHoldChannel(current.binding.channel)) return
-        releaseActive()
+        releaseActive(force = true)
     }
 
     /**
@@ -161,16 +185,21 @@ class MediaActionController(
      * 与保存后的发送走同一条底层路径。
      */
     fun testBinding(action: MediaAction, binding: ActionBinding, source: String = "测试"): Boolean {
-        releaseActive()
+        releaseActive(force = true)
         if (!binding.isBound) return false
         if (MediaDefaults.validateBinding(binding, profile) != null) return false
         if (!startAction(action, binding, source)) return false
-        if (binding.channel == MediaChannel.WHEEL || isMinimumHoldChannel(binding.channel)) return true
+        if (binding.channel == MediaChannel.WHEEL) {
+            // 一次测试发送一整轮长行程：连续发满最少小步后自动停止。
+            releaseActive(force = false, logRelease = false)
+            return true
+        }
+        if (isMinimumHoldChannel(binding.channel)) return true
         val gen = generation
         autoStopJob?.cancel()
         autoStopJob = scope.launch {
             delay(if (binding.channel == MediaChannel.CONSUMER) CONSUMER_GESTURE_HOLD_MILLIS else TEST_HOLD_MILLIS)
-            if (gen == generation) releaseActive(logRelease = false)
+            if (gen == generation) releaseActive(force = true, logRelease = false)
         }
         return true
     }
@@ -183,10 +212,10 @@ class MediaActionController(
 
     /** 释放当前动作按下的部分；任何时刻都可安全调用。 */
     fun releaseActive() {
-        releaseActive(logRelease = true)
+        releaseActive(force = true)
     }
 
-    private fun releaseActive(logRelease: Boolean) {
+    private fun releaseActive(force: Boolean, logRelease: Boolean = true) {
         autoStopJob?.cancel()
         autoStopJob = null
         repeatJob?.cancel()
@@ -194,6 +223,18 @@ class MediaActionController(
         watchdogJob?.cancel()
         watchdogJob = null
         val current = active
+        if (current != null && current.binding.channel == MediaChannel.WHEEL) {
+            if (!force && wheelSent < wheelMinimum) {
+                // 一次点击/一次滑动至少发满一轮长行程，避免只动一点；
+                // 抬手后不再继续加量，发满这一轮就停。
+                wheelReleasePending = true
+                wheelReleaseLog = logRelease
+                return
+            }
+            wheelJob?.cancel()
+            wheelJob = null
+            wheelReleasePending = false
+        }
         active = null
         generation++
         if (current == null) return
@@ -219,7 +260,7 @@ class MediaActionController(
 
     /** 只释放媒体层归属的按键、修饰键与系统媒体键；不触发全局释放。 */
     fun releaseAll() {
-        releaseActive(logRelease = false)
+        releaseActive(force = true, logRelease = false)
         autoStopJob?.cancel()
         autoStopJob = null
         generation++
@@ -258,9 +299,23 @@ class MediaActionController(
             MediaChannel.WHEEL -> {
                 val steps = binding.wheelSteps
                 if (steps == 0) return false
-                transport.sendWheel(steps)
-                log(action, binding, "滚轮步数=$steps", source)
-                return true
+                val total = kotlin.math.abs(steps)
+                val step = if (steps > 0) 1 else -1
+                val interval = binding.repeatIntervalMs.coerceIn(
+                    MediaDefaults.PULSE_INTERVAL_MIN, MediaDefaults.PULSE_INTERVAL_MAX,
+                ).toLong()
+                wheelSent = 0
+                wheelMinimum = total
+                wheelReleasePending = false
+                wheelReleaseLog = false
+                active = Active(action, binding, gen)
+                log(
+                    action, binding,
+                    "滚轮步数=$steps 小步值=$step 最少=${total}步 间隔=${interval}毫秒",
+                    source,
+                )
+                startWheelLoop(gen, action, binding, step, total, interval, source)
+                startWatchdog(gen)
             }
             MediaChannel.HOLD_NATIVE -> {
                 val key = binding.keyCode ?: return false
@@ -321,8 +376,51 @@ class MediaActionController(
         autoStopJob?.cancel()
         autoStopJob = scope.launch {
             delay(minimumTapHoldMillis)
-            if (gen == generation) releaseActive(logRelease = false)
+            if (gen == generation) releaseActive(force = true, logRelease = false)
         }
+    }
+
+    /**
+     * 滚轮长行程：每次只发一个小步报告（±1），按间隔连续发送，模拟真实滚轮滑过较长距离。
+     * 按住/持续滑动时继续发送；抬手后若不足最少步数就补满一轮再停，达到后立即停。
+     */
+    private fun startWheelLoop(
+        gen: Long,
+        action: MediaAction,
+        binding: ActionBinding,
+        step: Int,
+        minimum: Int,
+        interval: Long,
+        source: String,
+    ) {
+        wheelJob?.cancel()
+        wheelJob = scope.launch {
+            var sent = 0
+            while (isActive && gen == generation) {
+                transport.sendWheel(step)
+                sent++
+                wheelSent = sent
+                MediaSendLog.add(
+                    "来源=$source 预设=${profile.name} 动作=${action.id} 方式=wheel 报告2 " +
+                        "滚轮小步=$sent 步值=$step 最少=${minimum}步 间隔=${interval}毫秒 修饰位图=0x00",
+                )
+                if (sent >= wheelMinimum && wheelReleasePending) {
+                    finishWheelRelease(gen)
+                    break
+                }
+                delay(interval)
+            }
+        }
+    }
+
+    private fun finishWheelRelease(gen: Long) {
+        if (gen != generation) return
+        val current = active ?: return
+        active = null
+        generation++
+        wheelJob = null
+        wheelReleasePending = false
+        if (wheelReleaseLog) logRelease(current)
     }
 
     private fun startWatchdog(gen: Long) {

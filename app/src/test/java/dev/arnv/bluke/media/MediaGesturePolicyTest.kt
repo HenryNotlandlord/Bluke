@@ -85,8 +85,9 @@ class MediaGesturePolicyTest {
         val shortLegend = mediaGestureLegend(shortVideo)
         assertTrue(shortLegend.contains("上滑 下一个"))
         assertTrue(shortLegend.contains("下滑 上一个"))
-        assertFalse(shortLegend.contains("快退"))
-        assertFalse(shortLegend.contains("快进"))
+        // 短视频已纳入快退/快进候选（未经真机验证），手势说明列出左右滑。
+        assertTrue(shortLegend.contains("左滑 快退"))
+        assertTrue(shortLegend.contains("右滑 快进"))
 
         // 通用/系统媒体（音乐）不显示上下条和快退快进，只显示单击播放/暂停。
         val system = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SYSTEM_ID }

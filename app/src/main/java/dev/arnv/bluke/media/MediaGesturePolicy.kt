@@ -122,7 +122,7 @@ fun mediaGestureHint(profile: MediaProfile? = null): String {
 
 /**
  * 手势区详细说明：只列当前场景支持且会响应的动作，未绑定的动作标注出来。
- * 短视频不显示快退/快进；通用/系统媒体不显示上下条和快退/快进。
+ * 通用/系统媒体（音乐）不显示上下条和快退/快进；短视频支持快退/快进候选，所以会列出左右滑。
  */
 fun mediaGestureLegend(profile: MediaProfile? = null): String {
     val category = MediaDefaults.presetCategory(profile)
@@ -134,9 +134,7 @@ fun mediaGestureLegend(profile: MediaProfile? = null): String {
         profile == null || MediaDefaults.isActionSupported(action, profile)
     val parts = mutableListOf<String>()
     if (allowed(MediaAction.PLAY_PAUSE)) parts += "单击 ${label(MediaAction.PLAY_PAUSE)}"
-    if (category != ProfileCategory.SHORT_VIDEO && category != ProfileCategory.SYSTEM &&
-        category != ProfileCategory.MUSIC
-    ) {
+    if (category != ProfileCategory.SYSTEM && category != ProfileCategory.MUSIC) {
         if (allowed(MediaAction.REWIND)) parts += "左滑 ${label(MediaAction.REWIND)}"
         if (allowed(MediaAction.FAST_FORWARD)) parts += "右滑 ${label(MediaAction.FAST_FORWARD)}"
     }

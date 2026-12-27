@@ -459,7 +459,7 @@ class MediaUiContractTest {
 
     @Test
     @Config(sdk = [36], qualifiers = "w360dp-h780dp-port-xhdpi")
-    fun shortVideoShowsOnlyPageSwitchActionsAndMissingActionsDoNotSend() {
+    fun shortVideoShowsFullActionMatrixAndExcludesFullscreenAndSource() {
         val prefs = context.getSharedPreferences("media-ui-contract-short", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         MediaProfileStore(prefs).save(
@@ -478,11 +478,49 @@ class MediaUiContractTest {
             }
         }
         composeTestRule.waitForIdle()
-        listOf("播放/暂停", "上一个", "下一个", "音量加", "音量减", "静音").forEach { label ->
+        // 短视频/短剧动作矩阵：播放/暂停、上一个/下一个、快退/快进、倍速、亮度±、音量±、静音。
+        listOf(
+            "播放/暂停", "上一个", "下一个", "快退", "快进", "倍速",
+            "亮度加", "亮度减", "音量加", "音量减", "静音",
+        ).forEach { label ->
             composeTestRule.onNodeWithText(label).assertExists()
         }
-        listOf("上一集", "下一集", "快退", "快进", "视频全屏", "亮度加", "亮度减", "换源", "倍速").forEach { label ->
+        listOf("上一集", "下一集", "视频全屏", "换源").forEach { label ->
             composeTestRule.onNodeWithText(label).assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun shortVideoRepairDialogCyclesReverseWheelAndSavesWithGuidance() {
+        val short = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SHORT_VIDEO_ID }
+        val current = short.binding(MediaAction.NEXT)
+        var tested: ActionBinding? = null
+        var saved: ActionBinding? = null
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaRepairDialog(
+                    action = MediaAction.NEXT,
+                    profile = short,
+                    currentBinding = current,
+                    onDismiss = {},
+                    onTest = {
+                        tested = it
+                        true
+                    },
+                    onSave = { saved = it },
+                    onRestoreDefault = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("可试按键 1/8：滚轮向下（长行程）").assertExists()
+        composeTestRule.onNodeWithText("测试发送").performClick()
+        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, tested!!.wheelSteps)
+        composeTestRule.onNodeWithText("没反应，换下一个").performClick()
+        composeTestRule.onNodeWithText("可试按键 2/8：滚轮向上（长行程）").assertExists()
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, tested!!.wheelSteps)
+        composeTestRule.onNodeWithText("这个有效，保存").performClick()
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, saved!!.wheelSteps)
+        composeTestRule.onNodeWithText("该App可能不支持外部键", substring = true).assertExists()
+        composeTestRule.onNodeWithText("触控板", substring = true).assertExists()
     }
 }

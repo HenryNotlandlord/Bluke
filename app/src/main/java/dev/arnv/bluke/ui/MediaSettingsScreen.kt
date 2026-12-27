@@ -306,7 +306,19 @@ fun MediaSettingsScreen(
                                 )
                                 if (action == MediaAction.BRIGHTNESS_UP || action == MediaAction.BRIGHTNESS_DOWN) {
                                     Text(
-                                        "走系统亮度键；主机不接受时请换其他按键",
+                                        if (category == dev.arnv.bluke.media.ProfileCategory.SHORT_VIDEO) {
+                                            "走系统亮度键（描述符已声明）；主机不接受时请换触控板或主机侧亮度调节"
+                                        } else {
+                                            "走系统亮度键；主机不接受时请换其他按键"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else if (action == MediaAction.SPEED &&
+                                    category == dev.arnv.bluke.media.ProfileCategory.SHORT_VIDEO
+                                ) {
+                                    Text(
+                                        "倍速多为界面菜单，通常无标准快捷键；请切触控板/鼠标点击倍速菜单（未经真机验证）",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
