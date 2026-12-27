@@ -37,10 +37,12 @@ class MediaGesturePolicyTest {
 
     @Test
     fun slowOrSmallMovementDoesNotTriggerSwipe() {
-        // 40dp in 120ms = 333dp/s, below the 600dp/s threshold.
-        assertEquals(MediaGesture.NONE, classifyMediaGesture(-40f, 0f, 120, 1, config))
-        // 90dp is a deliberate long drag (>= 1.8x threshold), so it still counts as a swipe.
+        // 20dp in 120ms is below the 28dp swipe distance threshold.
+        assertEquals(MediaGesture.NONE, classifyMediaGesture(-20f, 0f, 120, 1, config))
+        // 90dp is a deliberate long drag (>= 1.5x threshold), so it still counts as a swipe.
         assertEquals(MediaGesture.SWIPE_LEFT, classifyMediaGesture(-90f, 0f, 600, 1, config))
+        // 45dp slow drag also reaches the deliberate 42dp threshold.
+        assertEquals(MediaGesture.SWIPE_LEFT, classifyMediaGesture(-45f, 0f, 600, 1, config))
         // A near-still slow hold stays a long press and is ignored.
         assertEquals(MediaGesture.LONG_PRESS, classifyMediaGesture(-10f, 0f, 600, 1, config))
         assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS))
@@ -63,9 +65,9 @@ class MediaGesturePolicyTest {
 
     @Test
     fun sensitivityScalesThresholds() {
-        assertEquals(MediaGesture.NONE, classifyMediaGesture(-40f, 0f, 120, 1, config))
+        assertEquals(MediaGesture.NONE, classifyMediaGesture(-20f, 0f, 120, 1, config))
         val sensitive = config.copy(sensitivity = 2f)
-        assertEquals(MediaGesture.SWIPE_LEFT, classifyMediaGesture(-40f, 0f, 120, 1, sensitive))
+        assertEquals(MediaGesture.SWIPE_LEFT, classifyMediaGesture(-20f, 0f, 120, 1, sensitive))
     }
 
     @Test
@@ -83,9 +85,27 @@ class MediaGesturePolicyTest {
         val shortLegend = mediaGestureLegend(shortVideo)
         assertTrue(shortLegend.contains("上滑 下一个"))
         assertTrue(shortLegend.contains("下滑 上一个"))
+        assertFalse(shortLegend.contains("快退"))
+        assertFalse(shortLegend.contains("快进"))
+
+        // 通用/系统媒体（音乐）不显示上下条和快退快进，只显示单击播放/暂停。
+        val system = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SYSTEM_ID }
+        val systemLegend = mediaGestureLegend(system)
+        assertEquals("单击 播放/暂停", systemLegend)
+        assertFalse(systemLegend.contains("上滑"))
+        assertFalse(systemLegend.contains("下滑"))
 
         val blank = MediaProfile("blank", "空白场景", ProfileCategory.CUSTOM, false, emptyMap(), baseProfileId = null)
         assertTrue(mediaGestureLegend(blank).contains("未绑定"))
+
+        // 主提示按场景能力动态显示。
+        assertEquals("上滑 下一个 · 下滑 上一个 · 单击 播放/暂停", mediaGestureHint(shortVideo))
+        assertEquals("上滑 下一集 · 下滑 上一集 · 单击 播放/暂停", mediaGestureHint(web))
+        val keke = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.KEKE_SCRIPT_ID }
+        assertEquals("上滑 下一集 · 下滑 上一集 · 单击 播放/暂停", mediaGestureHint(keke))
+        assertEquals("单击 播放/暂停", mediaGestureHint(system))
+        assertFalse(mediaGestureHint(system).contains("上滑"))
+        assertFalse(mediaGestureHint(system).contains("下滑"))
 
         val tip = mediaPresetTip(web, isWebLike = true, gestureEnabled = true)
         assertTrue(tip.contains("先在主机点击视频画面或页面获取焦点"))

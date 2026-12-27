@@ -1,13 +1,14 @@
 package dev.arnv.bluke.ui
 
+import android.os.Looper
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.zIndex
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,19 +19,21 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import dev.arnv.bluke.media.MediaActionController
 import dev.arnv.bluke.media.MediaDefaults
 import dev.arnv.bluke.media.MediaGestureConfig
 import dev.arnv.bluke.media.MediaTransport
-import dev.arnv.bluke.ui.KeyboardLayouts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -40,6 +43,8 @@ class MediaGestureSurfaceTest {
     val composeTestRule = createComposeRule()
 
     private val webProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.WEB_ID }
+    private val shortProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SHORT_VIDEO_ID }
+    private val systemProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SYSTEM_ID }
 
     private class RecordingTransport : MediaTransport {
         val events = mutableListOf<String>()
@@ -49,9 +54,26 @@ class MediaGestureSurfaceTest {
         override fun sendKey(keyCode: Int, isPress: Boolean) {
             events += "key:0x${keyCode.toString(16)}:${if (isPress) "down" else "up"}"
         }
+        override fun sendWheel(steps: Int) {
+            events += "wheel:$steps"
+        }
+        override fun sendMouseClick(isPress: Boolean) {
+            events += "mouse:${if (isPress) "down" else "up"}"
+        }
         override fun releaseAll() {
             // Reset is counted by the controller; not part of the key event stream.
         }
+    }
+
+    /** Run delayed coroutine releases (Handler.postDelayed) on the Robolectric main looper. */
+    private fun idleMainLooper(millis: Long) {
+        composeTestRule.mainClock.advanceTimeBy(millis)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+        composeTestRule.waitForIdle()
+    }
+
+    private fun assertTapEvents(events: List<String>, down: String, up: String) {
+        assertEquals(listOf(down, up), events)
     }
 
     @Test
@@ -85,7 +107,7 @@ class MediaGestureSurfaceTest {
     }
 
     @Test
-    fun enabledTapSendsPlayPauseTap() {
+    fun enabledTapSendsPlayPauseTapWithShortHold() {
         val transport = RecordingTransport()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
@@ -104,11 +126,13 @@ class MediaGestureSurfaceTest {
         }
         composeTestRule.onNodeWithTag("media_gesture_surface").performClick()
         composeTestRule.waitForIdle()
-        assertEquals(listOf("key:0x2c:down", "key:0x2c:up"), transport.events)
+        assertEquals(listOf("key:0x2c:down"), transport.events)
+        idleMainLooper(MediaActionController.DEFAULT_TAP_HOLD_MILLIS + 30)
+        assertTapEvents(transport.events, "key:0x2c:down", "key:0x2c:up")
     }
 
     @Test
-    fun enabledSwipeLeftSendsRewindHold() {
+    fun enabledSwipeLeftSendsRewindHoldAndReleasesAfterHold() {
         val transport = RecordingTransport()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
@@ -131,6 +155,8 @@ class MediaGestureSurfaceTest {
         }
         composeTestRule.waitForIdle()
         assertEquals("events=${transport.events}", "key:0x50:down", transport.events.firstOrNull())
+        idleMainLooper(MediaActionController.DEFAULT_GESTURE_HOLD_MILLIS + 30)
+        assertEquals("key:0x50:up", transport.events.last())
     }
 
     @Test
@@ -162,11 +188,12 @@ class MediaGestureSurfaceTest {
         // Tap in the pad: real gesture reaches pad and sends play/pause, under button gets nothing.
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performClick()
         composeTestRule.waitForIdle()
-        assertEquals(listOf("key:0x2c:down", "key:0x2c:up"), transport.events)
+        idleMainLooper(MediaActionController.DEFAULT_TAP_HOLD_MILLIS + 30)
+        assertTapEvents(transport.events, "key:0x2c:down", "key:0x2c:up")
         assertEquals(0, underClicks)
         // Tap on the scrim title area (not pad, not exit): consumed, under button still gets nothing.
         composeTestRule.onNodeWithTag("media_gesture_overlay").performTouchInput {
-            click(androidx.compose.ui.geometry.Offset(20f, 20f))
+            click(Offset(20f, 20f))
         }
         composeTestRule.waitForIdle()
         assertEquals(0, underClicks)
@@ -211,8 +238,7 @@ class MediaGestureSurfaceTest {
     }
 
     @Test
-    fun shortVideoSwipeUpAndDownEachSendsOneFullPageKeyFromCurrentBinding() {
-        val shortProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SHORT_VIDEO_ID }
+    fun shortVideoSwipeUpAndDownEachSendsOneFullPageWheelFromCurrentBinding() {
         val transport = RecordingTransport()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
@@ -233,17 +259,136 @@ class MediaGestureSurfaceTest {
             swipeUp(startY = bottom - 20f, endY = top + 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        val down = "key:0x${KeyboardLayouts.KEY_PAGEDOWN.toString(16)}:down"
-        val downUp = "key:0x${KeyboardLayouts.KEY_PAGEDOWN.toString(16)}:up"
-        assertEquals(listOf(down, downUp), transport.events)
+        assertEquals(
+            listOf("wheel:${-MediaDefaults.SHORT_WHEEL_STEPS}"),
+            transport.events,
+        )
         transport.events.clear()
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
             swipeDown(startY = top + 20f, endY = bottom - 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        val up = "key:0x${KeyboardLayouts.KEY_PAGEUP.toString(16)}:down"
-        val upUp = "key:0x${KeyboardLayouts.KEY_PAGEUP.toString(16)}:up"
-        assertEquals(listOf(up, upUp), transport.events)
+        assertEquals(
+            listOf("wheel:${MediaDefaults.SHORT_WHEEL_STEPS}"),
+            transport.events,
+        )
+    }
+
+    @Test
+    fun singleLongSwipeWithManyMoveEventsTriggersOnlyOneAction() {
+        val transport = RecordingTransport()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(shortProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = shortProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            val start = center
+            down(start)
+            repeat(8) {
+                advanceEventTime(16)
+                moveBy(Offset(0f, -40f))
+            }
+            advanceEventTime(16)
+            up()
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(
+            "一次滑动只触发一次整页切换: ${transport.events}",
+            listOf("wheel:${-MediaDefaults.SHORT_WHEEL_STEPS}"),
+            transport.events,
+        )
+    }
+
+    @Test
+    fun shortVideoLeftRightSwipeIsNotSupportedShowsHintAndDoesNotSend() {
+        val transport = RecordingTransport()
+        val vibrations = mutableListOf<Long>()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(shortProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = shortProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = { vibrations += it },
+                    onExit = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            swipeLeft(startX = right - 20f, endX = left + 20f, durationMillis = 100)
+        }
+        composeTestRule.waitForIdle()
+        assertTrue("短视频左右滑不应发送: ${transport.events}", transport.events.isEmpty())
+        composeTestRule.onNodeWithText("当前场景不支持：快退").assertExists()
+        idleMainLooper(150)
+        assertEquals(listOf(22L, 22L), vibrations)
+    }
+
+    @Test
+    fun shortVideoOverlayHintIsScenarioAwareAndHasNoSeekHint() {
+        val transport = RecordingTransport()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(shortProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = shortProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("上滑 下一个 · 下滑 上一个 · 单击 播放/暂停").assertExists()
+        composeTestRule.onNodeWithText("快退", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("快进", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun systemMediaOverlayHintShowsOnlyTapAndNoPrevNext() {
+        val transport = RecordingTransport()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(systemProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = systemProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithText("单击 播放/暂停").assertExists()
+        composeTestRule.onNodeWithText("上滑", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("下滑", substring = true).assertDoesNotExist()
+        // 系统媒体手势上滑映射到下一曲仍是可用动作，但界面不显示上下条提示。
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            swipeUp(startY = bottom - 20f, endY = top + 20f, durationMillis = 100)
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("consumer:0xb5"), transport.events)
     }
 
     @Test
@@ -271,7 +416,7 @@ class MediaGestureSurfaceTest {
         }
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("当前场景未绑定或不支持：播放/暂停").assertExists()
+        composeTestRule.onNodeWithText("当前场景未绑定：播放/暂停").assertExists()
         assertTrue("未绑定时不应发送任何按键: ${transport.events}", transport.events.isEmpty())
     }
 }

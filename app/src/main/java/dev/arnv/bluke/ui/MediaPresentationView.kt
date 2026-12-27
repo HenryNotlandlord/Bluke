@@ -115,6 +115,7 @@ import dev.arnv.bluke.R
 import dev.arnv.bluke.RemoteVolumeKeyHost
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.bluetooth.ConsumerControl
+import dev.arnv.bluke.bluetooth.InputOwner
 import dev.arnv.bluke.media.MediaAction
 import dev.arnv.bluke.media.MediaActionController
 import dev.arnv.bluke.media.MediaDefaults
@@ -124,7 +125,7 @@ import dev.arnv.bluke.media.MediaProfileStore
 import dev.arnv.bluke.media.MediaTransport
 import dev.arnv.bluke.media.MediaVerification
 import dev.arnv.bluke.media.ProfileCategory
-import dev.arnv.bluke.media.mediaGestureLegend
+import dev.arnv.bluke.media.mediaGestureHint
 import dev.arnv.bluke.media.mediaPresetTip
 import dev.arnv.bluke.media.resolveHostFamily
 import dev.arnv.bluke.sound.MouseSoundButton
@@ -329,6 +330,20 @@ internal fun MediaPresentationView(
             transport = object : MediaTransport {
                 override fun sendConsumer(usageId: Int?) = btManager.sendMediaConsumerUsage(usageId)
                 override fun sendKey(keyCode: Int, isPress: Boolean) = btManager.sendMediaKey(keyCode, isPress)
+                override fun sendWheel(steps: Int) = btManager.sendMouseReport(
+                    buttons = 0,
+                    x = 0,
+                    y = 0,
+                    wheel = steps.coerceIn(-127, 127).toByte(),
+                    owner = InputOwner.MEDIA,
+                )
+                override fun sendMouseClick(isPress: Boolean) = btManager.sendMouseReport(
+                    buttons = if (isPress) 1 else 0,
+                    x = 0,
+                    y = 0,
+                    wheel = 0,
+                    owner = InputOwner.MEDIA,
+                )
                 override fun releaseAll() = btManager.releaseMediaInputs()
             },
             scope = mediaScope,
@@ -2109,7 +2124,7 @@ private fun PortraitGesturePanel(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        mediaGestureLegend(profile),
+                        mediaGestureHint(profile).ifBlank { "当前场景未绑定手势动作" },
                         color = RemoteMutedColor,
                         fontSize = 9.sp,
                         lineHeight = 13.sp,

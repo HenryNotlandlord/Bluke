@@ -24,6 +24,14 @@ class MediaActionControllerTest {
             events += "key:0x${keyCode.toString(16)}:${if (isPress) "down" else "up"}"
         }
 
+        override fun sendWheel(steps: Int) {
+            events += "wheel:$steps"
+        }
+
+        override fun sendMouseClick(isPress: Boolean) {
+            events += "mouse:${if (isPress) "down" else "up"}"
+        }
+
         override fun releaseAll() {
             releaseAllCount++
         }
@@ -65,6 +73,13 @@ class MediaActionControllerTest {
             transport.events.clear()
             assertTrue(controller.onActionDown(action, source = "按钮"))
             assertEquals(
+                "先按下，至少保持短按时长再释放",
+                listOf("key:0x${keyCode.toString(16)}:down"),
+                transport.events,
+            )
+            advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+            runCurrent()
+            assertEquals(
                 listOf("key:0x${keyCode.toString(16)}:down", "key:0x${keyCode.toString(16)}:up"),
                 transport.events,
             )
@@ -94,6 +109,9 @@ class MediaActionControllerTest {
         val controller = MediaActionController(transport, this)
         controller.setProfile(profile(MediaDefaults.WEB_ID))
         assertTrue(controller.onActionDown(MediaAction.PLAY_PAUSE))
+        assertEquals(listOf("key:0x2c:down"), transport.events)
+        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        runCurrent()
         assertEquals(listOf("key:0x2c:down", "key:0x2c:up"), transport.events)
         advanceTimeBy(500)
         runCurrent()
@@ -246,6 +264,9 @@ class MediaActionControllerTest {
         controller.onActionUp(MediaAction.REWIND)
         transport.events.clear()
         assertTrue(controller.onActionDown(MediaAction.SOURCE_SWITCH))
+        assertEquals(listOf("key:0x3d:down"), transport.events)
+        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        runCurrent()
         assertEquals(listOf("key:0x3d:down", "key:0x3d:up"), transport.events)
     }
 
@@ -294,6 +315,9 @@ class MediaActionControllerTest {
         transport.events.clear()
         val candidate = MediaDefaults.candidatesFor(MediaAction.PREV, web).first()
         assertTrue(controller.testBinding(MediaAction.PREV, candidate, source = "测试"))
+        assertEquals(listOf("key:0x40:down"), transport.events)
+        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        runCurrent()
         assertEquals(listOf("key:0x40:down", "key:0x40:up"), transport.events)
         assertEquals(KeyboardLayouts.KEY_LBRACKET, controller.currentProfile().binding(MediaAction.PREV).keyCode)
         assertTrue(MediaSendLog.snapshot().any { it.contains("来源=测试") && it.contains("动作=prev") && it.contains("键码=0x40") })
@@ -359,6 +383,51 @@ class MediaActionControllerTest {
         val controller = MediaActionController(transport, this)
         controller.setProfile(profile(MediaDefaults.SYSTEM_ID))
         assertTrue(controller.onGestureAction(MediaAction.PLAY_PAUSE))
+        assertEquals(listOf("consumer:0xcd"), transport.events)
+        advanceTimeBy(MediaActionController.CONSUMER_GESTURE_HOLD_MILLIS)
+        runCurrent()
+        assertEquals(listOf("consumer:0xcd", "consumer:release"), transport.events)
+    }
+
+    @Test
+    fun shortVideoGestureSendsOneWheelReportPerSwipeAndTapHoldsPlayPause() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
+        assertTrue(controller.onGestureAction(MediaAction.NEXT))
+        assertEquals(listOf("wheel:${-MediaDefaults.SHORT_WHEEL_STEPS}"), transport.events)
+        assertTrue(controller.onGestureAction(MediaAction.PREV))
+        assertEquals(listOf("wheel:${-MediaDefaults.SHORT_WHEEL_STEPS}", "wheel:${MediaDefaults.SHORT_WHEEL_STEPS}"), transport.events)
+        transport.events.clear()
+        assertTrue(controller.onGestureAction(MediaAction.PLAY_PAUSE))
+        assertEquals(listOf("key:0x2c:down"), transport.events)
+        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        runCurrent()
+        assertEquals(listOf("key:0x2c:down", "key:0x2c:up"), transport.events)
+        // 短视频不支持快进/快退：手势不发送。
+        transport.events.clear()
+        assertFalse(controller.onGestureAction(MediaAction.REWIND))
+        assertFalse(controller.onGestureAction(MediaAction.FAST_FORWARD))
+        assertTrue(transport.events.isEmpty())
+    }
+
+    @Test
+    fun shortVideoPlayPauseMouseAndConsumerCandidatesSendAndRelease() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        val short = profile(MediaDefaults.SHORT_VIDEO_ID)
+        controller.setProfile(short)
+        val mouse = MediaDefaults.candidatesFor(MediaAction.PLAY_PAUSE, short)
+            .first { it.channel == MediaChannel.MOUSE_CLICK }
+        assertTrue(controller.testBinding(MediaAction.PLAY_PAUSE, mouse, source = "测试"))
+        assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(MediaActionController.DEFAULT_TAP_HOLD_MILLIS)
+        runCurrent()
+        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
+        transport.events.clear()
+        val playConsumer = MediaDefaults.candidatesFor(MediaAction.PLAY_PAUSE, short)
+            .first { it.channel == MediaChannel.CONSUMER }
+        assertTrue(controller.testBinding(MediaAction.PLAY_PAUSE, playConsumer, source = "测试"))
         assertEquals(listOf("consumer:0xcd"), transport.events)
         advanceTimeBy(MediaActionController.CONSUMER_GESTURE_HOLD_MILLIS)
         runCurrent()

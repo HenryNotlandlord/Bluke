@@ -55,6 +55,7 @@ object MediaProfileJson {
         o.put("modifiers", mods)
         o.put("repeatIntervalMs", binding.repeatIntervalMs)
         o.put("comboPulse", binding.comboPulse)
+        if (binding.wheelSteps != 0) o.put("wheelSteps", binding.wheelSteps)
         return o
     }
 
@@ -115,14 +116,32 @@ object MediaProfileJson {
             // 旧版内置系统/短视频预设刷新为最新默认（能力矩阵与整页翻页键修正）；
             // 用户改过的预设会存为副本，其他内置预设的导入/导出保持原样。
             val latestDefaults = MediaDefaults.defaultProfiles().associateBy { it.id }
+            val K = dev.arnv.bluke.ui.KeyboardLayouts
             fun needsLegacyRefresh(profile: MediaProfile): Boolean = when (profile.id) {
-                MediaDefaults.SHORT_VIDEO_ID ->
-                    profile.binding(MediaAction.PREV).keyCode == dev.arnv.bluke.ui.KeyboardLayouts.KEY_UP ||
-                        profile.binding(MediaAction.NEXT).keyCode == dev.arnv.bluke.ui.KeyboardLayouts.KEY_DOWN ||
-                        profile.binding(MediaAction.VIDEO_FULLSCREEN).isBound
+                // 旧短视频默认（方向键 / PageUp、PageDown）以及旧能力外的绑定都刷新为整页滚轮默认。
+                MediaDefaults.SHORT_VIDEO_ID -> {
+                    val prev = profile.binding(MediaAction.PREV)
+                    val next = profile.binding(MediaAction.NEXT)
+                    prev == MediaDefaults.keyTap(K.KEY_UP) ||
+                        prev == MediaDefaults.keyTap(K.KEY_PAGEUP) ||
+                        next == MediaDefaults.keyTap(K.KEY_DOWN) ||
+                        next == MediaDefaults.keyTap(K.KEY_PAGEDOWN) ||
+                        MediaAction.entries.any { action ->
+                            action !in MediaDefaults.allowedActions(profile) && profile.binding(action).isBound
+                        }
+                }
+                // 旧系统默认绑定了视频全屏/快退快进/亮度/换源/倍速，或主键不是系统媒体键。
                 MediaDefaults.SYSTEM_ID ->
-                    profile.binding(MediaAction.VIDEO_FULLSCREEN).isBound ||
-                        profile.binding(MediaAction.REWIND).isBound
+                    MediaAction.entries.any { action ->
+                        action !in MediaDefaults.allowedActions(profile) && profile.binding(action).isBound
+                    } ||
+                        listOf(MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT).any {
+                            profile.binding(it).channel != MediaChannel.CONSUMER
+                        }
+                // 旧通用网页默认把换源/倍速绑在 F4/F6；新默认不绑定，仅可可脚本保留 F4/F6。
+                MediaDefaults.WEB_ID ->
+                    profile.binding(MediaAction.SOURCE_SWITCH) == MediaDefaults.keyTap(K.KEY_F4) ||
+                        profile.binding(MediaAction.SPEED) == MediaDefaults.keyTap(K.KEY_F6)
                 else -> false
             }
             val refreshed = decodedProfiles.map { profile ->
@@ -300,6 +319,7 @@ object MediaProfileJson {
             modifiers = mods.distinct(),
             repeatIntervalMs = o.optInt("repeatIntervalMs", MediaDefaults.PULSE_INTERVAL_DEFAULT),
             comboPulse = o.optBoolean("comboPulse", false),
+            wheelSteps = o.optInt("wheelSteps", 0),
         )
     }
 
@@ -342,6 +362,15 @@ object MediaProfileJson {
                 ),
                 comboPulse = previous.comboPulse,
             )
+            MediaChannel.WHEEL -> ActionBinding(
+                channel = MediaChannel.WHEEL,
+                wheelSteps = previous.wheelSteps.takeIf { it != 0 } ?: when (action) {
+                    MediaAction.NEXT -> -MediaDefaults.SHORT_WHEEL_STEPS
+                    MediaAction.PREV -> MediaDefaults.SHORT_WHEEL_STEPS
+                    else -> -MediaDefaults.SHORT_WHEEL_STEPS
+                },
+            )
+            MediaChannel.MOUSE_CLICK -> ActionBinding(channel = MediaChannel.MOUSE_CLICK)
         }
     }
 

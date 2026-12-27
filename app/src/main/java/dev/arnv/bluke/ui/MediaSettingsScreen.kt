@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
+import dev.arnv.bluke.bluetooth.InputOwner
 import dev.arnv.bluke.media.HostFamily
 import dev.arnv.bluke.media.MediaAction
 import dev.arnv.bluke.media.MediaActionController
@@ -100,6 +101,20 @@ fun MediaSettingsScreen(
                 transport = object : MediaTransport {
                     override fun sendConsumer(usageId: Int?) = manager.sendMediaConsumerUsage(usageId)
                     override fun sendKey(keyCode: Int, isPress: Boolean) = manager.sendMediaKey(keyCode, isPress)
+                    override fun sendWheel(steps: Int) = manager.sendMouseReport(
+                        buttons = 0,
+                        x = 0,
+                        y = 0,
+                        wheel = steps.coerceIn(-127, 127).toByte(),
+                        owner = InputOwner.MEDIA,
+                    )
+                    override fun sendMouseClick(isPress: Boolean) = manager.sendMouseReport(
+                        buttons = if (isPress) 1 else 0,
+                        x = 0,
+                        y = 0,
+                        wheel = 0,
+                        owner = InputOwner.MEDIA,
+                    )
                     override fun releaseAll() = manager.releaseMediaInputs()
                 },
                 scope = scope,
@@ -259,14 +274,19 @@ fun MediaSettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 MediaGroup.entries.forEach { group ->
-                    val groupBound = group.actions.any { activeProfile.binding(it).isBound }
+                    // 场景能力矩阵之外的动作在设置页也不显示、不可绑定。
+                    val groupActions = group.actions.filter {
+                        MediaDefaults.isActionSupported(it, activeProfile)
+                    }
+                    if (groupActions.isEmpty()) return@forEach
+                    val groupBound = groupActions.any { activeProfile.binding(it).isBound }
                     Text(
                         "${group.label}${if (!groupBound) "（本预设未使用）" else ""}",
                         style = MaterialTheme.typography.titleSmall,
                         color = if (groupBound) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                     )
-                    group.actions.forEach { action ->
+                    groupActions.forEach { action ->
                         val binding = activeProfile.binding(action)
                         val label = MediaDefaults.actionLabel(action, activeProfile)
                         val keyName = MediaDefaults.bindingDisplayName(action, binding)

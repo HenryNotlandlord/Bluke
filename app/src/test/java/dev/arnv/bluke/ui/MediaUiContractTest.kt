@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -184,8 +186,9 @@ class MediaUiContractTest {
         composeTestRule.onNodeWithTag("media_tip_bar").assertDoesNotExist()
         val rootHeight = composeTestRule.onNodeWithTag("media_presentation_view_root").fetchSemanticsNode().size.height
         val padHeight = composeTestRule.onNodeWithTag("media_gesture_overlay_pad").fetchSemanticsNode().size.height
-        assert(padHeight >= rootHeight * 0.65) { "手势区高度 ${padHeight}px 应占屏幕主体，屏幕高 ${rootHeight}px" }
-        composeTestRule.onNodeWithText("上滑下一条 · 下滑上一条 · 单击播放/暂停").assertExists()
+        assert(padHeight >= rootHeight * 0.70) { "手势区高度 ${padHeight}px 应占屏幕主体（约 70%-80%），屏幕高 ${rootHeight}px" }
+        // 手势提示按当前场景能力动态显示：可可脚本显示上下一集。
+        composeTestRule.onAllNodesWithText("上滑 下一集 · 下滑 上一集 · 单击 播放/暂停").onFirst().assertExists()
         // 详细说明默认收起，点“说明”才展开。
         composeTestRule.onNodeWithText("收起说明").assertDoesNotExist()
         composeTestRule.onNodeWithTag("media_gesture_help_toggle").performClick()
@@ -417,6 +420,41 @@ class MediaUiContractTest {
         listOf("视频全屏", "亮度加", "亮度减", "上一集", "下一集", "快退", "快进", "换源", "倍速").forEach { label ->
             composeTestRule.onNodeWithText(label).assertDoesNotExist()
         }
+    }
+
+    @Test
+    fun systemMediaBlindOverlayShowsOnlyTapHintAndNoPrevNext() {
+        val prefs = context.getSharedPreferences("media-ui-contract-system-overlay", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.SYSTEM_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                    postureOverride = MultimediaPosture.PORTRAIT_HELD,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        if (composeTestRule.onAllNodesWithTag("media_tip_bar").fetchSemanticsNodes().isNotEmpty()) {
+            composeTestRule.onNodeWithText("收起").performClick()
+            composeTestRule.waitForIdle()
+        }
+        composeTestRule.onNodeWithText("盲操手势区").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("开启手势").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("media_gesture_overlay").assertExists()
+        composeTestRule.onAllNodesWithText("单击 播放/暂停").onFirst().assertExists()
+        composeTestRule.onNodeWithText("上滑", substring = true).assertDoesNotExist()
+        composeTestRule.onNodeWithText("下滑", substring = true).assertDoesNotExist()
     }
 
     @Test

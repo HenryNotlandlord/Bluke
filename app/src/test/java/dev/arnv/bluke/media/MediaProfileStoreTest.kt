@@ -395,6 +395,58 @@ class MediaProfileStoreTest {
     }
 
     @Test
+    fun strictV3RefreshesOldBuiltInWebShortSystemDefaultsButKeepsCustomCopies() {
+        val defaults = MediaDefaults.defaultProfiles().associateBy { it.id }
+        val oldWeb = defaults[MediaDefaults.WEB_ID]!!
+            .withBinding(MediaAction.SOURCE_SWITCH, MediaDefaults.keyTap(KeyboardLayouts.KEY_F4))
+            .withBinding(MediaAction.SPEED, MediaDefaults.keyTap(KeyboardLayouts.KEY_F6))
+        val oldShort = defaults[MediaDefaults.SHORT_VIDEO_ID]!!
+            .withBinding(MediaAction.PREV, MediaDefaults.keyTap(KeyboardLayouts.KEY_PAGEUP))
+            .withBinding(MediaAction.NEXT, MediaDefaults.keyTap(KeyboardLayouts.KEY_PAGEDOWN))
+        val oldSystem = defaults[MediaDefaults.SYSTEM_ID]!!
+            .withBinding(MediaAction.VIDEO_FULLSCREEN, MediaDefaults.keyTap(KeyboardLayouts.KEY_F))
+        val customShort = defaults[MediaDefaults.SHORT_VIDEO_ID]!!.copy(
+            id = "custom_short_feed",
+            name = "我的-短视频站",
+            category = ProfileCategory.CUSTOM,
+            builtIn = false,
+            baseProfileId = MediaDefaults.SHORT_VIDEO_ID,
+            bindings = defaults[MediaDefaults.SHORT_VIDEO_ID]!!.bindings +
+                (MediaAction.NEXT to MediaDefaults.keyTap(KeyboardLayouts.KEY_PAGEDOWN)),
+        )
+        val old = MediaDefaults.defaultConfig()
+            .withProfile(oldWeb)
+            .withProfile(oldShort)
+            .withProfile(oldSystem)
+            .withAddedProfile(customShort)
+        val decoded = MediaProfileJson.decode(MediaProfileJson.encode(old)).getOrThrow()
+
+        // 旧内置通用网页的 F4/F6 默认被去掉；旧内置短视频刷新为整页滚轮；旧内置系统去掉能力外动作。
+        val web = decoded.profileById(MediaDefaults.WEB_ID)!!
+        assertFalse(web.binding(MediaAction.SOURCE_SWITCH).isBound)
+        assertFalse(web.binding(MediaAction.SPEED).isBound)
+        val short = decoded.profileById(MediaDefaults.SHORT_VIDEO_ID)!!
+        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.NEXT).channel)
+        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
+        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.PREV).channel)
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
+        val system = decoded.profileById(MediaDefaults.SYSTEM_ID)!!
+        assertFalse(system.binding(MediaAction.VIDEO_FULLSCREEN).isBound)
+        assertEquals(MediaChannel.CONSUMER, system.binding(MediaAction.PLAY_PAUSE).channel)
+        // 可可脚本默认 F4/F6 不变。
+        val keke = decoded.profileById(MediaDefaults.KEKE_SCRIPT_ID)!!
+        assertEquals(KeyboardLayouts.KEY_F4, keke.binding(MediaAction.SOURCE_SWITCH).keyCode)
+        assertEquals(KeyboardLayouts.KEY_F6, keke.binding(MediaAction.SPEED).keyCode)
+        // 用户自定义副本保留自己的 PageDown 绑定，不被刷新。
+        val custom = decoded.profileById("custom_short_feed")!!
+        assertEquals(KeyboardLayouts.KEY_PAGEDOWN, custom.binding(MediaAction.NEXT).keyCode)
+
+        // 浮点滚轮步数写入并读取后保持不变。
+        val wheelRoundTrip = MediaProfileJson.decode(MediaProfileJson.encode(decoded)).getOrThrow()
+        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, wheelRoundTrip.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.NEXT).wheelSteps)
+    }
+
+    @Test
     fun audioMuteDefaultsRemainConsumerAndMuteCandidateSwitchesToM() {
         val store = MediaProfileStore(newPrefs())
         val config = store.load()

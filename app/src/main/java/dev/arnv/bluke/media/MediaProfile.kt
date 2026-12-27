@@ -91,6 +91,8 @@ enum class MediaChannel(val id: String, val label: String) {
     HOLD_NATIVE("hold_native", "按住"),
     PULSE_REPEAT("pulse_repeat", "连发"),
     COMBO("combo", "组合键"),
+    WHEEL("wheel", "滚轮"),
+    MOUSE_CLICK("mouse_click", "鼠标左键"),
     ;
 
     companion object {
@@ -124,6 +126,8 @@ data class ActionBinding(
     val modifiers: List<Int> = emptyList(),
     val repeatIntervalMs: Int = MediaDefaults.PULSE_INTERVAL_DEFAULT,
     val comboPulse: Boolean = false,
+    /** 滚轮步数：负数向下（下一条/下一页），正数向上（上一条/上一页）。 */
+    val wheelSteps: Int = 0,
 ) {
     val isBound: Boolean get() = channel != MediaChannel.UNBOUND
 }
@@ -255,6 +259,12 @@ object MediaKeyNames {
         else -> "系统按键"
     }
 
+    fun wheelName(steps: Int): String = when {
+        steps < 0 -> "滚轮向下"
+        steps > 0 -> "滚轮向上"
+        else -> "滚轮"
+    }
+
     fun modifierName(modifier: Int): String = when (modifier) {
         KeyboardLayouts.MOD_LCTRL, KeyboardLayouts.MOD_RCTRL -> "控制键"
         KeyboardLayouts.MOD_LSHIFT, KeyboardLayouts.MOD_RSHIFT -> "上档键"
@@ -290,6 +300,9 @@ object MediaDefaults {
     /** Consumer Brightness Increment / Decrement；现有描述符 0x0000..0x03FF 已声明。 */
     const val USAGE_BRIGHTNESS_UP = 0x6F
     const val USAGE_BRIGHTNESS_DOWN = 0x70
+
+    /** 短视频整条/整屏翻页的滚轮步数：一次报告发 6 步，网页信息流可跨过整条吸附，桌面客户端按一次滚动处理。 */
+    const val SHORT_WHEEL_STEPS = 6
 
     /** 品牌只作为“适用软件”标签，不再拆成独立预设。 */
     val MUSIC_BRANDS = listOf("酷狗音乐", "网易云音乐", "QQ音乐", "汽水音乐", "番茄音乐", "酷我音乐", "波点音乐")
@@ -444,6 +457,7 @@ object MediaDefaults {
                 short -> listOf(
                     keyTap(K.KEY_SPACE),
                     consumer(MediaAction.PLAY_PAUSE),
+                    mouseClick(),
                     keyTap(K.KEY_F9),
                     keyTap(K.KEY_K),
                 )
@@ -453,8 +467,9 @@ object MediaDefaults {
                 music -> listOf(consumer(MediaAction.PREV), keyTap(K.KEY_PAGEUP), keyTap(K.KEY_LBRACKET))
                 short -> listOf(
                     keyTap(K.KEY_PAGEUP),
-                    consumer(MediaAction.PREV),
+                    wheel(SHORT_WHEEL_STEPS),
                     keyTap(K.KEY_UP),
+                    consumer(MediaAction.PREV),
                     keyTap(K.KEY_F7),
                     keyTap(K.KEY_LBRACKET),
                     keyTap(K.KEY_N),
@@ -472,8 +487,9 @@ object MediaDefaults {
                 music -> listOf(consumer(MediaAction.NEXT), keyTap(K.KEY_PAGEDOWN), keyTap(K.KEY_RBRACKET))
                 short -> listOf(
                     keyTap(K.KEY_PAGEDOWN),
-                    consumer(MediaAction.NEXT),
+                    wheel(-SHORT_WHEEL_STEPS),
                     keyTap(K.KEY_DOWN),
+                    consumer(MediaAction.NEXT),
                     keyTap(K.KEY_F8),
                     keyTap(K.KEY_RBRACKET),
                     keyTap(K.KEY_P),
@@ -569,6 +585,11 @@ object MediaDefaults {
             modifiers = modifiers,
         )
 
+    fun wheel(steps: Int = -SHORT_WHEEL_STEPS): ActionBinding =
+        ActionBinding(channel = MediaChannel.WHEEL, wheelSteps = steps.coerceIn(-127, 127))
+
+    fun mouseClick(): ActionBinding = ActionBinding(channel = MediaChannel.MOUSE_CLICK)
+
     /** 强制显示全部并强制发送时的兜底绑定，只作为调试兜底。 */
     fun forcedFallback(action: MediaAction): ActionBinding = when (action) {
         MediaAction.REWIND -> holdKey(K.KEY_LEFT)
@@ -631,8 +652,7 @@ object MediaDefaults {
             MediaAction.REWIND to holdKey(K.KEY_LEFT),
             MediaAction.FAST_FORWARD to holdKey(K.KEY_RIGHT),
             MediaAction.VIDEO_FULLSCREEN to keyTap(K.KEY_F),
-            MediaAction.SOURCE_SWITCH to keyTap(K.KEY_F4),
-            MediaAction.SPEED to keyTap(K.KEY_F6),
+            // 通用网页不默认绑定 F4/F6；换源/倍速保留为可用动作，由用户在设置/修复里按站点绑定。
         ),
     )
 
@@ -653,8 +673,9 @@ object MediaDefaults {
         ),
     )
 
-    // 短视频客户端/网页：一次上/下滑或按键发送一页 PageDown/PageUp（整条/整屏翻页），
-    // 不再用只移动一点点的方向键单点。候选修复里另提供系统下一曲/上一曲键和方向键。
+    // 短视频客户端/网页：一次上/下滑或按键发送一次整页滚轮（6 步）；
+    // 桌面端抖音/快手可用方向键或滚轮，网页信息流可用整页滚动/PageDown，
+    // 候选修复依次提供 PageDown/PageUp、滚轮、方向键、系统下一曲/上一曲键等。
     private fun shortVideoProfile() = profileOf(
         SHORT_VIDEO_ID,
         "短视频/信息流（保守模板，未验证）",
@@ -662,8 +683,8 @@ object MediaDefaults {
         true,
         volumeBindings(includeBrightness = false) + mapOf(
             MediaAction.PLAY_PAUSE to keyTap(K.KEY_SPACE),
-            MediaAction.PREV to keyTap(K.KEY_PAGEUP),
-            MediaAction.NEXT to keyTap(K.KEY_PAGEDOWN),
+            MediaAction.PREV to wheel(SHORT_WHEEL_STEPS),
+            MediaAction.NEXT to wheel(-SHORT_WHEEL_STEPS),
         ),
     )
 
@@ -765,6 +786,12 @@ object MediaDefaults {
                     else -> null
                 }
             }
+            MediaChannel.WHEEL -> when {
+                binding.wheelSteps == 0 -> "缺少滚轮步数"
+                binding.wheelSteps !in -127..127 -> "滚轮步数无效"
+                else -> null
+            }
+            MediaChannel.MOUSE_CLICK -> null
         }
     }
 
@@ -793,6 +820,8 @@ object MediaDefaults {
             val key = MediaKeyNames.keyName(binding.keyCode)
             if (mods.isEmpty()) key else "$mods+$key"
         }
+        MediaChannel.WHEEL -> MediaKeyNames.wheelName(binding.wheelSteps)
+        MediaChannel.MOUSE_CLICK -> "鼠标左键"
     }
 
     fun triggerDescription(binding: ActionBinding): String = when (binding.channel) {
@@ -802,6 +831,8 @@ object MediaDefaults {
         MediaChannel.HOLD_NATIVE -> "按住"
         MediaChannel.PULSE_REPEAT -> "连发"
         MediaChannel.COMBO -> if (binding.comboPulse) "组合键（连发）" else "组合键（按住）"
+        MediaChannel.WHEEL -> "滚轮"
+        MediaChannel.MOUSE_CLICK -> "鼠标左键"
     }
 
     fun repeatDescription(binding: ActionBinding): String =

@@ -125,13 +125,20 @@ class MediaProfileTest {
         assertEquals(0xE9, web.binding(MediaAction.VOL_UP).consumerUsage)
         assertEquals(0xEA, web.binding(MediaAction.VOL_DOWN).consumerUsage)
         assertEquals(0xE2, web.binding(MediaAction.MUTE).consumerUsage)
+        // 通用网页不默认绑 F4/F6；只有可可脚本默认 F4 换源 / F6 倍速。
+        assertFalse(web.binding(MediaAction.SOURCE_SWITCH).isBound)
+        assertFalse(web.binding(MediaAction.SPEED).isBound)
+        assertEquals(KeyboardLayouts.KEY_F4, profile(MediaDefaults.KEKE_SCRIPT_ID).binding(MediaAction.SOURCE_SWITCH).keyCode)
+        assertEquals(KeyboardLayouts.KEY_F6, profile(MediaDefaults.KEKE_SCRIPT_ID).binding(MediaAction.SPEED).keyCode)
 
         val short = profile(MediaDefaults.SHORT_VIDEO_ID)
-        // 短视频默认整条/整屏翻页：PageUp/PageDown 单次点击，不再是只动一点的方向键。
-        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.PREV).channel)
-        assertEquals(KeyboardLayouts.KEY_PAGEUP, short.binding(MediaAction.PREV).keyCode)
-        assertEquals(MediaChannel.KEY_TAP, short.binding(MediaAction.NEXT).channel)
-        assertEquals(KeyboardLayouts.KEY_PAGEDOWN, short.binding(MediaAction.NEXT).keyCode)
+        // 短视频默认整条/整屏翻页：一次滚轮报告 6 步（网页信息流可跨过整条吸附，桌面端按一次滚动处理）。
+        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.PREV).channel)
+        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
+        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.NEXT).channel)
+        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
+        assertEquals("滚轮向下", MediaDefaults.bindingDisplayName(MediaAction.NEXT, short.binding(MediaAction.NEXT)))
+        assertEquals("滚轮向上", MediaDefaults.bindingDisplayName(MediaAction.PREV, short.binding(MediaAction.PREV)))
         assertEquals("上一个", MediaDefaults.actionLabel(MediaAction.PREV, short))
         assertEquals("下一个", MediaDefaults.actionLabel(MediaAction.NEXT, short))
         assertEquals("上一个", MediaDefaults.buttonLabel(MediaAction.PREV, short))
@@ -168,15 +175,20 @@ class MediaProfileTest {
         assertEquals(compact, MediaDefaults.allowedActions(short).toSet())
         assertTrue(MediaDefaults.allowedActions(web).containsAll(MediaAction.entries))
 
-        // 网页/长视频保留完整功能：播放、选集、快退快进、音量、静音、视频全屏、换源、倍速、亮度。
+        // 网页/长视频保留完整能力：播放、选集、快退快进、音量、静音、视频全屏、换源、倍速、亮度都可用。
+        assertEquals(MediaAction.entries.toSet(), MediaDefaults.allowedActions(web).toSet())
         val webShown = MediaDefaults.panelRows(web, forceShowAll = false).flatten()
         assertTrue(webShown.containsAll(listOf(
             MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
             MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN,
             MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
             MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
-            MediaAction.SOURCE_SWITCH, MediaAction.SPEED,
         )))
+        // 通用网页不默认显示换源/倍速（未绑定）；强制显示全部时仍作为可用动作列出。
+        assertFalse(MediaAction.SOURCE_SWITCH in webShown)
+        assertFalse(MediaAction.SPEED in webShown)
+        val webForced = MediaDefaults.panelRows(web, forceShowAll = true).flatten()
+        assertTrue(webForced.containsAll(listOf(MediaAction.SOURCE_SWITCH, MediaAction.SPEED)))
         // 音乐/系统媒体与短视频只显示 6 个有效键，不出现视频全屏/亮度/上一集/快退/快进。
         listOf(system, short).forEach { p ->
             val shown = MediaDefaults.panelRows(p, forceShowAll = false).flatten()
@@ -247,18 +259,19 @@ class MediaProfileTest {
         assertEquals(listOf("系统上一曲键", "上一页键", "左方括号键"), names(MediaAction.PREV, legacyMusic))
         assertEquals(listOf("系统下一曲键", "下一页键", "右方括号键"), names(MediaAction.NEXT, legacyMusic))
 
-        // 短视频候选修复以整页翻页键优先，同时保留系统下一曲/上一曲键和方向键。
+        // 短视频候选修复包含 PageDown/PageUp、滚轮上下、方向键、系统下一曲/上一曲键。
         val short = profile(MediaDefaults.SHORT_VIDEO_ID)
         assertEquals(
-            listOf("下一页键", "系统下一曲键", "下方向键", "F8键", "右方括号键", "P键"),
+            listOf("下一页键", "滚轮向下", "下方向键", "系统下一曲键", "F8键", "右方括号键", "P键"),
             names(MediaAction.NEXT, short),
         )
         assertEquals(
-            listOf("上一页键", "系统上一曲键", "上方向键", "F7键", "左方括号键", "N键"),
+            listOf("上一页键", "滚轮向上", "上方向键", "系统上一曲键", "F7键", "左方括号键", "N键"),
             names(MediaAction.PREV, short),
         )
+        // 播放/暂停候选含空格、系统播放暂停键、鼠标左键点击画面中心。
         assertEquals(
-            listOf("空格键", "系统播放/暂停键", "F9键", "K键"),
+            listOf("空格键", "系统播放/暂停键", "鼠标左键", "F9键", "K键"),
             names(MediaAction.PLAY_PAUSE, short),
         )
 

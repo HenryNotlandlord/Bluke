@@ -47,11 +47,13 @@ import androidx.compose.ui.unit.sp
 import dev.arnv.bluke.media.MediaAction
 import dev.arnv.bluke.media.MediaActionController
 import dev.arnv.bluke.media.MediaDefaults
+import dev.arnv.bluke.media.MediaGesture
 import dev.arnv.bluke.media.MediaGestureConfig
 import dev.arnv.bluke.media.MediaProfile
 import dev.arnv.bluke.media.classifyMediaGesture
 import dev.arnv.bluke.media.isInGestureSafeArea
 import dev.arnv.bluke.media.mediaActionForGesture
+import dev.arnv.bluke.media.mediaGestureHint
 import dev.arnv.bluke.media.mediaGestureLegend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -164,6 +166,13 @@ internal fun MediaGesturePad(
     Box(modifier = gestureModifier, content = content)
 }
 
+private const val MOVE_EVALUATE_INTERVAL_MS = 16L
+
+/**
+ * 手势识别：最上层消费全部触摸，滑动过程中节流评估（约 16ms 一次）并用浮点位移累计，
+ * 跨过阈值立即触发一次动作，不等抬手；一次触摸序列最多触发一次动作（不拆分、不重复）。
+ * 抬手只补一次判定（并判定单击），取消/多指正确收尾，未绑定或不支持时轻提示并双短震。
+ */
 private suspend fun PointerInputScope.detectMediaGesture(
     config: MediaGestureConfig,
     controller: MediaActionController,
@@ -180,10 +189,49 @@ private suspend fun PointerInputScope.detectMediaGesture(
         val startTime = down.uptimeMillis
         val width = size.width.toFloat()
         val height = size.height.toFloat()
-        var end = start
+        var last = start
+        var accumulatedDx = 0f
+        var accumulatedDy = 0f
         var endTime = startTime
         var pointerCount = 1
         var cancelled = false
+        var fired = false
+        var lastEvaluateAt = startTime
+        val canStart = safeStart(start.x, start.y, width, height)
+
+        fun dispatch(gesture: MediaGesture) {
+            val action = mediaActionForGesture(gesture) ?: return
+            if (!controller.onGestureAction(action)) {
+                // Unbound or unsupported action: do not send; give a light hint and double short vibration.
+                onIgnored(action)
+                scope.launch {
+                    triggerVibration(22)
+                    delay(90)
+                    triggerVibration(22)
+                }
+            }
+        }
+
+        fun tryFire(now: Long, allowTap: Boolean) {
+            if (fired || !canStart) return
+            val dxDp = accumulatedDx / pxPerDp
+            val dyDp = accumulatedDy / pxPerDp
+            val duration = (now - startTime).coerceAtLeast(1L)
+            val gesture = classifyMediaGesture(dxDp, dyDp, duration, pointerCount, config)
+            when (gesture) {
+                MediaGesture.SWIPE_LEFT, MediaGesture.SWIPE_RIGHT,
+                MediaGesture.SWIPE_UP, MediaGesture.SWIPE_DOWN -> {
+                    fired = true
+                    dispatch(gesture)
+                }
+                MediaGesture.TAP -> if (allowTap) {
+                    fired = true
+                    dispatch(gesture)
+                }
+                else -> Unit
+            }
+        }
+
         while (true) {
             val event = awaitPointerEvent()
             val pressed = event.changes.count { it.pressed }
@@ -195,9 +243,27 @@ private suspend fun PointerInputScope.detectMediaGesture(
                 if (pressed == 0) break
                 continue
             }
-            if (!change.pressed) {
-                end = change.position
-                endTime = change.uptimeMillis
+            val now = change.uptimeMillis
+            if (change.pressed) {
+                // 浮点累计位移，保留残差，不取整、不丢小位移。
+                accumulatedDx += change.position.x - last.x
+                accumulatedDy += change.position.y - last.y
+                last = change.position
+                // Sliding out of the gesture surface cancels the gesture.
+                if (last.x < 0f || last.x > width || last.y < 0f || last.y > height) {
+                    cancelled = true
+                }
+                // 节流评估：避免每个 move 都分类/触发震动；不阻塞主线程，不重组。
+                if (!cancelled && pointerCount == 1 && last != start &&
+                    now - lastEvaluateAt >= MOVE_EVALUATE_INTERVAL_MS
+                ) {
+                    lastEvaluateAt = now
+                    tryFire(now, allowTap = false)
+                }
+            } else {
+                accumulatedDx += change.position.x - last.x
+                accumulatedDy += change.position.y - last.y
+                endTime = now
                 while (pressed > 0 && event.changes.any { it.pressed }) {
                     val next = awaitPointerEvent()
                     pointerCount = max(pointerCount, next.changes.count { it.pressed })
@@ -206,37 +272,22 @@ private suspend fun PointerInputScope.detectMediaGesture(
                 }
                 break
             }
-            // Sliding out of the gesture surface cancels the gesture.
-            if (change.position.x < 0f || change.position.x > width ||
-                change.position.y < 0f || change.position.y > height
-            ) {
-                cancelled = true
-            }
         }
-        if (!safeStart(start.x, start.y, width, height) || pointerCount > 1 || cancelled) return@awaitEachGesture
-        val dxDp = (end.x - start.x) / pxPerDp
-        val dyDp = (end.y - start.y) / pxPerDp
-        val duration = (endTime - startTime).coerceAtLeast(1L)
-        val gesture = classifyMediaGesture(dxDp, dyDp, duration, pointerCount, config)
-        val action = mediaActionForGesture(gesture) ?: return@awaitEachGesture
-        if (!controller.onGestureAction(action)) {
-            // Unbound or unsupported action: do not send; give a light hint and double short vibration.
-            onIgnored(action)
-            scope.launch {
-                triggerVibration(22)
-                delay(90)
-                triggerVibration(22)
-            }
+        if (cancelled || pointerCount > 1) {
+            if (fired) controller.onGestureCancelled()
+            return@awaitEachGesture
         }
+        // 一次手势最多触发一次完整动作；快划在移动中已触发，这里只处理剩余位移或单击。
+        if (!fired) tryFire(endTime, allowTap = true)
     }
 }
 
 
 /**
  * 盲操手势遮罩模式：盖在顶栏和所有按钮之上，深色高遮挡底色锁住下方控件防误触；
- * 中央大区域（屏幕主体，约 70%-80% 高度）为真实手势区，复用 MediaGesturePad 的 pointerInput 监听。
- * 顶部只保留短状态和明显“退出盲操”按钮；默认只显示一行极简提示，详细说明可点“说明”展开收起。
- * 手势未绑定或当前场景不支持时显示轻提示，不静默。
+ * 中央大区域（屏幕主体，约 70%-80% 以上高度）为真实手势区，复用 MediaGesturePad 的 pointerInput 监听。
+ * 顶部只保留短状态、“说明”和明显“退出盲操”按钮；默认只显示随场景变化的一行极简提示，
+ * 详细说明收在“说明”里可展开收起。手势未绑定或当前场景不支持时显示轻提示，不静默。
  */
 @Composable
 internal fun MediaGestureOverlay(
@@ -256,6 +307,7 @@ internal fun MediaGestureOverlay(
             hint = null
         }
     }
+    val scenarioHint = remember(profile.id, profile.bindings) { mediaGestureHint(profile) }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -275,8 +327,8 @@ internal fun MediaGestureOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .systemGesturesPadding()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -287,14 +339,35 @@ internal fun MediaGestureOverlay(
                     Text(
                         "盲操手势模式",
                         color = palette.content,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "按钮已锁定 · 只在手势区内操作",
+                        "只在手势区内操作",
                         color = palette.muted,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                     )
+                }
+                Surface(
+                    onClick = { showHelp = !showHelp },
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.toolButton,
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("media_gesture_help_toggle"),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (showHelp) "收起说明" else "说明",
+                            color = palette.content,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
                 Surface(
                     onClick = onExit,
@@ -308,7 +381,7 @@ internal fun MediaGestureOverlay(
                         .semantics { contentDescription = "退出盲操，恢复原来的按钮界面" },
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 18.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -326,7 +399,11 @@ internal fun MediaGestureOverlay(
                 controller = controller,
                 triggerVibration = triggerVibration,
                 onGestureIgnored = { action ->
-                    hint = "当前场景未绑定或不支持：${MediaDefaults.actionLabel(action, profile)}"
+                    hint = if (!MediaDefaults.isActionSupported(action, profile)) {
+                        "当前场景不支持：${MediaDefaults.actionLabel(action, profile)}"
+                    } else {
+                        "当前场景未绑定：${MediaDefaults.actionLabel(action, profile)}"
+                    }
                 },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -337,20 +414,20 @@ internal fun MediaGestureOverlay(
                     .testTag("media_gesture_overlay_pad"),
             ) {
                 Column(
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
                         "在此区域单击或滑动",
                         color = palette.selectedText,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
                     )
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        "上滑下一条 · 下滑上一条 · 单击播放/暂停",
+                        scenarioHint.ifBlank { "当前场景未绑定手势动作" },
                         color = palette.muted,
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
@@ -372,39 +449,6 @@ internal fun MediaGestureOverlay(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    "听声音操作，手势不发送未绑定的动作。",
-                    color = palette.muted,
-                    fontSize = 10.sp,
-                    modifier = Modifier.weight(1f),
-                )
-                Surface(
-                    onClick = { showHelp = !showHelp },
-                    shape = RoundedCornerShape(8.dp),
-                    color = palette.toolButton,
-                    border = BorderStroke(1.dp, palette.border),
-                    modifier = Modifier
-                        .height(28.dp)
-                        .testTag("media_gesture_help_toggle"),
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            if (showHelp) "收起说明" else "说明",
-                            color = palette.content,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
                     }
                 }
             }

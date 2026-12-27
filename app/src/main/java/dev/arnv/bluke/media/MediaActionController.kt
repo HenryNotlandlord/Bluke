@@ -37,6 +37,12 @@ interface MediaTransport {
     /** 直接发送报告编号 1 的键盘键码（不走快捷键翻译器），归属媒体。 */
     fun sendKey(keyCode: Int, isPress: Boolean)
 
+    /** 发送鼠标滚轮步数（报告编号 2）；负数为向下/下一条，正数为向上/上一条。 */
+    fun sendWheel(steps: Int) {}
+
+    /** 鼠标左键按下/松开（报告编号 2），归属媒体。 */
+    fun sendMouseClick(isPress: Boolean) {}
+
     /** 只释放归属为媒体的按键、修饰键和系统媒体键。 */
     fun releaseAll()
 }
@@ -54,8 +60,10 @@ class MediaActionController(
     watchdogMillis: Long = DEFAULT_WATCHDOG_MILLIS,
     private val gestureHoldMillis: Long = DEFAULT_GESTURE_HOLD_MILLIS,
     private val pulseDownMillis: Long = DEFAULT_PULSE_DOWN_MILLIS,
+    private val tapHoldMillis: Long = DEFAULT_TAP_HOLD_MILLIS,
     private val onLog: (String) -> Unit = {},
 ) {
+    private val minimumTapHoldMillis: Long = tapHoldMillis.coerceIn(20L, 120L)
     private data class Active(
         val action: MediaAction,
         val binding: ActionBinding,
@@ -104,22 +112,29 @@ class MediaActionController(
         return startAction(action, binding, source)
     }
 
-    /** 松开按钮结束当前动作，只释放当前动作按下的部分。 */
+    /**
+     * 松开按钮结束当前动作，只释放当前动作按下的部分。
+     * 单击类绑定（按键/鼠标左键）由短按时长定时释放，保证主机看到完整的按下→释放间隔。
+     */
     fun onActionUp(action: MediaAction) {
         val current = active ?: return
         if (current.action != action) return
+        if (isMinimumHoldChannel(current.binding.channel)) return
         releaseActive()
     }
 
+    private fun isMinimumHoldChannel(channel: MediaChannel): Boolean =
+        channel == MediaChannel.KEY_TAP || channel == MediaChannel.MOUSE_CLICK
+
     /**
-     * 手势动作：按键为一次点击；系统媒体键/按住/连发为短时限发送，到时自动释放。
-     * 未绑定动作不发送并返回 false（手势层据此双短震）。
+     * 手势动作：按键/鼠标左键为一次带最小时长的点击；滚轮发一次；系统媒体键/按住/连发按时长自动释放。
+     * 未绑定或不支持的动作不发送并返回 false（手势层据此轻提示并双短震）。
      */
     fun onGestureAction(action: MediaAction): Boolean {
         releaseActive()
         val binding = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
         if (!startAction(action, binding, "手势")) return false
-        if (binding.channel == MediaChannel.KEY_TAP) return true
+        if (binding.channel == MediaChannel.WHEEL || isMinimumHoldChannel(binding.channel)) return true
         val gen = generation
         val hold = if (binding.channel == MediaChannel.CONSUMER) {
             CONSUMER_GESTURE_HOLD_MILLIS
@@ -134,6 +149,13 @@ class MediaActionController(
         return true
     }
 
+    /** 手势取消或多指时收尾：点击类让它按最短时长自然收尾，其余立即释放，避免卡键。 */
+    fun onGestureCancelled() {
+        val current = active ?: return
+        if (isMinimumHoldChannel(current.binding.channel)) return
+        releaseActive()
+    }
+
     /**
      * 修复弹窗里的“测试发送”：按传入候选绑定发一次，不写入配置。
      * 与保存后的发送走同一条底层路径。
@@ -143,7 +165,7 @@ class MediaActionController(
         if (!binding.isBound) return false
         if (MediaDefaults.validateBinding(binding, profile) != null) return false
         if (!startAction(action, binding, source)) return false
-        if (binding.channel == MediaChannel.KEY_TAP) return true
+        if (binding.channel == MediaChannel.WHEEL || isMinimumHoldChannel(binding.channel)) return true
         val gen = generation
         autoStopJob?.cancel()
         autoStopJob = scope.launch {
@@ -189,7 +211,9 @@ class MediaActionController(
                 binding.keyCode?.let { transport.sendKey(it, false) }
                 current.modifiersDown.asReversed().forEach { transport.sendKey(it, false) }
             }
-            MediaChannel.KEY_TAP, MediaChannel.UNBOUND -> Unit
+            MediaChannel.KEY_TAP -> binding.keyCode?.let { transport.sendKey(it, false) }
+            MediaChannel.MOUSE_CLICK -> transport.sendMouseClick(false)
+            MediaChannel.WHEEL, MediaChannel.UNBOUND -> Unit
         }
     }
 
@@ -217,9 +241,25 @@ class MediaActionController(
             }
             MediaChannel.KEY_TAP -> {
                 val key = binding.keyCode ?: return false
+                // 先按下，至少保持一段短时长再释放，避免 0ms 连发被主机合并或丢弃。
                 transport.sendKey(key, true)
-                transport.sendKey(key, false)
-                log(action, binding, "键码=0x${key.toString(16).uppercase()}", source)
+                active = Active(action, binding, gen, keyDown = true)
+                log(action, binding, "键码=0x${key.toString(16).uppercase()} 短按保持=${minimumTapHoldMillis}毫秒", source)
+                scheduleMinimumRelease(gen)
+                startWatchdog(gen)
+            }
+            MediaChannel.MOUSE_CLICK -> {
+                transport.sendMouseClick(true)
+                active = Active(action, binding, gen, keyDown = true)
+                log(action, binding, "鼠标左键 短按保持=${minimumTapHoldMillis}毫秒", source)
+                scheduleMinimumRelease(gen)
+                startWatchdog(gen)
+            }
+            MediaChannel.WHEEL -> {
+                val steps = binding.wheelSteps
+                if (steps == 0) return false
+                transport.sendWheel(steps)
+                log(action, binding, "滚轮步数=$steps", source)
                 return true
             }
             MediaChannel.HOLD_NATIVE -> {
@@ -277,6 +317,14 @@ class MediaActionController(
         return true
     }
 
+    private fun scheduleMinimumRelease(gen: Long) {
+        autoStopJob?.cancel()
+        autoStopJob = scope.launch {
+            delay(minimumTapHoldMillis)
+            if (gen == generation) releaseActive(logRelease = false)
+        }
+    }
+
     private fun startWatchdog(gen: Long) {
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
@@ -307,7 +355,11 @@ class MediaActionController(
     }
 
     private fun log(action: MediaAction, binding: ActionBinding, detail: String, source: String) {
-        val report = if (binding.channel == MediaChannel.CONSUMER) "报告4" else "报告1"
+        val report = when (binding.channel) {
+            MediaChannel.CONSUMER -> "报告4"
+            MediaChannel.WHEEL, MediaChannel.MOUSE_CLICK -> "报告2"
+            else -> "报告1"
+        }
         val bitmap = if (binding.channel == MediaChannel.COMBO) {
             MediaDefaults.modifierBitmap(binding.modifiers)
         } else {
@@ -331,5 +383,8 @@ class MediaActionController(
         const val DEFAULT_PULSE_DOWN_MILLIS = 12L
         const val TEST_HOLD_MILLIS = 180L
         const val CONSUMER_GESTURE_HOLD_MILLIS = 140L
+
+        /** 单击按键/鼠标左键的最短按下时长，避免主机把 0ms 的按下+释放合并丢弃。 */
+        const val DEFAULT_TAP_HOLD_MILLIS = 45L
     }
 }
