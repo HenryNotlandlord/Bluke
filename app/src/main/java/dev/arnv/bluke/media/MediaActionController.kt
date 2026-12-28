@@ -1,6 +1,9 @@
 package dev.arnv.bluke.media
 
 import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -43,6 +46,9 @@ interface MediaTransport {
     /** 鼠标左键按下/松开（报告编号 2），归属媒体。 */
     fun sendMouseClick(isPress: Boolean) {}
 
+    /** 按住左键时的鼠标相对移动（报告编号 2，左键位保持按下）。 */
+    fun sendMouseDrag(dx: Int, dy: Int) {}
+
     /** 只释放归属为媒体的按键、修饰键和系统媒体键。 */
     fun releaseAll()
 }
@@ -70,6 +76,7 @@ class MediaActionController(
         val generation: Long,
         val keyDown: Boolean = false,
         val modifiersDown: List<Int> = emptyList(),
+        val progressDrag: Boolean = false,
     )
 
     private var profile: MediaProfile = MediaDefaults.defaultProfiles().first()
@@ -87,9 +94,24 @@ class MediaActionController(
     private var wheelMinimum: Int = 0
     private var wheelReleasePending: Boolean = false
     private var wheelReleaseLog: Boolean = false
+    private var macroJob: Job? = null
+    private var progressResidual: Float = 0f
+
+    /** 番茄型短剧的本地“已锁定倍速”标记；纯 HID 无回执，不代表主机真实状态。 */
+    var speedLocked: Boolean by mutableStateOf(false)
+        private set
+
+    fun setSpeedLockedManually(locked: Boolean) {
+        speedLocked = locked
+    }
+
+    fun clearSpeedLock() {
+        speedLocked = false
+    }
 
     fun setProfile(newProfile: MediaProfile) {
         releaseAll()
+        clearSpeedLock()
         profile = newProfile
     }
 
@@ -125,6 +147,7 @@ class MediaActionController(
     fun onActionUp(action: MediaAction) {
         val current = active ?: return
         if (current.action != action) return
+        if (current.binding.channel == MediaChannel.MOUSE_MACRO) return
         if (isMinimumHoldChannel(current.binding.channel)) return
         releaseActive(force = false)
     }
@@ -140,7 +163,9 @@ class MediaActionController(
         releaseActive(force = true)
         val binding = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
         if (!startAction(action, binding, "手势")) return false
-        if (binding.channel == MediaChannel.WHEEL || isMinimumHoldChannel(binding.channel)) return true
+        if (binding.channel == MediaChannel.WHEEL || binding.channel == MediaChannel.MOUSE_MACRO ||
+            isMinimumHoldChannel(binding.channel)
+        ) return true
         val gen = generation
         val hold = if (binding.channel == MediaChannel.CONSUMER) {
             CONSUMER_GESTURE_HOLD_MILLIS
@@ -161,8 +186,13 @@ class MediaActionController(
      */
     fun onGestureEnd(action: MediaAction? = null) {
         val current = active ?: return
-        if (current.binding.channel != MediaChannel.WHEEL) return
         if (action != null && current.action != action) return
+        if (current.binding.channel == MediaChannel.MOUSE_MACRO && !current.progressDrag) {
+            // 抬手/松开立即补发左键释放；有界宏也由自己收尾，不会卡键。
+            releaseActive(force = true, logRelease = false)
+            return
+        }
+        if (current.binding.channel != MediaChannel.WHEEL) return
         releaseActive(force = false, logRelease = false)
     }
 
@@ -174,6 +204,13 @@ class MediaActionController(
         val current = active ?: return
         if (current.binding.channel == MediaChannel.WHEEL) {
             releaseActive(force = false, logRelease = false)
+            return
+        }
+        // 鼠标点击/鼠标宏在多指、滑出边界、取消时立即补发左键释放，避免卡键。
+        if (current.binding.channel == MediaChannel.MOUSE_CLICK ||
+            current.binding.channel == MediaChannel.MOUSE_MACRO
+        ) {
+            releaseActive(force = true)
             return
         }
         if (isMinimumHoldChannel(current.binding.channel)) return
@@ -188,12 +225,13 @@ class MediaActionController(
         releaseActive(force = true)
         if (!binding.isBound) return false
         if (MediaDefaults.validateBinding(binding, profile) != null) return false
-        if (!startAction(action, binding, source)) return false
+        if (!startAction(action, binding, source, allowUnlockedCancel = true)) return false
         if (binding.channel == MediaChannel.WHEEL) {
             // 一次测试发送一整轮长行程：连续发满最少小步后自动停止。
             releaseActive(force = false, logRelease = false)
             return true
         }
+        if (binding.channel == MediaChannel.MOUSE_MACRO) return true
         if (isMinimumHoldChannel(binding.channel)) return true
         val gen = generation
         autoStopJob?.cancel()
@@ -222,6 +260,9 @@ class MediaActionController(
         repeatJob = null
         watchdogJob?.cancel()
         watchdogJob = null
+        macroJob?.cancel()
+        macroJob = null
+        progressResidual = 0f
         val current = active
         if (current != null && current.binding.channel == MediaChannel.WHEEL) {
             if (!force && wheelSent < wheelMinimum) {
@@ -254,6 +295,7 @@ class MediaActionController(
             }
             MediaChannel.KEY_TAP -> binding.keyCode?.let { transport.sendKey(it, false) }
             MediaChannel.MOUSE_CLICK -> transport.sendMouseClick(false)
+            MediaChannel.MOUSE_MACRO -> transport.sendMouseClick(false)
             MediaChannel.WHEEL, MediaChannel.UNBOUND -> Unit
         }
     }
@@ -263,13 +305,67 @@ class MediaActionController(
         releaseActive(force = true, logRelease = false)
         autoStopJob?.cancel()
         autoStopJob = null
+        macroJob?.cancel()
+        macroJob = null
+        progressResidual = 0f
         generation++
         transport.releaseAll()
         onLog("RELEASE_ALL")
         MediaSendLog.add("RELEASE_ALL")
     }
 
-    private fun startAction(action: MediaAction, binding: ActionBinding, source: String): Boolean {
+    /** 进度滑块：按下立即按住左键，并保持到手指松开。 */
+    fun startProgressDrag(source: String = "滑块"): Boolean {
+        releaseActive(force = true)
+        val gen = ++generation
+        transport.sendMouseClick(true)
+        progressResidual = 0f
+        val binding = ActionBinding(channel = MediaChannel.MOUSE_MACRO, macroHoldMs = 0)
+        active = Active(
+            action = MediaAction.FAST_FORWARD,
+            binding = binding,
+            generation = gen,
+            keyDown = true,
+            progressDrag = true,
+        )
+        MediaSendLog.add("来源=$source 预设=${profile.name} 动作=progress_drag 方式=mouse_macro 报告2 鼠标左键按下（立即保持）")
+        startWatchdog(gen)
+        return true
+    }
+
+    /** 进度滑块：按手指左右相对位移发送鼠标水平移动（正数向右/快进，负数向左/快退）。 */
+    fun progressDragBy(dxDp: Float, dyDp: Float = 0f) {
+        val current = active ?: return
+        if (!current.progressDrag) return
+        progressResidual += dxDp * MediaDefaults.SLIDER_UNITS_PER_DP
+        val dx = kotlin.math.round(progressResidual).toInt()
+        if (dx != 0) {
+            progressResidual -= dx
+            var remaining = dx
+            while (remaining != 0) {
+                val chunk = remaining.coerceIn(-127, 127)
+                transport.sendMouseDrag(chunk, 0)
+                MediaSendLog.add("来源=滑块 预设=${profile.name} 动作=progress_drag 方式=mouse_macro 报告2 水平移动=$chunk")
+                remaining -= chunk
+            }
+        }
+        val dy = kotlin.math.round(dyDp).toInt()
+        if (dy != 0) transport.sendMouseDrag(0, dy.coerceIn(-127, 127))
+    }
+
+    /** 进度滑块：松手立即补发左键释放。 */
+    fun endProgressDrag() {
+        val current = active ?: return
+        if (!current.progressDrag) return
+        releaseActive(force = true)
+    }
+
+    private fun startAction(
+        action: MediaAction,
+        binding: ActionBinding,
+        source: String,
+        allowUnlockedCancel: Boolean = false,
+    ): Boolean {
         val gen = ++generation
         when (binding.channel) {
             MediaChannel.UNBOUND -> return false
@@ -296,25 +392,44 @@ class MediaActionController(
                 scheduleMinimumRelease(gen)
                 startWatchdog(gen)
             }
+            MediaChannel.MOUSE_MACRO -> {
+                if (action == MediaAction.CANCEL_SPEED && !speedLocked && !allowUnlockedCancel) return false
+                if (action == MediaAction.LOCK_SPEED) speedLocked = true
+                if (action == MediaAction.CANCEL_SPEED) speedLocked = false
+                transport.sendMouseClick(true)
+                active = Active(action, binding, gen, keyDown = true)
+                log(
+                    action, binding,
+                    "鼠标左键按下保持=${binding.macroHoldMs}毫秒 拖动步数=${binding.macroSteps} " +
+                        "每步X=${binding.macroStepX} Y=${binding.macroStepY} 间隔=${binding.repeatIntervalMs}毫秒",
+                    source,
+                )
+                startMacroLoop(gen, action, binding, source)
+                startWatchdog(gen)
+            }
             MediaChannel.WHEEL -> {
                 val steps = binding.wheelSteps
                 if (steps == 0) return false
+                val grid = binding.wheelGrid.coerceIn(
+                    MediaDefaults.WHEEL_GRID_MIN, MediaDefaults.WHEEL_GRID_MAX,
+                )
                 val total = kotlin.math.abs(steps)
-                val step = if (steps > 0) 1 else -1
+                val step = (if (steps > 0) 1 else -1) * grid
+                val count = (total / grid).coerceAtLeast(1)
                 val interval = binding.repeatIntervalMs.coerceIn(
-                    MediaDefaults.PULSE_INTERVAL_MIN, MediaDefaults.PULSE_INTERVAL_MAX,
+                    MediaDefaults.WHEEL_INTERVAL_MIN, MediaDefaults.WHEEL_INTERVAL_MAX,
                 ).toLong()
                 wheelSent = 0
-                wheelMinimum = total
+                wheelMinimum = count
                 wheelReleasePending = false
                 wheelReleaseLog = false
                 active = Active(action, binding, gen)
                 log(
                     action, binding,
-                    "滚轮步数=$steps 小步值=$step 最少=${total}步 间隔=${interval}毫秒",
+                    "滚轮步数=$steps 每步格数=$grid 次数=$count 小步值=$step 最少=${count}步 间隔=${interval}毫秒",
                     source,
                 )
-                startWheelLoop(gen, action, binding, step, total, interval, source)
+                startWheelLoop(gen, action, binding, step, count, interval, source)
                 startWatchdog(gen)
             }
             MediaChannel.HOLD_NATIVE -> {
@@ -384,6 +499,56 @@ class MediaActionController(
      * 滚轮长行程：每次只发一个小步报告（±1），按间隔连续发送，模拟真实滚轮滑过较长距离。
      * 按住/持续滑动时继续发送；抬手后若不足最少步数就补满一轮再停，达到后立即停。
      */
+    /**
+     * 鼠标宏：左键已按下 → 保持 macroHoldMs → 连续 macroSteps 次相对移动 → 释放左键。
+     * 全程有界；取消/多指/切后台/断连/切场景时 releaseActive 会立即补发左键释放。
+     */
+    private fun startMacroLoop(
+        gen: Long,
+        action: MediaAction,
+        binding: ActionBinding,
+        source: String,
+    ) {
+        macroJob?.cancel()
+        macroJob = scope.launch {
+            val hold = binding.macroHoldMs.coerceIn(
+                MediaDefaults.MACRO_HOLD_MIN, MediaDefaults.MACRO_HOLD_MAX,
+            ).toLong()
+            if (hold > 0) delay(hold)
+            if (!isActive || gen != generation) return@launch
+            val interval = binding.repeatIntervalMs.coerceIn(
+                MediaDefaults.MACRO_INTERVAL_MIN, MediaDefaults.MACRO_INTERVAL_MAX,
+            ).toLong()
+            val steps = binding.macroSteps.coerceIn(0, MediaDefaults.MACRO_STEPS_MAX)
+            val stepX = binding.macroStepX.coerceIn(-127, 127)
+            val stepY = binding.macroStepY.coerceIn(-127, 127)
+            if (steps > 0 && (stepX != 0 || stepY != 0)) {
+                for (i in 1..steps) {
+                    if (!isActive || gen != generation) return@launch
+                    transport.sendMouseDrag(stepX, stepY)
+                    MediaSendLog.add(
+                        "来源=$source 预设=${profile.name} 动作=${action.id} 方式=mouse_macro 报告2 " +
+                            "鼠标宏拖动步=$i 每步X=$stepX Y=$stepY 间隔=${interval}毫秒",
+                    )
+                    if (i < steps) delay(interval)
+                }
+            }
+            if (gen == generation) finishMacroRelease(gen)
+        }
+    }
+
+    private fun finishMacroRelease(gen: Long) {
+        if (gen != generation) return
+        val current = active ?: return
+        active = null
+        generation++
+        macroJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        transport.sendMouseClick(false)
+        logRelease(current)
+    }
+
     private fun startWheelLoop(
         gen: Long,
         action: MediaAction,
@@ -455,7 +620,7 @@ class MediaActionController(
     private fun log(action: MediaAction, binding: ActionBinding, detail: String, source: String) {
         val report = when (binding.channel) {
             MediaChannel.CONSUMER -> "报告4"
-            MediaChannel.WHEEL, MediaChannel.MOUSE_CLICK -> "报告2"
+            MediaChannel.WHEEL, MediaChannel.MOUSE_CLICK, MediaChannel.MOUSE_MACRO -> "报告2"
             else -> "报告1"
         }
         val bitmap = if (binding.channel == MediaChannel.COMBO) {

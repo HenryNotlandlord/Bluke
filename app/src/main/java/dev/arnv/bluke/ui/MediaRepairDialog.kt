@@ -84,7 +84,10 @@ internal fun MediaRepairDialog(
     }
     var feedback by remember(profile.id, action) { mutableStateOf<String?>(null) }
     var feedbackIsGood by remember(profile.id, action) { mutableStateOf(true) }
-    val candidate = candidates.getOrElse(index) { currentBinding }
+    var reversed by remember(profile.id, action, currentBinding, index) { mutableStateOf(false) }
+    val baseCandidate = candidates.getOrElse(index) { currentBinding }
+    val candidate = if (reversed) MediaDefaults.reversedBinding(baseCandidate) ?: baseCandidate else baseCandidate
+    val canReverse = MediaDefaults.reversedBinding(candidate) != null
     val label = MediaDefaults.actionLabel(action, profile)
     val savedKeyName = MediaDefaults.bindingDisplayName(action, currentBinding)
     val candidateName = MediaDefaults.bindingDisplayName(action, candidate)
@@ -182,6 +185,32 @@ internal fun MediaRepairDialog(
                         )
                     }
                 }
+                if (canReverse) {
+                    OutlinedButton(
+                        onClick = {
+                            reversed = !reversed
+                            val next = if (reversed) {
+                                MediaDefaults.reversedBinding(baseCandidate) ?: baseCandidate
+                            } else {
+                                baseCandidate
+                            }
+                            sendTest(next)
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(36.dp)
+                            .testTag("media_repair_reverse_btn"),
+                        border = BorderStroke(1.dp, Color(0xFF6B7888)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RepairTextColor),
+                    ) {
+                        Text(
+                            if (reversed) "方向反转：已反向（点此切回）" else "方向反转：反了？点此反向并测试",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
                 Button(
                     onClick = { sendTest(candidate) },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -264,10 +293,27 @@ internal fun MediaRepairDialog(
 
 private fun repairHintText(action: MediaAction, profile: MediaProfile, candidate: ActionBinding): String {
     val category = MediaDefaults.presetCategory(profile)
+    val flavor = MediaDefaults.shortFlavorOf(profile)
     val shortVideo = category == dev.arnv.bluke.media.ProfileCategory.SHORT_VIDEO
     val mouseClick = candidate.channel == dev.arnv.bluke.media.MediaChannel.MOUSE_CLICK
-    val mouseTip = if (mouseClick) {
-        when (action) {
+    val mouseMacro = candidate.channel == dev.arnv.bluke.media.MediaChannel.MOUSE_MACRO
+    val mouseTip = when {
+        mouseMacro -> when (action) {
+            MediaAction.TEMP_SPEED ->
+                "鼠标宏：请先切到触控板/多功能鼠标模式，并把主机指针放到视频画面内；左键保持不拖动后释放（未经真机验证）。"
+            MediaAction.LOCK_SPEED ->
+                "鼠标宏：请先切到触控板/多功能鼠标模式，并把主机指针放到视频画面内；左键保持→上拖→释放（未经真机验证）。"
+            MediaAction.CANCEL_SPEED ->
+                "鼠标宏：仅已锁定时按；请先把主机指针放到视频画面内；左键保持→下拖→释放（未经真机验证）。"
+            MediaAction.REWIND ->
+                "鼠标宏：请先切触控板/鼠标模式并把主机指针放到视频画面内；左键保持→向左水平拖动→释放（未经真机验证）。"
+            MediaAction.FAST_FORWARD ->
+                "鼠标宏：请先切触控板/鼠标模式并把主机指针放到视频画面内；左键保持→向右水平拖动→释放（未经真机验证）。"
+            MediaAction.SPEED ->
+                "鼠标宏：请先切触控板/鼠标模式并把主机指针放到视频画面内；左键保持→垂直拖动→释放（未经真机验证）。"
+            else -> "鼠标宏：请先切到触控板/多功能鼠标模式，并把主机指针放到视频画面内。"
+        }
+        mouseClick -> when (action) {
             MediaAction.PLAY_PAUSE ->
                 "鼠标左键：请先切到触控板/多功能鼠标模式，并把主机指针放到视频画面中心再点。"
             MediaAction.SPEED ->
@@ -279,8 +325,7 @@ private fun repairHintText(action: MediaAction, profile: MediaProfile, candidate
             else ->
                 "鼠标左键：请先切到触控板/多功能鼠标模式，并把主机指针放到目标位置再点。"
         }
-    } else {
-        ""
+        else -> ""
     }
     if (shortVideo) {
         val specific = when (action) {
@@ -288,13 +333,27 @@ private fun repairHintText(action: MediaAction, profile: MediaProfile, candidate
                 "播放/暂停：默认鼠标左键点画面中心（需先切触控板/鼠标模式），候选有空格键、系统播放/暂停键、F9键、K键；"
             MediaAction.PREV, MediaAction.NEXT ->
                 "上/下一条：默认滚轮长行程连续小步，一次点击/滑动会连续发多个小步报告后整条翻页，抬手停止；" +
-                    "方向不对就换反向滚轮候选，还可试上/下一页键、方向键、系统上/下一曲键；"
-            MediaAction.REWIND, MediaAction.FAST_FORWARD ->
-                "快退/快进：这类App没有统一外接键（未经真机验证）；候选有左右方向键按住/连发、" +
-                    "系统快退/快进键（描述符已声明）、鼠标侧边点击，请逐个测试；"
-            MediaAction.SPEED ->
-                "倍速：多为界面菜单倍速，通常没有标准快捷键，盲操不把倍速当默认有效；" +
-                    "请切触控板/鼠标点击倍速菜单（或试F6键），未经真机验证；"
+                    "方向不对可直接点“方向反转”或换反向滚轮候选，还可试上/下一页键、方向键、系统上/下一曲键；"
+            MediaAction.REWIND, MediaAction.FAST_FORWARD -> if (flavor == dev.arnv.bluke.media.ShortVideoFlavor.KUAISHOU) {
+                "快退/快进：默认鼠标宏微调（左键保持→短水平拖动→释放），可连点累计；指针必须先放到视频画面内，" +
+                    "也可用面板进度滑块；全部未经真机验证；候选含反向宏、侧边点击、方向键按住/连发/单次、系统快退/快进键（描述符已声明）。"
+            } else {
+                "快退/快进：番茄型短剧不做快进快退滑块，也未默认绑定（未经真机验证）；可在设置里自行测试候选。"
+            }
+            MediaAction.SPEED -> if (flavor == dev.arnv.bluke.media.ShortVideoFlavor.KUAISHOU) {
+                "倍速：默认长按后上下滑的鼠标宏（左键保持→垂直拖动→释放），需触控板/鼠标模式和指针在视频画面内，" +
+                    "未经真机验证；F6键只是弱候选。"
+            } else {
+                "倍速：番茄型使用下面三个倍速宏动作，不使用快手的进度宏。"
+            }
+            MediaAction.TEMP_SPEED ->
+                "临时2倍速：长按鼠标宏候选（左键保持不拖动后释放），需触控板/鼠标模式和指针在视频画面内，未经真机验证；"
+            MediaAction.LOCK_SPEED ->
+                "锁定倍速：长按上滑鼠标宏候选（左键保持→上拖→释放），需触控板/鼠标模式和指针在视频画面内；" +
+                    "发送后本地记为已锁，未经真机验证；"
+            MediaAction.CANCEL_SPEED ->
+                "取消倍速：仅已锁定时按；长按下滑鼠标宏候选（左键保持→下拖→释放），需触控板/鼠标模式和指针在视频画面内；" +
+                    "未锁定时按钮禁用，可手动改本地已锁/未锁；未经真机验证；"
             MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN ->
                 "亮度：现有描述符已声明系统亮度键，会直接发送；主机不接受时请换触控板或主机侧亮度调节，不要盲发；"
             MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE ->

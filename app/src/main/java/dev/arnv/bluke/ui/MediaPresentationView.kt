@@ -21,6 +21,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -61,6 +63,8 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -92,8 +96,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -118,6 +124,7 @@ import dev.arnv.bluke.bluetooth.ConsumerControl
 import dev.arnv.bluke.bluetooth.InputOwner
 import dev.arnv.bluke.media.MediaAction
 import dev.arnv.bluke.media.MediaActionController
+import dev.arnv.bluke.media.MediaChannel
 import dev.arnv.bluke.media.MediaDefaults
 import dev.arnv.bluke.media.MediaGestureConfig
 import dev.arnv.bluke.media.MediaProfile
@@ -125,6 +132,7 @@ import dev.arnv.bluke.media.MediaProfileStore
 import dev.arnv.bluke.media.MediaTransport
 import dev.arnv.bluke.media.MediaVerification
 import dev.arnv.bluke.media.ProfileCategory
+import dev.arnv.bluke.media.ShortVideoFlavor
 import dev.arnv.bluke.media.mediaGestureHint
 import dev.arnv.bluke.media.mediaPresetTip
 import dev.arnv.bluke.media.resolveHostFamily
@@ -177,6 +185,7 @@ private val MediaDialogCardColor: Color
 
 private fun isToolAction(action: MediaAction): Boolean = when (action) {
     MediaAction.SOURCE_SWITCH, MediaAction.SPEED,
+    MediaAction.TEMP_SPEED, MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED,
     MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN -> true
     else -> false
 }
@@ -193,7 +202,7 @@ private fun mediaActionIconTint(action: MediaAction): Color = when (action) {
     MediaAction.REWIND, MediaAction.FAST_FORWARD -> Color(0xFFE6BE86)
     MediaAction.VIDEO_FULLSCREEN -> Color(0xFF8ECFD2)
     MediaAction.SOURCE_SWITCH -> Color(0xFFE7A98A)
-    MediaAction.SPEED -> Color(0xFFC2B2EF)
+    MediaAction.SPEED, MediaAction.TEMP_SPEED, MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED -> Color(0xFFC2B2EF)
     MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE -> Color(0xFF9DC2F0)
     MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN -> Color(0xFFE8D08E)
 }
@@ -321,8 +330,11 @@ internal fun MediaPresentationView(
     val configuration = LocalConfiguration.current
     val hostFamily = resolveHostFamily(mediaConfig.manualHost, connectedDeviceName)
     val activeProfile = mediaConfig.activeProfile(hostFamily)
-    val gestureConfig = remember(mediaConfig.gestureSensitivity) {
-        MediaGestureConfig(sensitivity = mediaConfig.gestureSensitivity)
+    val gestureConfig = remember(mediaConfig.gestureSensitivity, mediaConfig.longPressThresholdMs) {
+        MediaGestureConfig(
+            sensitivity = mediaConfig.gestureSensitivity,
+            longPressMinMs = mediaConfig.longPressThresholdMs.toLong(),
+        )
     }
     val mediaScope = rememberCoroutineScope()
     val mediaController = remember(btManager) {
@@ -341,6 +353,13 @@ internal fun MediaPresentationView(
                     buttons = if (isPress) 1 else 0,
                     x = 0,
                     y = 0,
+                    wheel = 0,
+                    owner = InputOwner.MEDIA,
+                )
+                override fun sendMouseDrag(dx: Int, dy: Int) = btManager.sendMouseReport(
+                    buttons = 1,
+                    x = dx.coerceIn(-127, 127).toByte(),
+                    y = dy.coerceIn(-127, 127).toByte(),
                     wheel = 0,
                     owner = InputOwner.MEDIA,
                 )
@@ -378,7 +397,10 @@ internal fun MediaPresentationView(
     }
 
     DisposableEffect(mediaController) {
-        onDispose { mediaController.releaseAll() }
+        onDispose {
+            mediaController.releaseAll()
+            mediaController.clearSpeedLock()
+        }
     }
     LaunchedEffect(activeProfile, mediaConfig.forceShowAll) {
         mediaController.setForceShowAll(mediaConfig.forceShowAll)
@@ -389,6 +411,7 @@ internal fun MediaPresentationView(
     }
     LaunchedEffect(isConnected, connectedAddress) {
         mediaController.releaseAll()
+        mediaController.clearSpeedLock()
         if (!isConnected) {
             val latest = mediaStore.load()
             if (latest.gestureEnabled) mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
@@ -467,6 +490,7 @@ internal fun MediaPresentationView(
                 Lifecycle.Event.ON_RESUME -> mediaConfig = mediaStore.load()
                 Lifecycle.Event.ON_PAUSE -> {
                     mediaController.releaseAll()
+                    mediaController.clearSpeedLock()
                     val latest = mediaStore.load()
                     if (latest.gestureEnabled) {
                         mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
@@ -475,6 +499,7 @@ internal fun MediaPresentationView(
                 Lifecycle.Event.ON_STOP -> {
                     isForeground = false
                     mediaController.releaseAll()
+                    mediaController.clearSpeedLock()
                     val latest = mediaStore.load()
                     if (latest.gestureEnabled) {
                         mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
@@ -517,11 +542,13 @@ internal fun MediaPresentationView(
     }
     LaunchedEffect(hostFamily) {
         mediaController.releaseAll()
+        mediaController.clearSpeedLock()
         val latest = mediaStore.load()
         if (latest.gestureEnabled) mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
     }
     LaunchedEffect(activeProfile.id) {
         mediaController.releaseAll()
+        mediaController.clearSpeedLock()
         val latest = mediaStore.load()
         if (latest.gestureEnabled) mediaConfig = mediaStore.save(latest.copy(gestureEnabled = false))
     }
@@ -1001,6 +1028,9 @@ private fun MultimediaControlCanvas(
                 triggerVibration = triggerVibration,
                 mouseSoundPlayer = mouseSoundPlayer,
                 compact = compact,
+                profile = profile,
+                mediaController = mediaController,
+                editMode = editMode,
                 modifier = Modifier
                     .weight(if (posture == MultimediaPosture.LANDSCAPE) 0.975f else 1.08f)
                     .fillMaxHeight(),
@@ -1153,11 +1183,15 @@ private fun MultimediaPointerDeck(
     triggerVibration: (Long) -> Unit,
     mouseSoundPlayer: MouseSoundPlayer?,
     compact: Boolean,
+    profile: MediaProfile,
+    mediaController: MediaActionController,
+    editMode: Boolean,
     modifier: Modifier,
 ) {
     val gap = if (compact) 7.dp else 8.dp
     val navigationWidth = if (compact) 52.dp else 60.dp
     val mouseThickness = if (compact) 38.dp else 42.dp
+    val flavor = MediaDefaults.shortFlavorOf(profile)
     if (posture == MultimediaPosture.LANDSCAPE) {
         Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(gap)) {
             Column(
@@ -1172,6 +1206,12 @@ private fun MultimediaPointerDeck(
                     mouseSoundPlayer,
                     Modifier.weight(1f).fillMaxWidth(),
                 )
+                if (flavor == ShortVideoFlavor.FANQIE) {
+                    FanqieSpeedLockBar(mediaController, compact = true, modifier = Modifier.fillMaxWidth())
+                }
+                if (flavor == ShortVideoFlavor.KUAISHOU && !editMode) {
+                    KuaishouProgressSlider(mediaController, compact = true, modifier = Modifier.fillMaxWidth())
+                }
                 MouseButtonRow(btManager, Modifier.fillMaxWidth().height(mouseThickness), gap, triggerVibration, mouseSoundPlayer)
             }
             SlideNavigationColumn(btManager, Modifier.width(navigationWidth).fillMaxHeight(), gap, triggerVibration)
@@ -1191,8 +1231,175 @@ private fun MultimediaPointerDeck(
                     mouseSoundPlayer,
                     Modifier.weight(1f).fillMaxWidth(),
                 )
+                if (flavor == ShortVideoFlavor.FANQIE) {
+                    FanqieSpeedLockBar(mediaController, compact = true, modifier = Modifier.fillMaxWidth())
+                }
+                if (flavor == ShortVideoFlavor.KUAISHOU && !editMode) {
+                    KuaishouProgressSlider(mediaController, compact = true, modifier = Modifier.fillMaxWidth())
+                }
             }
             MouseButtonColumn(btManager, Modifier.width(mouseThickness).fillMaxHeight(), gap, triggerVibration, mouseSoundPlayer)
+        }
+    }
+}
+
+/**
+ * 快手型短剧的进度拖动滑块：按住立即按下左键并保持；左右相对位移持续发鼠标水平移动；
+ * 松手立即补发左键释放，滑块回到中间初始位置。纯 HID 无法知道主机进度，未验证。
+ */
+@Composable
+private fun KuaishouProgressSlider(
+    mediaController: MediaActionController,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val density = LocalDensity.current
+    var dragging by remember { mutableStateOf(false) }
+    var thumbOffsetDp by remember { mutableStateOf(0f) }
+    Column(modifier = modifier.testTag("kuaishou_progress_slider")) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                "进度拖动",
+                color = RemoteContentColor,
+                fontSize = if (compact) 9.sp else 10.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                if (dragging) "松手中…" else "左退右进 · 初始在中间",
+                color = RemoteMutedColor,
+                fontSize = if (compact) 8.sp else 9.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (compact) 26.dp else 32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(RemoteTouchpadColor)
+                .border(1.dp, MediaBorderColor, RoundedCornerShape(8.dp))
+                .testTag("kuaishou_progress_slider_track")
+                .pointerInput(mediaController) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        down.consume()
+                        if (!mediaController.startProgressDrag("滑块")) return@awaitEachGesture
+                        dragging = true
+                        thumbOffsetDp = 0f
+                        var lastX = down.position.x
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressedCount = event.changes.count { it.pressed }
+                                event.changes.forEach { it.consume() }
+                                if (pressedCount > 1) break
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null || !change.pressed) break
+                                val dxPx = change.position.x - lastX
+                                lastX = change.position.x
+                                if (dxPx != 0f) {
+                                    val dxDp = dxPx / density.density
+                                    mediaController.progressDragBy(dxDp = dxDp)
+                                    thumbOffsetDp = (thumbOffsetDp + dxDp).coerceIn(-140f, 140f)
+                                }
+                            }
+                        } finally {
+                            // 松手、多指、取消、离开页面都强制补发左键释放，滑块回初始位置。
+                            mediaController.endProgressDrag()
+                            dragging = false
+                            thumbOffsetDp = 0f
+                        }
+                    }
+                },
+        ) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth(0.72f)
+                    .height(2.dp)
+                    .background(MediaBorderColor),
+            )
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .graphicsLayer { translationX = with(density) { thumbOffsetDp.dp.toPx() } }
+                    .size(if (compact) 16.dp else 20.dp)
+                    .clip(CircleShape)
+                    .background(if (dragging) MediaSwitchOnColor else MediaSelectedBorder),
+            )
+            Text(
+                "需先把主机指针放到视频画面内",
+                color = RemoteMutedColor.copy(alpha = 0.85f),
+                fontSize = if (compact) 6.sp else 7.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+/** 番茄型本地倍速锁定状态条：纯 HID 无回执，可手动纠正“已锁/未锁”。 */
+@Composable
+private fun FanqieSpeedLockBar(
+    mediaController: MediaActionController,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val locked = mediaController.speedLocked
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(MediaSelectedColor.copy(alpha = 0.55f))
+            .border(1.dp, MediaBorderColor, RoundedCornerShape(8.dp))
+            .padding(horizontal = 7.dp, vertical = 3.dp)
+            .testTag("fanqie_speed_lock_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            "倍速：${if (locked) "已锁定" else "未锁定"}",
+            color = RemoteContentColor,
+            fontSize = if (compact) 9.sp else 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+        Text(
+            "本地标记，不代表主机状态",
+            color = RemoteMutedColor,
+            fontSize = if (compact) 6.sp else 7.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Surface(
+            onClick = { mediaController.setSpeedLockedManually(!locked) },
+            shape = RoundedCornerShape(6.dp),
+            color = RemoteToolButtonColor,
+            border = BorderStroke(1.dp, MediaBorderColor),
+            modifier = Modifier
+                .height(if (compact) 22.dp else 26.dp)
+                .testTag("fanqie_speed_lock_toggle"),
+        ) {
+            Box(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (locked) "手动改为未锁" else "手动改为已锁",
+                    color = RemoteContentColor,
+                    fontSize = if (compact) 7.sp else 8.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -1384,7 +1591,12 @@ private fun MultimediaMediaActionButton(
         MediaDefaults.effectiveBinding(action, profile, forceShowAll)
     }
     val savedBinding = profile.binding(action)
-    val enabled = binding != null
+    val lockBlocked = action == MediaAction.CANCEL_SPEED &&
+        MediaDefaults.shortFlavorOf(profile) == ShortVideoFlavor.FANQIE &&
+        !mediaController.speedLocked && !editMode
+    val enabled = binding != null && !lockBlocked
+    val mouseBound = savedBinding.channel == MediaChannel.MOUSE_CLICK ||
+        savedBinding.channel == MediaChannel.MOUSE_MACRO
     val icon = mediaActionIcon(action)
     // 正常模式只显示大图标 + 中文功能名；键名只在编辑/修复/提示模式显示。
     val label = MediaDefaults.buttonLabel(action, profile)
@@ -1444,6 +1656,20 @@ private fun MultimediaMediaActionButton(
                         .padding(horizontal = 3.dp, vertical = 1.dp),
                 )
             }
+        } else if (mouseBound) {
+            Text(
+                text = "需先放指针到画面",
+                color = Color(0xFFFFE082),
+                fontSize = 5.sp,
+                lineHeight = 6.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer { rotationZ = contentRotation }
+                    .padding(horizontal = 1.dp),
+            )
         }
     }
 }
@@ -1457,6 +1683,9 @@ private fun mediaActionIcon(action: MediaAction): ImageVector? = when (action) {
     MediaAction.VIDEO_FULLSCREEN -> Icons.Default.Fullscreen
     MediaAction.SOURCE_SWITCH -> Icons.Default.SwapHoriz
     MediaAction.SPEED -> Icons.Default.Speed
+    MediaAction.TEMP_SPEED -> Icons.Default.Speed
+    MediaAction.LOCK_SPEED -> Icons.Default.Lock
+    MediaAction.CANCEL_SPEED -> Icons.Default.LockOpen
     MediaAction.VOL_UP -> Icons.AutoMirrored.Filled.VolumeUp
     MediaAction.VOL_DOWN -> Icons.AutoMirrored.Filled.VolumeDown
     MediaAction.MUTE -> Icons.AutoMirrored.Filled.VolumeOff
@@ -1687,6 +1916,7 @@ private fun portraitGridActions(
         MediaAction.REWIND, MediaAction.FAST_FORWARD,
         MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
         MediaAction.SOURCE_SWITCH, MediaAction.SPEED,
+        MediaAction.TEMP_SPEED, MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED,
         MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
         MediaAction.VIDEO_FULLSCREEN,
     )
@@ -1783,6 +2013,10 @@ private fun MultimediaPortraitControls(
                 }
             }
         }
+        // 番茄型：本地倍速锁定状态与手动纠正入口（纯 HID 无回执）。
+        if (MediaDefaults.shortFlavorOf(profile) == ShortVideoFlavor.FANQIE) {
+            FanqieSpeedLockBar(mediaController, modifier = Modifier.fillMaxWidth())
+        }
         // 中部：直白的控制区模式切换。
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1816,7 +2050,14 @@ private fun MultimediaPortraitControls(
             color = MediaControlPanelColor,
             border = BorderStroke(1.dp, MediaBorderColor),
         ) {
-            Box(Modifier.fillMaxSize().padding(8.dp)) {
+            Column(Modifier.fillMaxSize().padding(8.dp)) {
+                if (MediaDefaults.shortFlavorOf(profile) == ShortVideoFlavor.KUAISHOU && !editMode) {
+                    KuaishouProgressSlider(
+                        mediaController = mediaController,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                    )
+                }
+                Box(Modifier.fillMaxWidth().weight(1f)) {
                 when (bottomMode) {
                     0 -> Column(
                         modifier = Modifier.fillMaxSize(),
@@ -1853,6 +2094,7 @@ private fun MultimediaPortraitControls(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+                }
             }
         }
     }
@@ -1873,7 +2115,12 @@ private fun MultimediaGridActionButton(
         MediaDefaults.effectiveBinding(action, profile, forceShowAll)
     }
     val savedBinding = profile.binding(action)
-    val enabled = binding != null
+    val lockBlocked = action == MediaAction.CANCEL_SPEED &&
+        MediaDefaults.shortFlavorOf(profile) == ShortVideoFlavor.FANQIE &&
+        !mediaController.speedLocked && !editMode
+    val enabled = binding != null && !lockBlocked
+    val mouseBound = savedBinding.channel == MediaChannel.MOUSE_CLICK ||
+        savedBinding.channel == MediaChannel.MOUSE_MACRO
     val label = MediaDefaults.buttonLabel(action, profile)
     val badgeName = when {
         savedBinding.isBound -> MediaDefaults.bindingDisplayName(action, savedBinding)
@@ -1920,6 +2167,21 @@ private fun MultimediaGridActionButton(
                     fontSize = 8.sp,
                     lineHeight = 10.sp,
                     maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
+                )
+            }
+        } else if (mouseBound) {
+            Surface(
+                shape = RoundedCornerShape(4.dp),
+                color = Color(0xFF11151B).copy(alpha = 0.86f),
+                modifier = Modifier.align(Alignment.TopStart).padding(3.dp),
+            ) {
+                Text(
+                    "需先放指针到画面",
+                    color = Color(0xFFFFE082),
+                    fontSize = 7.sp,
+                    lineHeight = 9.sp,
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp),
                 )
             }
@@ -2108,6 +2370,7 @@ private fun PortraitGesturePanel(
                 config = config,
                 controller = controller,
                 triggerVibration = triggerVibration,
+                profile = profile,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 Column(

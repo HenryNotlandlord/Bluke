@@ -26,6 +26,13 @@ object MediaProfileJson {
             "watchdogMillis",
             config.watchdogMillis.coerceIn(MediaDefaults.WATCHDOG_MIN_MILLIS, MediaDefaults.WATCHDOG_MAX_MILLIS),
         )
+        root.put(
+            "longPressThresholdMs",
+            config.longPressThresholdMs.coerceIn(
+                MediaDefaults.LONG_PRESS_THRESHOLD_MIN,
+                MediaDefaults.LONG_PRESS_THRESHOLD_MAX,
+            ),
+        )
         val profiles = JSONArray()
         config.profiles.forEach { profile ->
             val p = JSONObject()
@@ -56,6 +63,11 @@ object MediaProfileJson {
         o.put("repeatIntervalMs", binding.repeatIntervalMs)
         o.put("comboPulse", binding.comboPulse)
         if (binding.wheelSteps != 0) o.put("wheelSteps", binding.wheelSteps)
+        if (binding.wheelGrid != MediaDefaults.WHEEL_GRID_DEFAULT) o.put("wheelGrid", binding.wheelGrid)
+        if (binding.macroHoldMs != 0) o.put("macroHoldMs", binding.macroHoldMs)
+        if (binding.macroStepX != 0) o.put("macroStepX", binding.macroStepX)
+        if (binding.macroStepY != 0) o.put("macroStepY", binding.macroStepY)
+        if (binding.macroSteps != 0) o.put("macroSteps", binding.macroSteps)
         return o
     }
 
@@ -111,6 +123,10 @@ object MediaProfileJson {
         val forceShowAll = root.optBoolean("forceShowAll", false)
         val watchdogMillis = root.optInt("watchdogMillis", MediaDefaults.WATCHDOG_DEFAULT_MILLIS)
             .coerceIn(MediaDefaults.WATCHDOG_MIN_MILLIS, MediaDefaults.WATCHDOG_MAX_MILLIS)
+        val longPressThresholdMs = root.optInt(
+            "longPressThresholdMs",
+            MediaDefaults.LONG_PRESS_THRESHOLD_DEFAULT,
+        ).coerceIn(MediaDefaults.LONG_PRESS_THRESHOLD_MIN, MediaDefaults.LONG_PRESS_THRESHOLD_MAX)
 
         if (strict) {
             // 旧版内置系统/短视频预设刷新为最新默认（能力矩阵与整页翻页键修正）；
@@ -139,12 +155,22 @@ object MediaProfileJson {
                         profile.binding(MediaAction.SPEED) == MediaDefaults.keyTap(K.KEY_F6)
                 else -> false
             }
-            val refreshed = decodedProfiles.map { profile ->
+            val refreshedBase = decodedProfiles.map { profile ->
                 if (profile.builtIn && needsLegacyRefresh(profile)) {
                     latestDefaults[profile.id] ?: profile
                 } else {
                     profile
                 }
+            }
+            // 新增的番茄型短剧预设在旧配置中不存在时补上，旧数据不丢。
+            val refreshed = if (refreshedBase.none { it.id == MediaDefaults.FANQIE_DRAMA_ID }) {
+                val insertAt = refreshedBase.indexOfFirst { it.id == MediaDefaults.CUSTOM_ID }
+                    .takeIf { it >= 0 } ?: refreshedBase.size
+                latestDefaults[MediaDefaults.FANQIE_DRAMA_ID]?.let { fanqie ->
+                    refreshedBase.toMutableList().apply { add(insertAt, fanqie) }
+                } ?: refreshedBase
+            } else {
+                refreshedBase
             }
             val ids = refreshed.mapTo(mutableSetOf()) { it.id }
             val fallback = if (MediaDefaults.SYSTEM_ID in ids) MediaDefaults.SYSTEM_ID else refreshed.first().id
@@ -158,6 +184,7 @@ object MediaProfileJson {
                 gestureSensitivity = gestureSensitivity,
                 forceShowAll = forceShowAll,
                 watchdogMillis = watchdogMillis,
+                longPressThresholdMs = longPressThresholdMs,
             )
         } else {
             migrateLegacy(
@@ -168,6 +195,7 @@ object MediaProfileJson {
                 gestureSensitivity = gestureSensitivity,
                 forceShowAll = forceShowAll,
                 watchdogMillis = watchdogMillis,
+                longPressThresholdMs = longPressThresholdMs,
             )
         }
     }
@@ -209,6 +237,7 @@ object MediaProfileJson {
         gestureSensitivity: Float,
         forceShowAll: Boolean,
         watchdogMillis: Int,
+        longPressThresholdMs: Int,
     ): MediaProfileConfig {
         val defaults = MediaDefaults.defaultProfiles()
         val defaultIds = defaults.mapTo(mutableSetOf()) { it.id }
@@ -287,6 +316,7 @@ object MediaProfileJson {
             gestureSensitivity = gestureSensitivity,
             forceShowAll = forceShowAll,
             watchdogMillis = watchdogMillis,
+            longPressThresholdMs = longPressThresholdMs,
         )
     }
 
@@ -315,6 +345,11 @@ object MediaProfileJson {
             repeatIntervalMs = o.optInt("repeatIntervalMs", MediaDefaults.PULSE_INTERVAL_DEFAULT),
             comboPulse = o.optBoolean("comboPulse", false),
             wheelSteps = o.optInt("wheelSteps", 0),
+            wheelGrid = o.optInt("wheelGrid", MediaDefaults.WHEEL_GRID_DEFAULT),
+            macroHoldMs = o.optInt("macroHoldMs", 0),
+            macroStepX = o.optInt("macroStepX", 0),
+            macroStepY = o.optInt("macroStepY", 0),
+            macroSteps = o.optInt("macroSteps", 0),
         )
     }
 
@@ -368,9 +403,21 @@ object MediaProfileJson {
                     previous.repeatIntervalMs
                 } else {
                     MediaDefaults.WHEEL_INTERVAL_DEFAULT
-                }).coerceIn(MediaDefaults.PULSE_INTERVAL_MIN, MediaDefaults.PULSE_INTERVAL_MAX),
+                }).coerceIn(MediaDefaults.WHEEL_INTERVAL_MIN, MediaDefaults.WHEEL_INTERVAL_MAX),
+                wheelGrid = previous.wheelGrid.coerceIn(
+                    MediaDefaults.WHEEL_GRID_MIN, MediaDefaults.WHEEL_GRID_MAX,
+                ),
             )
             MediaChannel.MOUSE_CLICK -> ActionBinding(channel = MediaChannel.MOUSE_CLICK)
+            MediaChannel.MOUSE_MACRO -> MediaDefaults.mouseMacro(
+                holdMs = previous.macroHoldMs.takeIf { previous.channel == MediaChannel.MOUSE_MACRO }
+                    ?: MediaDefaults.MACRO_HOLD_DEFAULT,
+                stepX = if (previous.channel == MediaChannel.MOUSE_MACRO) previous.macroStepX else 0,
+                stepY = if (previous.channel == MediaChannel.MOUSE_MACRO) previous.macroStepY else -MediaDefaults.MACRO_STEP_DEFAULT,
+                steps = if (previous.channel == MediaChannel.MOUSE_MACRO) previous.macroSteps else MediaDefaults.MACRO_STEPS_DEFAULT,
+                intervalMs = if (previous.channel == MediaChannel.MOUSE_MACRO) previous.repeatIntervalMs
+                    else MediaDefaults.MACRO_INTERVAL_DEFAULT,
+            )
         }
     }
 

@@ -24,6 +24,9 @@ enum class MediaAction(
     BRIGHTNESS_DOWN("brightness_down", "亮度减", "亮度减", MediaGroup.VOLUME),
     SOURCE_SWITCH("source_switch", "换源", "换源", MediaGroup.EXTRA),
     SPEED("speed", "倍速", "倍速", MediaGroup.EXTRA),
+    TEMP_SPEED("temp_speed", "临时2倍速（长按）", "临时倍速", MediaGroup.EXTRA),
+    LOCK_SPEED("lock_speed", "锁定2倍速（长按上滑）", "锁定倍速", MediaGroup.EXTRA),
+    CANCEL_SPEED("cancel_speed", "取消倍速（仅已锁定时按）", "取消倍速", MediaGroup.EXTRA),
     ;
 
     companion object {
@@ -31,11 +34,27 @@ enum class MediaAction(
     }
 }
 
-enum class MediaGroup(val label: String, val actions: List<MediaAction>) {
-    VOLUME("音量与亮度", listOf(MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE, MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN)),
-    PLAYBACK("播放与选集", listOf(MediaAction.PREV, MediaAction.PLAY_PAUSE, MediaAction.NEXT)),
-    NAVIGATION("导航与全屏", listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN)),
-    EXTRA("换源与倍速", listOf(MediaAction.SOURCE_SWITCH, MediaAction.SPEED)),
+enum class MediaGroup(val label: String) {
+    VOLUME("音量与亮度"),
+    PLAYBACK("播放与选集"),
+    NAVIGATION("导航与全屏"),
+    EXTRA("换源与倍速"),
+    ;
+
+    // 动作列表延迟计算，避免 MediaAction ↔ MediaGroup 枚举初始化顺序互相依赖。
+    val actions: List<MediaAction>
+        get() = when (this) {
+            VOLUME -> listOf(MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE, MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN)
+            PLAYBACK -> listOf(MediaAction.PREV, MediaAction.PLAY_PAUSE, MediaAction.NEXT)
+            NAVIGATION -> listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN)
+            EXTRA -> listOf(
+                MediaAction.SOURCE_SWITCH,
+                MediaAction.SPEED,
+                MediaAction.TEMP_SPEED,
+                MediaAction.LOCK_SPEED,
+                MediaAction.CANCEL_SPEED,
+            )
+        }
 }
 
 /** 预设可信度标记；界面必须显示。 */
@@ -93,6 +112,7 @@ enum class MediaChannel(val id: String, val label: String) {
     COMBO("combo", "组合键"),
     WHEEL("wheel", "滚轮"),
     MOUSE_CLICK("mouse_click", "鼠标左键"),
+    MOUSE_MACRO("mouse_macro", "鼠标宏"),
     ;
 
     companion object {
@@ -116,6 +136,12 @@ enum class ProfileCategory(val id: String, val label: String) {
     }
 }
 
+/** 短视频/短剧的行为类型；两套预设手势与宏不混用。 */
+enum class ShortVideoFlavor(val label: String) {
+    KUAISHOU("快手型"),
+    FANQIE("番茄型"),
+}
+
 /**
  * 单个动作绑定。未使用的字段保持默认。modifiers 使用 HID 修饰键码 0xE0..0xE7。
  */
@@ -126,8 +152,18 @@ data class ActionBinding(
     val modifiers: List<Int> = emptyList(),
     val repeatIntervalMs: Int = MediaDefaults.PULSE_INTERVAL_DEFAULT,
     val comboPulse: Boolean = false,
-    /** 滚轮步数：负数向下（下一条/下一页），正数向上（上一条/上一页）。 */
+    /** 滚轮步数：负数向下（下一条/下一页），正数向上（上一条/上一页）；表示带符号总格数。 */
     val wheelSteps: Int = 0,
+    /** 滚轮每小步发送的格数（1..10）。总格数必须是它的整数倍。 */
+    val wheelGrid: Int = 1,
+    /** 鼠标宏：左键按下后先保持的毫秒数（临时倍速时就是按住时长）。 */
+    val macroHoldMs: Int = 0,
+    /** 鼠标宏：每个拖动步发送的水平相对位移（HID 报告 2，正数向右）。 */
+    val macroStepX: Int = 0,
+    /** 鼠标宏：每个拖动步发送的垂直相对位移（正数向下）。 */
+    val macroStepY: Int = 0,
+    /** 鼠标宏：拖动步数；0 表示只按住左键不拖动，然后释放。 */
+    val macroSteps: Int = 0,
 ) {
     val isBound: Boolean get() = channel != MediaChannel.UNBOUND
 }
@@ -156,6 +192,8 @@ data class MediaProfileConfig(
     val gestureSensitivity: Float = 1f,
     val forceShowAll: Boolean = false,
     val watchdogMillis: Int = MediaDefaults.WATCHDOG_DEFAULT_MILLIS,
+    /** 长按判定阈值（毫秒）；短视频/短剧的长按后手势都按它识别。 */
+    val longPressThresholdMs: Int = MediaDefaults.LONG_PRESS_THRESHOLD_DEFAULT,
 ) {
     fun profileById(id: String?): MediaProfile? = profiles.firstOrNull { it.id == id }
 
@@ -286,7 +324,10 @@ object MediaDefaults {
     const val SYSTEM_ID = "system"
     const val WEB_ID = "web"
     const val KEKE_SCRIPT_ID = "keke_script"
+    /** 快手型短视频（快手、抖音）。 */
     const val SHORT_VIDEO_ID = "short_video"
+    /** 番茄型短剧（番茄短剧、红果短剧）。 */
+    const val FANQIE_DRAMA_ID = "fanqie_drama"
     const val CUSTOM_ID = "custom"
 
     const val USAGE_PLAY_PAUSE = 0xCD
@@ -306,11 +347,35 @@ object MediaDefaults {
 
     /** 滚轮长行程每个小步报告之间的默认间隔（毫秒）。 */
     const val WHEEL_INTERVAL_DEFAULT = 60
+    const val WHEEL_INTERVAL_MIN = 30
+    const val WHEEL_INTERVAL_MAX = 200
+    const val WHEEL_GRID_DEFAULT = 1
+    const val WHEEL_GRID_MIN = 1
+    const val WHEEL_GRID_MAX = 10
+
+    /** 鼠标宏默认参数（均为未验证候选，可按真机校准）。 */
+    const val MACRO_HOLD_DEFAULT = 120
+    const val MACRO_HOLD_MIN = 0
+    const val MACRO_HOLD_MAX = 2_000
+    const val MACRO_STEP_DEFAULT = 4
+    const val MACRO_STEPS_DEFAULT = 6
+    const val MACRO_STEPS_MAX = 40
+    const val MACRO_INTERVAL_DEFAULT = 40
+    const val MACRO_INTERVAL_MIN = 20
+    const val MACRO_INTERVAL_MAX = 200
+    const val TEMP_SPEED_HOLD_DEFAULT = 350
+    const val LONG_PRESS_THRESHOLD_DEFAULT = 450
+    const val LONG_PRESS_THRESHOLD_MIN = 250
+    const val LONG_PRESS_THRESHOLD_MAX = 1_200
+
+    /** 快手进度滑块：手指每移动 1dp 发送的鼠标水平相对单位（未验证）。 */
+    const val SLIDER_UNITS_PER_DP = 2f
 
     /** 品牌只作为“适用软件”标签，不再拆成独立预设。 */
     val MUSIC_BRANDS = listOf("酷狗音乐", "网易云音乐", "QQ音乐", "汽水音乐", "番茄音乐", "酷我音乐", "波点音乐")
     val LONG_VIDEO_BRANDS = listOf("哔哩哔哩", "腾讯视频", "爱奇艺", "优酷", "芒果TV")
-    val SHORT_VIDEO_BRANDS = listOf("抖音", "快手", "红果短剧", "番茄短剧", "小红书")
+    val SHORT_VIDEO_BRANDS = listOf("快手", "抖音")
+    val FANQIE_BRANDS = listOf("番茄短剧", "红果短剧")
 
     /** 旧版按品牌拆分的预设编号 → 新行为类型预设编号。 */
     fun legacyPresetTarget(profileId: String): String? = when {
@@ -375,6 +440,7 @@ object MediaDefaults {
             SYSTEM_ID -> MUSIC_BRANDS + listOf("其他系统播放器")
             WEB_ID -> LONG_VIDEO_BRANDS + listOf("其他网页视频")
             SHORT_VIDEO_ID -> SHORT_VIDEO_BRANDS
+            FANQIE_DRAMA_ID -> FANQIE_BRANDS
             else -> when (base.category) {
                 ProfileCategory.SCRIPT -> listOf("可可影视（kkys04.com）")
                 ProfileCategory.SYSTEM -> MUSIC_BRANDS + listOf("其他系统播放器")
@@ -382,6 +448,17 @@ object MediaDefaults {
                 ProfileCategory.SHORT_VIDEO -> SHORT_VIDEO_BRANDS
                 else -> emptyList()
             }
+        }
+    }
+
+    /** 短视频/短剧的行为类型；其他场景或空白场景返回 null。 */
+    fun shortFlavorOf(profile: MediaProfile?): ShortVideoFlavor? {
+        if (profile == null || presetCategory(profile) != ProfileCategory.SHORT_VIDEO) return null
+        val baseId = profile.baseProfileId ?: profile.id
+        return if (baseId == FANQIE_DRAMA_ID || profile.id == FANQIE_DRAMA_ID) {
+            ShortVideoFlavor.FANQIE
+        } else {
+            ShortVideoFlavor.KUAISHOU
         }
     }
 
@@ -396,6 +473,11 @@ object MediaDefaults {
             ProfileCategory.MUSIC, ProfileCategory.SYSTEM -> "下一曲"
             ProfileCategory.SHORT_VIDEO -> "下一个"
             else -> "下一集"
+        }
+        MediaAction.CANCEL_SPEED -> if (presetCategory(profile) == ProfileCategory.SHORT_VIDEO) {
+            "取消倍速（仅已锁定时按）"
+        } else {
+            action.shortLabel
         }
         else -> action.shortLabel
     }
@@ -436,7 +518,7 @@ object MediaDefaults {
     )
 
     /**
-     * 短视频/短剧动作矩阵：播放/暂停、上一条/下一条、快退/快进、倍速、
+     * 快手型短视频动作矩阵：播放/暂停、上一条/下一条、快退/快进（鼠标宏按钮+滑块）、倍速、
      * 亮度加/减、音量±、静音；不包含视频全屏与换源。
      */
     private val SHORT_VIDEO_ACTIONS = setOf(
@@ -454,17 +536,45 @@ object MediaDefaults {
     )
 
     /**
+     * 番茄型短剧动作矩阵：播放/暂停、上一条/下一条、临时2倍速/锁定倍速/取消倍速、
+     * 亮度加/减、音量±、静音；不做快进快退滑块，也不混入快手进度宏。
+     */
+    private val FANQIE_DRAMA_ACTIONS = setOf(
+        MediaAction.PLAY_PAUSE,
+        MediaAction.PREV,
+        MediaAction.NEXT,
+        MediaAction.TEMP_SPEED,
+        MediaAction.LOCK_SPEED,
+        MediaAction.CANCEL_SPEED,
+        MediaAction.BRIGHTNESS_UP,
+        MediaAction.BRIGHTNESS_DOWN,
+        MediaAction.VOL_UP,
+        MediaAction.VOL_DOWN,
+        MediaAction.MUTE,
+    )
+
+    /** 仅番茄型短剧使用的三个倍速动作；其他场景不显示、不发送。 */
+    val FANQIE_ONLY_ACTIONS: Set<MediaAction> = setOf(
+        MediaAction.TEMP_SPEED,
+        MediaAction.LOCK_SPEED,
+        MediaAction.CANCEL_SPEED,
+    )
+
+    /**
      * 场景能力矩阵：界面显示、按键发送、手势执行、修复候选都以它为准。
      * - 音乐/系统媒体：只允许播放/暂停、上/下一曲、音量±、静音；
-     * - 短视频/信息流：允许上一条/下一条、播放/暂停、快退/快进、倍速、亮度±、音量±、静音；
-     * - 长视频/网页/可可脚本/本地播放器/自定义：允许全部动作（换源、倍速、亮度、快退/快进、视频全屏）。
+     * - 快手型短视频：允许上一条/下一条、播放/暂停、快退/快进、倍速、亮度±、音量±、静音；
+     * - 番茄型短剧：允许上一条/下一条、播放/暂停、三个倍速宏、亮度±、音量±、静音；
+     * - 长视频/网页/可可脚本/本地播放器/自定义：允许全部通用动作（换源、倍速、亮度、快退/快进、视频全屏）。
      */
     fun allowedActions(profile: MediaProfile?): List<MediaAction> = when (presetCategory(profile)) {
         ProfileCategory.MUSIC, ProfileCategory.SYSTEM ->
             MediaAction.entries.filter { it in COMPACT_PLAYBACK_ACTIONS }
-        ProfileCategory.SHORT_VIDEO ->
-            MediaAction.entries.filter { it in SHORT_VIDEO_ACTIONS }
-        else -> MediaAction.entries.toList()
+        ProfileCategory.SHORT_VIDEO -> when (shortFlavorOf(profile)) {
+            ShortVideoFlavor.FANQIE -> MediaAction.entries.filter { it in FANQIE_DRAMA_ACTIONS }
+            else -> MediaAction.entries.filter { it in SHORT_VIDEO_ACTIONS }
+        }
+        else -> MediaAction.entries.filter { it !in FANQIE_ONLY_ACTIONS }
     }
 
     fun isActionSupported(action: MediaAction, profile: MediaProfile?): Boolean =
@@ -475,6 +585,9 @@ object MediaDefaults {
         val category = presetCategory(profile)
         val music = category == ProfileCategory.MUSIC || category == ProfileCategory.SYSTEM
         val short = category == ProfileCategory.SHORT_VIDEO
+        val flavor = shortFlavorOf(profile)
+        val kuaishou = flavor == ShortVideoFlavor.KUAISHOU
+        val fanqie = flavor == ShortVideoFlavor.FANQIE
         return when (action) {
             MediaAction.PLAY_PAUSE -> when {
                 music -> listOf(consumer(MediaAction.PLAY_PAUSE), keyTap(K.KEY_SPACE))
@@ -529,7 +642,16 @@ object MediaDefaults {
                     keyTap(K.KEY_P),
                 )
             }
-            MediaAction.REWIND -> if (short) listOf(
+            MediaAction.REWIND -> if (kuaishou) listOf(
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = -MACRO_STEP_DEFAULT, stepY = 0, steps = MACRO_STEPS_DEFAULT),
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = MACRO_STEP_DEFAULT, stepY = 0, steps = MACRO_STEPS_DEFAULT),
+                mouseClick(),
+                holdKey(K.KEY_LEFT),
+                pulseKey(K.KEY_LEFT, PULSE_INTERVAL_DEFAULT),
+                keyTap(K.KEY_LEFT),
+                consumerUsage(USAGE_REWIND),
+                keyTap(K.KEY_J),
+            ) else if (short) listOf(
                 holdKey(K.KEY_LEFT),
                 pulseKey(K.KEY_LEFT, PULSE_INTERVAL_DEFAULT),
                 keyTap(K.KEY_LEFT),
@@ -541,7 +663,16 @@ object MediaDefaults {
                 holdKey(K.KEY_LEFT),
                 pulseKey(K.KEY_J, PULSE_INTERVAL_DEFAULT),
             )
-            MediaAction.FAST_FORWARD -> if (short) listOf(
+            MediaAction.FAST_FORWARD -> if (kuaishou) listOf(
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = MACRO_STEP_DEFAULT, stepY = 0, steps = MACRO_STEPS_DEFAULT),
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = -MACRO_STEP_DEFAULT, stepY = 0, steps = MACRO_STEPS_DEFAULT),
+                mouseClick(),
+                holdKey(K.KEY_RIGHT),
+                pulseKey(K.KEY_RIGHT, PULSE_INTERVAL_DEFAULT),
+                keyTap(K.KEY_RIGHT),
+                consumerUsage(USAGE_FAST_FORWARD),
+                keyTap(K.KEY_L),
+            ) else if (short) listOf(
                 holdKey(K.KEY_RIGHT),
                 pulseKey(K.KEY_RIGHT, PULSE_INTERVAL_DEFAULT),
                 keyTap(K.KEY_RIGHT),
@@ -560,7 +691,30 @@ object MediaDefaults {
                 combo(listOf(K.MOD_LCTRL, K.MOD_LWIN), K.KEY_F),
             )
             MediaAction.SOURCE_SWITCH -> listOf(keyTap(K.KEY_F4))
-            MediaAction.SPEED -> if (short) listOf(mouseClick(), keyTap(K.KEY_F6)) else listOf(keyTap(K.KEY_F6))
+            MediaAction.SPEED -> when {
+                kuaishou -> listOf(
+                    mouseMacro(holdMs = 150, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
+                    mouseMacro(holdMs = 150, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
+                    mouseClick(),
+                    keyTap(K.KEY_F6),
+                )
+                fanqie -> emptyList()
+                else -> listOf(keyTap(K.KEY_F6))
+            }
+            MediaAction.TEMP_SPEED -> if (fanqie) listOf(
+                mouseMacro(holdMs = TEMP_SPEED_HOLD_DEFAULT, stepX = 0, stepY = 0, steps = 0),
+                mouseMacro(holdMs = 700, stepX = 0, stepY = 0, steps = 0),
+            ) else emptyList()
+            MediaAction.LOCK_SPEED -> if (fanqie) listOf(
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = 10),
+                mouseClick(),
+            ) else emptyList()
+            MediaAction.CANCEL_SPEED -> if (fanqie) listOf(
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = 10),
+                mouseClick(),
+            ) else emptyList()
             MediaAction.MUTE -> listOf(consumer(MediaAction.MUTE), keyTap(K.KEY_M))
             MediaAction.VOL_UP -> listOf(consumer(MediaAction.VOL_UP))
             MediaAction.VOL_DOWN -> listOf(consumer(MediaAction.VOL_DOWN))
@@ -592,6 +746,9 @@ object MediaDefaults {
         MediaAction.VIDEO_FULLSCREEN -> USAGE_PLAY_PAUSE
         MediaAction.SOURCE_SWITCH -> USAGE_PLAY_PAUSE
         MediaAction.SPEED -> USAGE_PLAY_PAUSE
+        MediaAction.TEMP_SPEED -> USAGE_PLAY_PAUSE
+        MediaAction.LOCK_SPEED -> USAGE_PLAY_PAUSE
+        MediaAction.CANCEL_SPEED -> USAGE_PLAY_PAUSE
         MediaAction.VOL_UP -> USAGE_VOL_UP
         MediaAction.VOL_DOWN -> USAGE_VOL_DOWN
         MediaAction.MUTE -> USAGE_MUTE
@@ -628,13 +785,39 @@ object MediaDefaults {
     fun wheel(
         steps: Int = -SHORT_WHEEL_STEPS,
         intervalMs: Int = WHEEL_INTERVAL_DEFAULT,
+        grid: Int = WHEEL_GRID_DEFAULT,
     ): ActionBinding = ActionBinding(
         channel = MediaChannel.WHEEL,
         wheelSteps = steps.coerceIn(-127, 127),
-        repeatIntervalMs = intervalMs.coerceIn(PULSE_INTERVAL_MIN, PULSE_INTERVAL_MAX),
+        repeatIntervalMs = intervalMs.coerceIn(WHEEL_INTERVAL_MIN, WHEEL_INTERVAL_MAX),
+        wheelGrid = grid.coerceIn(WHEEL_GRID_MIN, WHEEL_GRID_MAX),
     )
 
     fun mouseClick(): ActionBinding = ActionBinding(channel = MediaChannel.MOUSE_CLICK)
+
+    /** 鼠标宏：左键按下 → 保持 holdMs → 按 steps 次发送相对位移（stepX, stepY）→ 释放。 */
+    fun mouseMacro(
+        holdMs: Int = MACRO_HOLD_DEFAULT,
+        stepX: Int = 0,
+        stepY: Int = 0,
+        steps: Int = MACRO_STEPS_DEFAULT,
+        intervalMs: Int = MACRO_INTERVAL_DEFAULT,
+    ): ActionBinding = ActionBinding(
+        channel = MediaChannel.MOUSE_MACRO,
+        macroHoldMs = holdMs.coerceIn(MACRO_HOLD_MIN, MACRO_HOLD_MAX),
+        macroStepX = stepX.coerceIn(-127, 127),
+        macroStepY = stepY.coerceIn(-127, 127),
+        macroSteps = steps.coerceIn(0, MACRO_STEPS_MAX),
+        repeatIntervalMs = intervalMs.coerceIn(MACRO_INTERVAL_MIN, MACRO_INTERVAL_MAX),
+    )
+
+    /** 方向反转后的绑定；滚轮翻转方向，鼠标宏翻转相对位移。不支持时返回 null。 */
+    fun reversedBinding(binding: ActionBinding): ActionBinding? = when (binding.channel) {
+        MediaChannel.WHEEL -> if (binding.wheelSteps == 0) null else binding.copy(wheelSteps = -binding.wheelSteps)
+        MediaChannel.MOUSE_MACRO -> if (binding.macroStepX == 0 && binding.macroStepY == 0) null
+            else binding.copy(macroStepX = -binding.macroStepX, macroStepY = -binding.macroStepY)
+        else -> null
+    }
 
     /** 强制显示全部并强制发送时的兜底绑定，只作为调试兜底。 */
     fun forcedFallback(action: MediaAction): ActionBinding = when (action) {
@@ -645,7 +828,7 @@ object MediaDefaults {
         MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN -> consumer(action)
         MediaAction.VIDEO_FULLSCREEN -> keyTap(K.KEY_F)
         MediaAction.SOURCE_SWITCH -> keyTap(K.KEY_F4)
-        MediaAction.SPEED -> keyTap(K.KEY_F6)
+        MediaAction.SPEED, MediaAction.TEMP_SPEED, MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED -> keyTap(K.KEY_F6)
     }
 
     private fun profileOf(
@@ -719,25 +902,74 @@ object MediaDefaults {
         ),
     )
 
-    // 短视频/短剧（红果、番茄短剧、快手、抖音）：
-    // - 上/下一条默认滚轮长行程：一次点击/一次上下滑连续发 10 个小步滚轮报告（间隔 60 毫秒），抬手停止；
-    //   方向不对可换反向滚轮候选，PageDown/PageUp、方向键、系统上下曲键保留为候选。
+    // 快手型短视频（快手、抖音）：
+    // - 上/下一条默认滚轮长行程：一次点击/一次上下滑连续发多个小步滚轮报告，抬手停止；行程/间隔/方向可调。
     // - 播放/暂停默认鼠标左键点击画面中心（报告 2，按下保持至少 45 毫秒）；空格、系统播放/暂停键、F9、K 为候选。
-    // - 快退/快进默认左右方向键按住，候选含方向键连发/单次、系统快退快进键 0xB4/0xB3、鼠标侧边点击；均未经真机验证。
-    // - 倍速默认鼠标左键点击倍速菜单（需触控板/鼠标模式），盲操不把倍速当默认有效。
-    // - 亮度走描述符已声明的系统亮度键 0x6F/0x70；音量±、静音走系统媒体键。
+    // - 快退/快进默认水平微调鼠标宏（左键保持 → 短水平拖动 → 释放），候选含反向宏、侧边点击、方向键、系统快退快进键。
+    // - 倍速默认垂直拖动鼠标宏（左键保持 → 垂直拖动 → 释放），候选含反向宏、点击倍速菜单、F6 弱候选。
+    // - 亮度走描述符已声明的系统亮度键 0x6F/0x70；音量±、静音走系统媒体键。均未经真机验证。
     private fun shortVideoProfile() = profileOf(
         SHORT_VIDEO_ID,
-        "短视频/信息流（保守模板，未验证）",
+        "快手型短视频（保守模板，未验证）",
         ProfileCategory.SHORT_VIDEO,
         true,
         volumeBindings() + mapOf(
             MediaAction.PLAY_PAUSE to mouseClick(),
             MediaAction.PREV to wheel(SHORT_WHEEL_STEPS),
             MediaAction.NEXT to wheel(-SHORT_WHEEL_STEPS),
-            MediaAction.REWIND to holdKey(K.KEY_LEFT),
-            MediaAction.FAST_FORWARD to holdKey(K.KEY_RIGHT),
-            MediaAction.SPEED to mouseClick(),
+            MediaAction.REWIND to mouseMacro(
+                holdMs = MACRO_HOLD_DEFAULT,
+                stepX = -MACRO_STEP_DEFAULT,
+                stepY = 0,
+                steps = MACRO_STEPS_DEFAULT,
+            ),
+            MediaAction.FAST_FORWARD to mouseMacro(
+                holdMs = MACRO_HOLD_DEFAULT,
+                stepX = MACRO_STEP_DEFAULT,
+                stepY = 0,
+                steps = MACRO_STEPS_DEFAULT,
+            ),
+            MediaAction.SPEED to mouseMacro(
+                holdMs = 150,
+                stepX = 0,
+                stepY = -MACRO_STEP_DEFAULT,
+                steps = MACRO_STEPS_DEFAULT,
+            ),
+        ),
+    )
+
+    // 番茄型短剧（番茄短剧、红果短剧）：
+    // - 切集/暂停与快手型共用：滚轮长行程上下条 + 鼠标左键点击画面中心播放/暂停。
+    // - 三个倍速宏均为鼠标候选（需触控板/鼠标模式、需先把主机指针放到画面）：
+    //   临时2倍速=按住左键不拖动后释放；锁定倍速=按住左键→上拖→释放；取消倍速=按住左键→下拖→释放。
+    // - 不做快进快退滑块，也不默认绑定快退/快进。均未经真机验证。
+    private fun fanqieDramaProfile() = profileOf(
+        FANQIE_DRAMA_ID,
+        "番茄型短剧（保守模板，未验证）",
+        ProfileCategory.SHORT_VIDEO,
+        true,
+        volumeBindings() + mapOf(
+            MediaAction.PLAY_PAUSE to mouseClick(),
+            MediaAction.PREV to wheel(SHORT_WHEEL_STEPS),
+            MediaAction.NEXT to wheel(-SHORT_WHEEL_STEPS),
+            MediaAction.TEMP_SPEED to mouseMacro(
+                holdMs = TEMP_SPEED_HOLD_DEFAULT,
+                stepX = 0,
+                stepY = 0,
+                steps = 0,
+            ),
+            MediaAction.LOCK_SPEED to mouseMacro(
+                holdMs = MACRO_HOLD_DEFAULT,
+                stepX = 0,
+                stepY = -MACRO_STEP_DEFAULT,
+                steps = MACRO_STEPS_DEFAULT,
+            ),
+            MediaAction.CANCEL_SPEED to mouseMacro(
+                holdMs = MACRO_HOLD_DEFAULT,
+                stepX = 0,
+                stepY = MACRO_STEP_DEFAULT,
+                steps = MACRO_STEPS_DEFAULT,
+            ),
         ),
     )
 
@@ -750,12 +982,13 @@ object MediaDefaults {
         baseProfileId = WEB_ID,
     )
 
-    /** 按行为类型收敛的预设：通用系统、网页通用、可可脚本、短视频保守模板、我的自定义覆盖。 */
+    /** 按行为类型收敛的预设：通用系统、网页通用、可可脚本、快手型短视频、番茄型短剧、我的自定义覆盖。 */
     fun defaultProfiles(): List<MediaProfile> = listOf(
         systemProfile(),
         webProfile(),
         kekeScriptProfile(),
         shortVideoProfile(),
+        fanqieDramaProfile(),
         customProfile(),
     )
 
@@ -782,7 +1015,7 @@ object MediaDefaults {
             listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN),
             listOf(MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE),
             listOf(MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN, MediaAction.SOURCE_SWITCH),
-            listOf(MediaAction.SPEED),
+            listOf(MediaAction.SPEED, MediaAction.TEMP_SPEED, MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED),
         )
         val allowed = allowedActions(profile).toSet()
         return rows.map { row ->
@@ -844,11 +1077,27 @@ object MediaDefaults {
             MediaChannel.WHEEL -> when {
                 binding.wheelSteps == 0 -> "缺少滚轮步数"
                 binding.wheelSteps !in -127..127 -> "滚轮步数无效"
-                binding.repeatIntervalMs !in PULSE_INTERVAL_MIN..PULSE_INTERVAL_MAX ->
-                    "滚轮间隔需在 ${PULSE_INTERVAL_MIN}-${PULSE_INTERVAL_MAX} 毫秒"
+                binding.wheelGrid !in WHEEL_GRID_MIN..WHEEL_GRID_MAX ->
+                    "滚轮每步格数需在 ${WHEEL_GRID_MIN}-${WHEEL_GRID_MAX}"
+                kotlin.math.abs(binding.wheelSteps) % binding.wheelGrid != 0 -> "滚轮总格数必须是每步格数的整数倍"
+                binding.repeatIntervalMs !in WHEEL_INTERVAL_MIN..WHEEL_INTERVAL_MAX ->
+                    "滚轮间隔需在 ${WHEEL_INTERVAL_MIN}-${WHEEL_INTERVAL_MAX} 毫秒"
                 else -> null
             }
             MediaChannel.MOUSE_CLICK -> null
+            MediaChannel.MOUSE_MACRO -> when {
+                shortFlavorOf(profile) == null -> "鼠标宏仅限短视频/短剧预设"
+                binding.macroHoldMs !in MACRO_HOLD_MIN..MACRO_HOLD_MAX ->
+                    "鼠标宏保持时长需在 ${MACRO_HOLD_MIN}-${MACRO_HOLD_MAX} 毫秒"
+                binding.macroSteps !in 0..MACRO_STEPS_MAX ->
+                    "鼠标宏步数需在 0-${MACRO_STEPS_MAX}"
+                binding.macroStepX !in -127..127 || binding.macroStepY !in -127..127 -> "鼠标宏步长无效"
+                binding.repeatIntervalMs !in MACRO_INTERVAL_MIN..MACRO_INTERVAL_MAX ->
+                    "鼠标宏间隔需在 ${MACRO_INTERVAL_MIN}-${MACRO_INTERVAL_MAX} 毫秒"
+                binding.macroSteps == 0 && binding.macroHoldMs <= 0 -> "鼠标宏需要保持时长或拖动步数"
+                binding.macroSteps > 0 && binding.macroStepX == 0 && binding.macroStepY == 0 -> "鼠标宏缺少拖动步长"
+                else -> null
+            }
         }
     }
 
@@ -879,6 +1128,15 @@ object MediaDefaults {
             if (mods.isEmpty()) key else "$mods+$key"
         }
         MediaChannel.WHEEL -> MediaKeyNames.wheelName(binding.wheelSteps)
+        MediaChannel.MOUSE_MACRO -> when (action) {
+            MediaAction.REWIND -> if (binding.macroStepX > 0) "鼠标宏（反向右移微调）" else "鼠标宏（按住左移微调）"
+            MediaAction.FAST_FORWARD -> if (binding.macroStepX < 0) "鼠标宏（反向左移微调）" else "鼠标宏（按住右移微调）"
+            MediaAction.SPEED -> if (binding.macroStepY > 0) "鼠标宏（按住下滑倍速）" else "鼠标宏（按住上滑倍速）"
+            MediaAction.TEMP_SPEED -> "鼠标宏（按住左键不拖动）"
+            MediaAction.LOCK_SPEED -> if (binding.macroStepY > 0) "鼠标宏（按住下拖锁定）" else "鼠标宏（按住上拖锁定）"
+            MediaAction.CANCEL_SPEED -> if (binding.macroStepY < 0) "鼠标宏（按住上拖取消）" else "鼠标宏（按住下拖取消）"
+            else -> "鼠标宏"
+        }
         MediaChannel.MOUSE_CLICK -> when (action) {
             MediaAction.PLAY_PAUSE -> "鼠标左键（点击画面中心）"
             MediaAction.SPEED -> "鼠标左键（点击倍速菜单）"
@@ -897,6 +1155,7 @@ object MediaDefaults {
         MediaChannel.COMBO -> if (binding.comboPulse) "组合键（连发）" else "组合键（按住）"
         MediaChannel.WHEEL -> "滚轮"
         MediaChannel.MOUSE_CLICK -> "鼠标左键"
+        MediaChannel.MOUSE_MACRO -> "鼠标宏"
     }
 
     fun repeatDescription(binding: ActionBinding): String =

@@ -14,6 +14,11 @@ enum class MediaGesture {
     NONE,
     /** 多指触控，直接拒绝。 */
     MULTI_TOUCH,
+    /** 长按后向左/右/上/下滑（仅短视频/短剧按预设使用）。 */
+    LONG_PRESS_DRAG_LEFT,
+    LONG_PRESS_DRAG_RIGHT,
+    LONG_PRESS_DRAG_UP,
+    LONG_PRESS_DRAG_DOWN,
 }
 
 data class MediaGestureConfig(
@@ -65,14 +70,58 @@ fun classifyMediaGesture(
     }
 }
 
-/** 手势到动作的固定映射；是否真的发送由当前预设绑定决定。 */
+/** 非短视频场景的固定映射；是否真的发送由当前预设绑定决定。 */
 fun mediaActionForGesture(gesture: MediaGesture): MediaAction? = when (gesture) {
     MediaGesture.TAP -> MediaAction.PLAY_PAUSE
     MediaGesture.SWIPE_LEFT -> MediaAction.REWIND
     MediaGesture.SWIPE_RIGHT -> MediaAction.FAST_FORWARD
     MediaGesture.SWIPE_UP -> MediaAction.NEXT
     MediaGesture.SWIPE_DOWN -> MediaAction.PREV
-    MediaGesture.LONG_PRESS, MediaGesture.MULTI_TOUCH, MediaGesture.NONE -> null
+    MediaGesture.LONG_PRESS, MediaGesture.MULTI_TOUCH, MediaGesture.NONE,
+    MediaGesture.LONG_PRESS_DRAG_LEFT, MediaGesture.LONG_PRESS_DRAG_RIGHT,
+    MediaGesture.LONG_PRESS_DRAG_UP, MediaGesture.LONG_PRESS_DRAG_DOWN -> null
+}
+
+/**
+ * 按场景映射手势：短视频/短剧的普通上下滑只切集，不按左键；
+ * 长按后手势按快手型/番茄型分开，不能混用。
+ */
+fun mediaActionForGesture(gesture: MediaGesture, profile: MediaProfile?): MediaAction? {
+    val flavor = MediaDefaults.shortFlavorOf(profile) ?: return mediaActionForGesture(gesture)
+    return when (gesture) {
+        MediaGesture.TAP -> MediaAction.PLAY_PAUSE
+        MediaGesture.SWIPE_UP -> MediaAction.NEXT
+        MediaGesture.SWIPE_DOWN -> MediaAction.PREV
+        MediaGesture.SWIPE_LEFT, MediaGesture.SWIPE_RIGHT -> null
+        MediaGesture.LONG_PRESS -> if (flavor == ShortVideoFlavor.FANQIE) MediaAction.TEMP_SPEED else null
+        MediaGesture.LONG_PRESS_DRAG_LEFT ->
+            if (flavor == ShortVideoFlavor.KUAISHOU) MediaAction.REWIND else null
+        MediaGesture.LONG_PRESS_DRAG_RIGHT ->
+            if (flavor == ShortVideoFlavor.KUAISHOU) MediaAction.FAST_FORWARD else null
+        MediaGesture.LONG_PRESS_DRAG_UP ->
+            if (flavor == ShortVideoFlavor.KUAISHOU) MediaAction.SPEED else MediaAction.LOCK_SPEED
+        MediaGesture.LONG_PRESS_DRAG_DOWN ->
+            if (flavor == ShortVideoFlavor.KUAISHOU) MediaAction.SPEED else MediaAction.CANCEL_SPEED
+        MediaGesture.MULTI_TOUCH, MediaGesture.NONE -> null
+    }
+}
+
+/** 长按已成立后的滑动方向判定；距离不够时返回 null（继续等）。 */
+fun classifyLongPressDrag(
+    dxDp: Float,
+    dyDp: Float,
+    config: MediaGestureConfig = MediaGestureConfig(),
+): MediaGesture? {
+    val sensitivity = config.sensitivity.coerceIn(0.3f, 3f)
+    val minDistance = config.minSwipeDp / sensitivity
+    val ax = abs(dxDp)
+    val ay = abs(dyDp)
+    if (max(ax, ay) < minDistance) return null
+    return if (ax >= ay) {
+        if (dxDp < 0f) MediaGesture.LONG_PRESS_DRAG_LEFT else MediaGesture.LONG_PRESS_DRAG_RIGHT
+    } else {
+        if (dyDp < 0f) MediaGesture.LONG_PRESS_DRAG_UP else MediaGesture.LONG_PRESS_DRAG_DOWN
+    }
 }
 
 /**
@@ -126,6 +175,7 @@ fun mediaGestureHint(profile: MediaProfile? = null): String {
  */
 fun mediaGestureLegend(profile: MediaProfile? = null): String {
     val category = MediaDefaults.presetCategory(profile)
+    val flavor = MediaDefaults.shortFlavorOf(profile)
     fun label(action: MediaAction): String {
         val text = if (profile == null) action.shortLabel else MediaDefaults.buttonLabel(action, profile)
         return if (profile != null && !profile.binding(action).isBound) "$text（未绑定）" else text
@@ -134,13 +184,26 @@ fun mediaGestureLegend(profile: MediaProfile? = null): String {
         profile == null || MediaDefaults.isActionSupported(action, profile)
     val parts = mutableListOf<String>()
     if (allowed(MediaAction.PLAY_PAUSE)) parts += "单击 ${label(MediaAction.PLAY_PAUSE)}"
-    if (category != ProfileCategory.SYSTEM && category != ProfileCategory.MUSIC) {
-        if (allowed(MediaAction.REWIND)) parts += "左滑 ${label(MediaAction.REWIND)}"
-        if (allowed(MediaAction.FAST_FORWARD)) parts += "右滑 ${label(MediaAction.FAST_FORWARD)}"
-    }
-    if (category != ProfileCategory.SYSTEM && category != ProfileCategory.MUSIC) {
+    if (flavor == ShortVideoFlavor.KUAISHOU) {
         if (allowed(MediaAction.NEXT)) parts += "上滑 ${label(MediaAction.NEXT)}"
         if (allowed(MediaAction.PREV)) parts += "下滑 ${label(MediaAction.PREV)}"
+        if (allowed(MediaAction.SPEED)) parts += "长按后上/下滑 ${label(MediaAction.SPEED)}"
+        parts += "长按后左/右滑 ${label(MediaAction.REWIND)}/${label(MediaAction.FAST_FORWARD)}"
+    } else if (flavor == ShortVideoFlavor.FANQIE) {
+        if (allowed(MediaAction.NEXT)) parts += "上滑 ${label(MediaAction.NEXT)}"
+        if (allowed(MediaAction.PREV)) parts += "下滑 ${label(MediaAction.PREV)}"
+        if (allowed(MediaAction.TEMP_SPEED)) parts += "长按 ${label(MediaAction.TEMP_SPEED)}"
+        if (allowed(MediaAction.LOCK_SPEED)) parts += "长按上滑 ${label(MediaAction.LOCK_SPEED)}"
+        if (allowed(MediaAction.CANCEL_SPEED)) parts += "长按下滑 ${label(MediaAction.CANCEL_SPEED)}"
+    } else {
+        if (category != ProfileCategory.SYSTEM && category != ProfileCategory.MUSIC) {
+            if (allowed(MediaAction.REWIND)) parts += "左滑 ${label(MediaAction.REWIND)}"
+            if (allowed(MediaAction.FAST_FORWARD)) parts += "右滑 ${label(MediaAction.FAST_FORWARD)}"
+        }
+        if (category != ProfileCategory.SYSTEM && category != ProfileCategory.MUSIC) {
+            if (allowed(MediaAction.NEXT)) parts += "上滑 ${label(MediaAction.NEXT)}"
+            if (allowed(MediaAction.PREV)) parts += "下滑 ${label(MediaAction.PREV)}"
+        }
     }
     if (parts.isEmpty()) return "当前场景未绑定手势动作"
     return parts.joinToString(" · ")
@@ -154,6 +217,9 @@ const val MEDIA_WEB_FOCUS_TIP =
 fun mediaPresetTip(profile: MediaProfile, isWebLike: Boolean, gestureEnabled: Boolean): String {
     val parts = mutableListOf<String>()
     if (isWebLike) parts += MEDIA_WEB_FOCUS_TIP
+    if (MediaDefaults.shortFlavorOf(profile) != null) {
+        parts += "需先把主机指针放到视频画面内（触控板/鼠标模式）后，再点鼠标按钮或做长按宏手势"
+    }
     if (gestureEnabled) parts += "手势：" + mediaGestureLegend(profile)
     parts += "当前预设：${profile.name}（${MediaDefaults.verificationOf(profile).label}）"
     return parts.joinToString(" · ")

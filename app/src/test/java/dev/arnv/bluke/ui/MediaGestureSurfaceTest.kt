@@ -45,6 +45,7 @@ class MediaGestureSurfaceTest {
 
     private val webProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.WEB_ID }
     private val shortProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SHORT_VIDEO_ID }
+    private val fanqieProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.FANQIE_DRAMA_ID }
     private val systemProfile = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SYSTEM_ID }
 
     private class RecordingTransport : MediaTransport {
@@ -60,6 +61,9 @@ class MediaGestureSurfaceTest {
         }
         override fun sendMouseClick(isPress: Boolean) {
             events += "mouse:${if (isPress) "down" else "up"}"
+        }
+        override fun sendMouseDrag(dx: Int, dy: Int) {
+            events += "drag:$dx:$dy"
         }
         override fun releaseAll() {
             // Reset is counted by the controller; not part of the key event stream.
@@ -344,7 +348,7 @@ class MediaGestureSurfaceTest {
     }
 
     @Test
-    fun shortVideoLeftRightSwipeSendsSeekHoldAndReleases() {
+    fun shortVideoPlainLeftRightSwipeSendsNothingToAvoidMacroMix() {
         val transport = RecordingTransport()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
@@ -365,17 +369,88 @@ class MediaGestureSurfaceTest {
             swipeLeft(startX = right - 20f, endX = left + 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        assertEquals("key:0x50:down", transport.events.firstOrNull())
-        idleMainLooper(MediaActionController.DEFAULT_GESTURE_HOLD_MILLIS + 30)
-        assertEquals("key:0x50:up", transport.events.last())
-        transport.events.clear()
+        assertTrue("普通左右滑不发任何键: ${transport.events}", transport.events.isEmpty())
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
             swipeRight(startX = left + 20f, endX = right - 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        assertEquals("key:0x4f:down", transport.events.firstOrNull())
-        idleMainLooper(MediaActionController.DEFAULT_GESTURE_HOLD_MILLIS + 30)
-        assertEquals("key:0x4f:up", transport.events.last())
+        assertTrue("普通左右滑不发任何键: ${transport.events}", transport.events.isEmpty())
+    }
+
+    @Test
+    fun kuaishouLongPressDragMapsToSeekMacroAndNeverSendsWheel() {
+        val transport = RecordingTransport()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(shortProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = shortProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = {},
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            val start = center
+            down(start)
+            advanceEventTime(600)
+            moveBy(Offset(-90f, 0f))
+            advanceEventTime(16)
+            moveBy(Offset(-60f, 0f))
+            up()
+        }
+        composeTestRule.waitForIdle()
+        assertEquals("长按后左滑应发鼠标宏而不是滚轮: ${transport.events}", "mouse:down", transport.events.firstOrNull())
+        assertTrue(transport.events.none { it.startsWith("wheel") })
+        idleMainLooper(600)
+        assertEquals("mouse:up", transport.events.last())
+    }
+
+    @Test
+    fun fanqieLongPressReleaseRunsTempSpeedHoldMacroAndLockUnlocksCancel() {
+        val transport = RecordingTransport()
+        composeTestRule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                MediaActionController(transport, scope).also { it.setProfile(fanqieProfile) }
+            }
+            Box(Modifier.size(320.dp)) {
+                MediaGestureOverlay(
+                    profile = fanqieProfile,
+                    config = MediaGestureConfig(sensitivity = 1f),
+                    controller = controller,
+                    triggerVibration = {},
+                    onExit = {},
+                )
+            }
+        }
+        // 长按不拖动后释放 = 临时2倍速：只按住左键不拖动，随后释放。
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            down(center)
+            advanceEventTime(600)
+            up()
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("mouse:down"), transport.events)
+        idleMainLooper(MediaDefaults.TEMP_SPEED_HOLD_DEFAULT + 50L)
+        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
+        transport.events.clear()
+        // 未锁定时长按下滑取消：不发左键，并给出仅已锁定时按的提示。
+        composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
+            down(center)
+            advanceEventTime(600)
+            moveBy(Offset(0f, 120f))
+            advanceEventTime(16)
+            up()
+        }
+        composeTestRule.waitForIdle()
+        assertTrue("未锁定时取消倍速不应发鼠标键: ${transport.events}", transport.events.isEmpty())
+        composeTestRule.onNodeWithText("倍速尚未锁定", substring = true).assertExists()
     }
 
     @Test
@@ -397,10 +472,11 @@ class MediaGestureSurfaceTest {
             }
         }
         composeTestRule.onNodeWithText("上滑 下一个 · 下滑 上一个 · 单击 播放/暂停").assertExists()
+        composeTestRule.onNodeWithText("鼠标动作前先把主机指针放到视频画面内").assertExists()
         composeTestRule.onNodeWithTag("media_gesture_help_toggle").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("左滑 快退", substring = true).assertExists()
-        composeTestRule.onNodeWithText("右滑 快进", substring = true).assertExists()
+        composeTestRule.onNodeWithText("长按后左/右滑 快退/快进", substring = true).assertExists()
+        composeTestRule.onNodeWithText("长按后上/下滑 倍速", substring = true).assertExists()
     }
 
     @Test

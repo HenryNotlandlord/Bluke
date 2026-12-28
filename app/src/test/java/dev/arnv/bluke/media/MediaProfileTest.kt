@@ -40,6 +40,7 @@ class MediaProfileTest {
                 MediaDefaults.WEB_ID,
                 MediaDefaults.KEKE_SCRIPT_ID,
                 MediaDefaults.SHORT_VIDEO_ID,
+                MediaDefaults.FANQIE_DRAMA_ID,
                 MediaDefaults.CUSTOM_ID,
             ),
             all.map { it.id },
@@ -47,10 +48,14 @@ class MediaProfileTest {
         assertEquals("通用/系统媒体", profile(MediaDefaults.SYSTEM_ID).name)
         assertEquals("网页/浏览器视频（通用）", profile(MediaDefaults.WEB_ID).name)
         assertEquals("可可影视脚本（F4/F6/F7至F12）", profile(MediaDefaults.KEKE_SCRIPT_ID).name)
-        assertEquals("短视频/信息流（保守模板，未验证）", profile(MediaDefaults.SHORT_VIDEO_ID).name)
+        assertEquals("快手型短视频（保守模板，未验证）", profile(MediaDefaults.SHORT_VIDEO_ID).name)
+        assertEquals("番茄型短剧（保守模板，未验证）", profile(MediaDefaults.FANQIE_DRAMA_ID).name)
         assertEquals("我的自定义覆盖", profile(MediaDefaults.CUSTOM_ID).name)
         assertFalse(profile(MediaDefaults.CUSTOM_ID).builtIn)
-        assertEquals(4, MediaDefaults.basePresets().size)
+        assertEquals(5, MediaDefaults.basePresets().size)
+        assertEquals(ShortVideoFlavor.KUAISHOU, MediaDefaults.shortFlavorOf(profile(MediaDefaults.SHORT_VIDEO_ID)))
+        assertEquals(ShortVideoFlavor.FANQIE, MediaDefaults.shortFlavorOf(profile(MediaDefaults.FANQIE_DRAMA_ID)))
+        assertNull(MediaDefaults.shortFlavorOf(profile(MediaDefaults.WEB_ID)))
 
         // 品牌不再是独立模板。
         listOf("music_kugou", "music_cloud", "long_bilibili", "short_douyin", "youtube_template").forEach { oldId ->
@@ -71,7 +76,8 @@ class MediaProfileTest {
         // 品牌只作为“适用软件”标签。
         assertTrue(MediaDefaults.applicableAppsOf(profile(MediaDefaults.SYSTEM_ID)).containsAll(listOf("酷狗音乐", "网易云音乐", "QQ音乐")))
         assertTrue(MediaDefaults.applicableAppsOf(profile(MediaDefaults.WEB_ID)).containsAll(listOf("哔哩哔哩", "腾讯视频", "芒果TV")))
-        assertTrue(MediaDefaults.applicableAppsOf(profile(MediaDefaults.SHORT_VIDEO_ID)).containsAll(listOf("抖音", "快手", "小红书", "红果短剧")))
+        assertEquals(listOf("快手", "抖音"), MediaDefaults.applicableAppsOf(profile(MediaDefaults.SHORT_VIDEO_ID)))
+        assertEquals(listOf("番茄短剧", "红果短剧"), MediaDefaults.applicableAppsOf(profile(MediaDefaults.FANQIE_DRAMA_ID)))
         assertTrue(MediaDefaults.applicableAppsOf(profile(MediaDefaults.KEKE_SCRIPT_ID)).any { it.contains("kkys04.com") })
     }
 
@@ -141,11 +147,31 @@ class MediaProfileTest {
         assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
         assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.NEXT).repeatIntervalMs)
         assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, 10)
-        assertEquals(MediaChannel.HOLD_NATIVE, short.binding(MediaAction.REWIND).channel)
-        assertEquals(KeyboardLayouts.KEY_LEFT, short.binding(MediaAction.REWIND).keyCode)
-        assertEquals(MediaChannel.HOLD_NATIVE, short.binding(MediaAction.FAST_FORWARD).channel)
-        assertEquals(KeyboardLayouts.KEY_RIGHT, short.binding(MediaAction.FAST_FORWARD).keyCode)
-        assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.SPEED).channel)
+        // 快手型：快退/快进/倍速都是鼠标宏候选；番茄型使用三个独立倍速宏。
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.REWIND).channel)
+        assertTrue(short.binding(MediaAction.REWIND).macroStepX < 0)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.FAST_FORWARD).channel)
+        assertTrue(short.binding(MediaAction.FAST_FORWARD).macroStepX > 0)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.SPEED).channel)
+        assertTrue(short.binding(MediaAction.SPEED).macroStepY < 0)
+        assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.BRIGHTNESS_UP).channel)
+        val fanqieDefault = profile(MediaDefaults.FANQIE_DRAMA_ID)
+        assertEquals(MediaChannel.MOUSE_CLICK, fanqieDefault.binding(MediaAction.PLAY_PAUSE).channel)
+        assertEquals(MediaChannel.WHEEL, fanqieDefault.binding(MediaAction.PREV).channel)
+        assertEquals(MediaChannel.WHEEL, fanqieDefault.binding(MediaAction.NEXT).channel)
+        assertEquals(MediaChannel.MOUSE_MACRO, fanqieDefault.binding(MediaAction.TEMP_SPEED).channel)
+        assertEquals(0, fanqieDefault.binding(MediaAction.TEMP_SPEED).macroSteps)
+        assertEquals(MediaChannel.MOUSE_MACRO, fanqieDefault.binding(MediaAction.LOCK_SPEED).channel)
+        assertEquals(MediaChannel.MOUSE_MACRO, fanqieDefault.binding(MediaAction.CANCEL_SPEED).channel)
+        assertFalse(fanqieDefault.binding(MediaAction.REWIND).isBound)
+        assertFalse(fanqieDefault.binding(MediaAction.FAST_FORWARD).isBound)
+        assertEquals(MediaChannel.CONSUMER, fanqieDefault.binding(MediaAction.BRIGHTNESS_UP).channel)
+        assertEquals("取消倍速（仅已锁定时按）", MediaDefaults.buttonLabel(MediaAction.CANCEL_SPEED, fanqieDefault))
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.REWIND, short).first().channel == MediaChannel.MOUSE_MACRO)
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.SPEED, short).last().keyCode == KeyboardLayouts.KEY_F6)
+        assertTrue(MediaDefaults.candidatesFor(MediaAction.TEMP_SPEED, fanqieDefault).first().channel == MediaChannel.MOUSE_MACRO)
+        assertNotNull(MediaDefaults.reversedBinding(short.binding(MediaAction.PREV)))
+        assertNull(MediaDefaults.reversedBinding(MediaDefaults.mouseClick()))
         assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.BRIGHTNESS_UP).channel)
         assertEquals(0x6F, short.binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
         assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.BRIGHTNESS_DOWN).channel)
@@ -196,12 +222,20 @@ class MediaProfileTest {
             MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
             MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
         )
+        val fanqieMatrix = setOf(
+            MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
+            MediaAction.TEMP_SPEED, MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED,
+            MediaAction.BRIGHTNESS_UP, MediaAction.BRIGHTNESS_DOWN,
+            MediaAction.VOL_UP, MediaAction.VOL_DOWN, MediaAction.MUTE,
+        )
         assertEquals(compact, MediaDefaults.allowedActions(system).toSet())
         assertEquals(shortMatrix, MediaDefaults.allowedActions(short).toSet())
-        assertTrue(MediaDefaults.allowedActions(web).containsAll(MediaAction.entries))
+        assertEquals(fanqieMatrix, MediaDefaults.allowedActions(profile(MediaDefaults.FANQIE_DRAMA_ID)).toSet())
+        // 番茄倍速动作不进入其他场景；网页/长视频保留全部通用动作。
+        assertEquals(MediaAction.entries.toSet() - MediaDefaults.FANQIE_ONLY_ACTIONS, MediaDefaults.allowedActions(web).toSet())
 
-        // 网页/长视频保留完整能力：播放、选集、快退快进、音量、静音、视频全屏、换源、倍速、亮度都可用。
-        assertEquals(MediaAction.entries.toSet(), MediaDefaults.allowedActions(web).toSet())
+        // 网页/长视频保留全部通用能力：播放、选集、快退快进、音量、静音、视频全屏、换源、倍速、亮度都可用；仅番茄三个倍速宏不进入。
+        assertEquals(MediaAction.entries.toSet() - MediaDefaults.FANQIE_ONLY_ACTIONS, MediaDefaults.allowedActions(web).toSet())
         val webShown = MediaDefaults.panelRows(web, forceShowAll = false).flatten()
         assertTrue(webShown.containsAll(listOf(
             MediaAction.PLAY_PAUSE, MediaAction.PREV, MediaAction.NEXT,
@@ -221,12 +255,20 @@ class MediaProfileTest {
             assertFalse("${system.name} 不应显示 ${action.label}", action in systemShown)
             assertNull("${system.name} 不应发送 ${action.label}", MediaDefaults.effectiveBinding(action, system, forceShowAll = true))
         }
-        // 短视频/短剧动作矩阵：含快退/快进、倍速、亮度±，不显示视频全屏/换源。
+        // 快手型动作矩阵：含快退/快进、倍速、亮度±，不显示视频全屏/换源。
         val shortShown = MediaDefaults.panelRows(short, forceShowAll = false).flatten()
         assertEquals(shortMatrix, shortShown.toSet())
         listOf(MediaAction.VIDEO_FULLSCREEN, MediaAction.SOURCE_SWITCH).forEach { action ->
             assertFalse("${short.name} 不应显示 ${action.label}", action in shortShown)
             assertNull("${short.name} 不应发送 ${action.label}", MediaDefaults.effectiveBinding(action, short, forceShowAll = true))
+        }
+        // 番茄型动作矩阵：三个倍速宏 + 共用基础动作；不出现快退/快进/视频全屏/换源。
+        val fanqie = profile(MediaDefaults.FANQIE_DRAMA_ID)
+        val fanqieShown = MediaDefaults.panelRows(fanqie, forceShowAll = false).flatten()
+        assertEquals(fanqieMatrix, fanqieShown.toSet())
+        listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD, MediaAction.VIDEO_FULLSCREEN, MediaAction.SOURCE_SWITCH).forEach { action ->
+            assertFalse("${fanqie.name} 不应显示 ${action.label}", action in fanqieShown)
+            assertNull("${fanqie.name} 不应发送 ${action.label}", MediaDefaults.effectiveBinding(action, fanqie, forceShowAll = true))
         }
     }
 
@@ -310,25 +352,33 @@ class MediaProfileTest {
             listOf("鼠标左键（点击画面中心）", "空格键", "系统播放/暂停键", "F9键", "K键"),
             names(MediaAction.PLAY_PAUSE, short),
         )
-        // 快退/快进候选：左右方向键按住/连发/单次、系统快退快进键 0xB4/0xB3、鼠标侧边点击。
+        // 快手型快退/快进候选：默认水平微调鼠标宏 + 反向宏，后才轮到侧边点击、方向键、系统快退快进键。
         assertEquals(
             listOf(
-                "左方向键（按住）", "左方向键（连发）", "左方向键", "系统快退键",
-                "J键", "鼠标左键（屏幕左侧点击）",
+                "鼠标宏（按住左移微调）", "鼠标宏（反向右移微调）", "鼠标左键（屏幕左侧点击）",
+                "左方向键（按住）", "左方向键（连发）", "左方向键", "系统快退键", "J键",
             ),
             names(MediaAction.REWIND, short),
         )
         assertEquals(
             listOf(
-                "右方向键（按住）", "右方向键（连发）", "右方向键", "系统快进键",
-                "L键", "鼠标左键（屏幕右侧点击）",
+                "鼠标宏（按住右移微调）", "鼠标宏（反向左移微调）", "鼠标左键（屏幕右侧点击）",
+                "右方向键（按住）", "右方向键（连发）", "右方向键", "系统快进键", "L键",
             ),
             names(MediaAction.FAST_FORWARD, short),
         )
-        // 倍速默认鼠标点击倍速菜单，候选 F6；亮度走已声明的系统亮度键。
-        assertEquals(listOf("鼠标左键（点击倍速菜单）", "F6键"), names(MediaAction.SPEED, short))
+        // 快手型倍速默认垂直拖动鼠标宏，候选反向宏、点击倍速菜单、F6 弱候选；亮度走已声明的系统亮度键。
+        assertEquals(
+            listOf("鼠标宏（按住上滑倍速）", "鼠标宏（按住下滑倍速）", "鼠标左键（点击倍速菜单）", "F6键"),
+            names(MediaAction.SPEED, short),
+        )
         assertEquals(listOf("系统亮度加键"), names(MediaAction.BRIGHTNESS_UP, short))
         assertEquals(listOf("系统亮度减键"), names(MediaAction.BRIGHTNESS_DOWN, short))
+        // 番茄型三个倍速宏候选，默认都是鼠标宏。
+        val fanqie = profile(MediaDefaults.FANQIE_DRAMA_ID)
+        assertEquals("鼠标宏（按住左键不拖动）", names(MediaAction.TEMP_SPEED, fanqie).first())
+        assertEquals("鼠标宏（按住上拖锁定）", names(MediaAction.LOCK_SPEED, fanqie).first())
+        assertEquals("鼠标宏（按住下拖取消）", names(MediaAction.CANCEL_SPEED, fanqie).first())
 
         // The fullscreen combo must be Ctrl+Cmd+F.
         val combo = MediaDefaults.candidatesFor(MediaAction.VIDEO_FULLSCREEN, web).last()
@@ -411,6 +461,16 @@ class MediaProfileTest {
         assertEquals(MediaDefaults.SHORT_VIDEO_ID, MediaDefaults.applicableAppsOf(shortCopy).let { apps ->
             if (apps.contains("抖音")) MediaDefaults.SHORT_VIDEO_ID else "missing"
         })
+        val fanqieCopy = profile(MediaDefaults.FANQIE_DRAMA_ID).copy(
+            id = "custom_fanqie",
+            name = "我的-番茄",
+            category = ProfileCategory.CUSTOM,
+            builtIn = false,
+            baseProfileId = MediaDefaults.FANQIE_DRAMA_ID,
+        )
+        assertEquals(ShortVideoFlavor.FANQIE, MediaDefaults.shortFlavorOf(fanqieCopy))
+        assertEquals(listOf("番茄短剧", "红果短剧"), MediaDefaults.applicableAppsOf(fanqieCopy))
+        assertEquals("上一个", MediaDefaults.actionLabel(MediaAction.PREV, fanqieCopy))
 
         val legacyMusic = MediaProfile(
             id = "legacy_music", name = "旧音乐预设",
@@ -509,17 +569,20 @@ class MediaProfileTest {
     @Test
     fun displayNamesDropStatusSuffixAndShortenTopBarNames() {
         val shortVideo = profile(MediaDefaults.SHORT_VIDEO_ID)
-        assertEquals("短视频/信息流（保守模板）", MediaDefaults.displayName(shortVideo))
-        assertEquals("短视频/信息流", MediaDefaults.shortName(shortVideo))
+        assertEquals("快手型短视频（保守模板）", MediaDefaults.displayName(shortVideo))
+        assertEquals("快手型短视频", MediaDefaults.shortName(shortVideo))
+        val fanqie = profile(MediaDefaults.FANQIE_DRAMA_ID)
+        assertEquals("番茄型短剧（保守模板）", MediaDefaults.displayName(fanqie))
+        assertEquals("番茄型短剧", MediaDefaults.shortName(fanqie))
         val keke = profile(MediaDefaults.KEKE_SCRIPT_ID)
         assertEquals("可可影视脚本（F4/F6/F7至F12）", MediaDefaults.displayName(keke))
         assertEquals("可可影视脚本", MediaDefaults.shortName(keke))
         val web = profile(MediaDefaults.WEB_ID)
         assertEquals("网页/浏览器视频（通用）", MediaDefaults.displayName(web))
         assertEquals("网页/浏览器视频", MediaDefaults.shortName(web))
-        val custom = MediaProfile("c", "我的-短视频/信息流（保守模板，未验证）", ProfileCategory.CUSTOM, false, emptyMap())
-        assertEquals("我的-短视频/信息流（保守模板）", MediaDefaults.displayName(custom))
-        assertEquals("我的-短视频/信息流", MediaDefaults.shortName(custom))
+        val custom = MediaProfile("c", "我的-快手型短视频（保守模板，未验证）", ProfileCategory.CUSTOM, false, emptyMap())
+        assertEquals("我的-快手型短视频（保守模板）", MediaDefaults.displayName(custom))
+        assertEquals("我的-快手型短视频", MediaDefaults.shortName(custom))
         val low = MediaProfile("l", "某场景（已验证）", ProfileCategory.CUSTOM, false, emptyMap())
         assertEquals("某场景", MediaDefaults.displayName(low))
     }

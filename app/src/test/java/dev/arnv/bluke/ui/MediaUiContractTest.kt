@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.media.ActionBinding
@@ -339,7 +340,8 @@ class MediaUiContractTest {
         composeTestRule.onNodeWithTag("media_profile_btn").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("media_profile_picker").assertExists()
-        composeTestRule.onNodeWithText("短视频/信息流（保守模板）", substring = true).assertExists()
+        composeTestRule.onNodeWithText("快手型短视频（保守模板）", substring = true).assertExists()
+        composeTestRule.onNodeWithText("番茄型短剧（保守模板）", substring = true).assertExists()
         composeTestRule.onNodeWithText("（保守模板，未验证）（未验证）", substring = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("（未验证）", substring = true).assertDoesNotExist()
         composeTestRule.onNodeWithText("已验证）", substring = true).assertDoesNotExist()
@@ -488,6 +490,98 @@ class MediaUiContractTest {
         listOf("上一集", "下一集", "视频全屏", "换源").forEach { label ->
             composeTestRule.onNodeWithText(label).assertDoesNotExist()
         }
+        // 快手型独有：进度滑块、指针常驻提示；不出现番茄三个倍速宏。
+        composeTestRule.onNodeWithText("进度拖动").assertExists()
+        composeTestRule.onNodeWithText("左退右进 · 初始在中间").assertExists()
+        composeTestRule.onNodeWithText("需先把主机指针放到视频画面内").assertExists()
+        composeTestRule.onAllNodesWithText("需先放指针到画面").onFirst().assertExists()
+        listOf("临时倍速", "锁定倍速", "取消倍速（仅已锁定时按）").forEach { label ->
+            composeTestRule.onNodeWithText(label).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h780dp-port-xhdpi")
+    fun fanqieDramaShowsThreeSpeedMacrosLocalLockAndDisabledCancel() {
+        val prefs = context.getSharedPreferences("media-ui-contract-fanqie", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.FANQIE_DRAMA_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        if (composeTestRule.onAllNodesWithTag("media_tip_bar").fetchSemanticsNodes().isNotEmpty()) {
+            composeTestRule.onNodeWithText("收起").performClick()
+            composeTestRule.waitForIdle()
+        }
+        listOf("临时倍速", "锁定倍速", "取消倍速（仅已锁定时按）", "播放/暂停", "上一个", "下一个").forEach { label ->
+            composeTestRule.onNodeWithText(label).assertExists()
+        }
+        // 番茄不做快进快退滑块，也不混入快手进度/倍速动作。
+        composeTestRule.onNodeWithText("进度拖动").assertDoesNotExist()
+        composeTestRule.onNodeWithText("快退").assertDoesNotExist()
+        composeTestRule.onNodeWithText("快进").assertDoesNotExist()
+        // 未锁定时取消倍速禁用并标“仅已锁定时按”；本地状态可手动纠正。
+        composeTestRule.onNodeWithText("倍速：未锁定").assertExists()
+        composeTestRule.onNodeWithContentDescription("取消倍速（仅已锁定时按）（不可用）").assertExists()
+        composeTestRule.onNodeWithTag("fanqie_speed_lock_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("倍速：已锁定").assertExists()
+        composeTestRule.onNodeWithContentDescription("取消倍速（仅已锁定时按）").assertExists()
+        composeTestRule.onNodeWithTag("fanqie_speed_lock_toggle").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("倍速：未锁定").assertExists()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h780dp-port-xhdpi")
+    fun shortVideoParamsCardEditsWheelAndAutoCopiesBuiltIn() {
+        val prefs = context.getSharedPreferences("media-ui-contract-short-params", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.SHORT_VIDEO_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaSettingsScreen(sharedPrefs = prefs, onBack = {})
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("短视频参数").assertExists()
+        composeTestRule.onNodeWithText("展开参数").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("每步格数").assertExists()
+        composeTestRule.onNodeWithText("次数（行程＝格数×次数）").assertExists()
+        composeTestRule.onNodeWithText("长按阈值").assertExists()
+        composeTestRule.onNodeWithText("快手型短视频（保守模板）").assertExists()
+        composeTestRule.onNodeWithTag("step_plus_每步格数").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        // 改内置预设参数后自动生成“我的”副本并记住；内置模板不变。
+        val saved = MediaProfileStore(prefs).load()
+        val active = saved.activeProfile(HostFamily.OTHER)
+        assert(active.id.startsWith("custom_")) { "应自动生成我的副本，实际=${active.id}" }
+        assertEquals(2, active.binding(MediaAction.PREV).wheelGrid)
+        assertEquals(2, active.binding(MediaAction.NEXT).wheelGrid)
+        assertEquals(1, saved.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.PREV).wheelGrid)
+        composeTestRule.onNodeWithTag("short_wheel_reverse_btn").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        val reversed = MediaProfileStore(prefs).load().activeProfile(HostFamily.OTHER)
+        assert(reversed.binding(MediaAction.PREV).wheelSteps < 0)
+        assert(reversed.binding(MediaAction.NEXT).wheelSteps > 0)
+        composeTestRule.onNodeWithText("收起参数").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("每步格数").assertDoesNotExist()
     }
 
     @Test

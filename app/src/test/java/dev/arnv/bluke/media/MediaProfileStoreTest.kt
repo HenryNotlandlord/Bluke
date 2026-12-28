@@ -33,6 +33,7 @@ class MediaProfileStoreTest {
                 gestureSensitivity = 1.4f,
                 forceShowAll = true,
                 watchdogMillis = 7_000,
+                longPressThresholdMs = 600,
             )
             .withProfile(
                 MediaDefaults.defaultConfig().profiles.first { it.id == MediaDefaults.WEB_ID }
@@ -66,6 +67,7 @@ class MediaProfileStoreTest {
         assertTrue(decoded.forceShowAll)
         assertEquals(1.4f, decoded.gestureSensitivity, 0.001f)
         assertEquals(7_000, decoded.watchdogMillis)
+        assertEquals(600, decoded.longPressThresholdMs)
         assertEquals(MediaDefaults.WEB_ID, decoded.activeProfileId(HostFamily.IOS))
         assertEquals(MediaDefaults.KEKE_SCRIPT_ID, decoded.activeProfileId(HostFamily.WINDOWS))
         assertEquals(config.profiles.map { it.id }, decoded.profiles.map { it.id })
@@ -441,12 +443,17 @@ class MediaProfileStoreTest {
         assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
         assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.PREV).repeatIntervalMs)
         assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.PLAY_PAUSE).channel)
-        assertEquals(MediaChannel.HOLD_NATIVE, short.binding(MediaAction.REWIND).channel)
-        assertEquals(KeyboardLayouts.KEY_LEFT, short.binding(MediaAction.REWIND).keyCode)
-        assertEquals(MediaChannel.HOLD_NATIVE, short.binding(MediaAction.FAST_FORWARD).channel)
-        assertEquals(KeyboardLayouts.KEY_RIGHT, short.binding(MediaAction.FAST_FORWARD).keyCode)
-        assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.SPEED).channel)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.REWIND).channel)
+        assertTrue(short.binding(MediaAction.REWIND).macroStepX < 0)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.FAST_FORWARD).channel)
+        assertTrue(short.binding(MediaAction.FAST_FORWARD).macroStepX > 0)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.SPEED).channel)
         assertEquals(0x6F, short.binding(MediaAction.BRIGHTNESS_UP).consumerUsage)
+        // 旧配置里没有番茄型短剧预设时自动补上，旧自定义副本保持。
+        val fanqie = decoded.profileById(MediaDefaults.FANQIE_DRAMA_ID)!!
+        assertEquals(MediaChannel.MOUSE_MACRO, fanqie.binding(MediaAction.TEMP_SPEED).channel)
+        assertEquals(MediaChannel.MOUSE_MACRO, fanqie.binding(MediaAction.LOCK_SPEED).channel)
+        assertEquals(MediaChannel.MOUSE_MACRO, fanqie.binding(MediaAction.CANCEL_SPEED).channel)
         assertEquals(0x70, short.binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
         val system = decoded.profileById(MediaDefaults.SYSTEM_ID)!!
         assertFalse(system.binding(MediaAction.VIDEO_FULLSCREEN).isBound)
@@ -474,6 +481,39 @@ class MediaProfileStoreTest {
             MediaDefaults.WHEEL_INTERVAL_DEFAULT,
             wheelRoundTrip.profileById("custom_short_feed")!!.binding(MediaAction.NEXT).repeatIntervalMs,
         )
+    }
+
+    @Test
+    fun strictV3WithoutFanqieAddsFanqiePresetAndKeepsCustomFanqieCopies() {
+        val defaults = MediaDefaults.defaultProfiles().associateBy { it.id }
+        val old = MediaDefaults.defaultConfig().copy(
+            profiles = MediaDefaults.defaultConfig().profiles.filterNot { it.id == MediaDefaults.FANQIE_DRAMA_ID },
+        )
+        val decoded = MediaProfileJson.decode(MediaProfileJson.encode(old)).getOrThrow()
+        assertNotNull(decoded.profileById(MediaDefaults.FANQIE_DRAMA_ID))
+        assertEquals(
+            defaults[MediaDefaults.FANQIE_DRAMA_ID]!!.bindings,
+            decoded.profileById(MediaDefaults.FANQIE_DRAMA_ID)!!.bindings,
+        )
+        // 自定义番茄副本与参数写入后读回保持一致。
+        val custom = defaults[MediaDefaults.FANQIE_DRAMA_ID]!!.copy(
+            id = "custom_fanqie_drama",
+            name = "我的-番茄短剧",
+            category = ProfileCategory.CUSTOM,
+            builtIn = false,
+            baseProfileId = MediaDefaults.FANQIE_DRAMA_ID,
+            bindings = defaults[MediaDefaults.FANQIE_DRAMA_ID]!!.bindings +
+                (MediaAction.LOCK_SPEED to MediaDefaults.mouseMacro(holdMs = 180, stepY = -6, steps = 8, intervalMs = 50)) +
+                (MediaAction.NEXT to MediaDefaults.wheel(-12, intervalMs = 80, grid = 3)),
+        )
+        val withCustom = decoded.withAddedProfile(custom).copy(longPressThresholdMs = 700)
+        val roundTrip = MediaProfileJson.decode(MediaProfileJson.encode(withCustom)).getOrThrow()
+        val restored = roundTrip.profileById("custom_fanqie_drama")!!
+        assertEquals(700, roundTrip.longPressThresholdMs)
+        assertEquals(MediaDefaults.mouseMacro(holdMs = 180, stepY = -6, steps = 8, intervalMs = 50), restored.binding(MediaAction.LOCK_SPEED))
+        assertEquals(-12, restored.binding(MediaAction.NEXT).wheelSteps)
+        assertEquals(3, restored.binding(MediaAction.NEXT).wheelGrid)
+        assertEquals(80, restored.binding(MediaAction.NEXT).repeatIntervalMs)
     }
 
     @Test

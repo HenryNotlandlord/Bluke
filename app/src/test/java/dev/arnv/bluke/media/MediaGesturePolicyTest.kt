@@ -85,9 +85,16 @@ class MediaGesturePolicyTest {
         val shortLegend = mediaGestureLegend(shortVideo)
         assertTrue(shortLegend.contains("上滑 下一个"))
         assertTrue(shortLegend.contains("下滑 上一个"))
-        // 短视频已纳入快退/快进候选（未经真机验证），手势说明列出左右滑。
-        assertTrue(shortLegend.contains("左滑 快退"))
-        assertTrue(shortLegend.contains("右滑 快进"))
+        // 快手型：普通左右滑不发宏；长按后才映射到倍速/进度，不混用。
+        assertFalse(shortLegend.contains("左滑 快退"))
+        assertTrue(shortLegend.contains("长按后上/下滑 倍速"))
+        assertTrue(shortLegend.contains("长按后左/右滑 快退/快进"))
+        val fanqie = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.FANQIE_DRAMA_ID }
+        val fanqieLegend = mediaGestureLegend(fanqie)
+        assertTrue(fanqieLegend.contains("长按 临时倍速"))
+        assertTrue(fanqieLegend.contains("长按上滑 锁定倍速"))
+        assertTrue(fanqieLegend.contains("长按下滑 取消倍速（仅已锁定时按）"))
+        assertFalse(fanqieLegend.contains("长按后上/下滑 倍速"))
 
         // 通用/系统媒体（音乐）不显示上下条和快退快进，只显示单击播放/暂停。
         val system = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SYSTEM_ID }
@@ -101,6 +108,7 @@ class MediaGesturePolicyTest {
 
         // 主提示按场景能力动态显示。
         assertEquals("上滑 下一个 · 下滑 上一个 · 单击 播放/暂停", mediaGestureHint(shortVideo))
+        assertEquals("上滑 下一个 · 下滑 上一个 · 单击 播放/暂停", mediaGestureHint(fanqie))
         assertEquals("上滑 下一集 · 下滑 上一集 · 单击 播放/暂停", mediaGestureHint(web))
         val keke = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.KEKE_SCRIPT_ID }
         assertEquals("上滑 下一集 · 下滑 上一集 · 单击 播放/暂停", mediaGestureHint(keke))
@@ -112,6 +120,41 @@ class MediaGesturePolicyTest {
         assertTrue(tip.contains("先在主机点击视频画面或页面获取焦点"))
         assertTrue(tip.contains("手势："))
         assertTrue(tip.contains("未验证"))
+        val shortTip = mediaPresetTip(shortVideo, isWebLike = false, gestureEnabled = false)
+        assertTrue(shortTip.contains("需先把主机指针放到视频画面内"))
+    }
+
+    @Test
+    fun shortVideoGestureMappingIsProfileSpecificAndNeverMixesMacros() {
+        val kuaishou = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SHORT_VIDEO_ID }
+        val fanqie = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.FANQIE_DRAMA_ID }
+
+        // 普通上下滑=切集，不按左键；普通左右滑不映射任何动作。
+        assertEquals(MediaAction.NEXT, mediaActionForGesture(MediaGesture.SWIPE_UP, kuaishou))
+        assertEquals(MediaAction.PREV, mediaActionForGesture(MediaGesture.SWIPE_DOWN, kuaishou))
+        assertEquals(MediaAction.NEXT, mediaActionForGesture(MediaGesture.SWIPE_UP, fanqie))
+        assertEquals(MediaAction.PREV, mediaActionForGesture(MediaGesture.SWIPE_DOWN, fanqie))
+        assertNull(mediaActionForGesture(MediaGesture.SWIPE_LEFT, kuaishou))
+        assertNull(mediaActionForGesture(MediaGesture.SWIPE_RIGHT, fanqie))
+
+        // 快手型长按后：上下=倍速，左右=快退/快进；长按不滑不动作。
+        assertEquals(MediaAction.SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_UP, kuaishou))
+        assertEquals(MediaAction.SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_DOWN, kuaishou))
+        assertEquals(MediaAction.REWIND, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_LEFT, kuaishou))
+        assertEquals(MediaAction.FAST_FORWARD, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_RIGHT, kuaishou))
+        assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS, kuaishou))
+
+        // 番茄型长按=临时倍速，长按上滑=锁定，下滑=取消；不做左右进度，也不混入快手倍速。
+        assertEquals(MediaAction.TEMP_SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS, fanqie))
+        assertEquals(MediaAction.LOCK_SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_UP, fanqie))
+        assertEquals(MediaAction.CANCEL_SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_DOWN, fanqie))
+        assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_LEFT, fanqie))
+        assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_RIGHT, fanqie))
+        assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS, kuaishou))
+
+        assertEquals(MediaGesture.LONG_PRESS_DRAG_LEFT, classifyLongPressDrag(-60f, 5f, config))
+        assertEquals(MediaGesture.LONG_PRESS_DRAG_UP, classifyLongPressDrag(5f, -60f, config))
+        assertNull(classifyLongPressDrag(5f, 5f, config))
     }
 
     @Test
