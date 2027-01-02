@@ -278,6 +278,22 @@ class ScreenCastForegroundService : Service() {
             foregroundStarted = true
             true
         } catch (firstError: RuntimeException) {
+            if (includeMicrophone) {
+                // Some OEM/Android builds reject the microphone FGS type even with RECORD_AUDIO
+                // granted. System-audio casting only needs mediaProjection, so retry without it.
+                try {
+                    ServiceCompat.startForeground(
+                        this,
+                        NOTIFICATION_ID,
+                        notification,
+                        foregroundTypes(includeProjection = includeProjection, includeMicrophone = false),
+                    )
+                    foregroundStarted = true
+                    return true
+                } catch (micTypeError: RuntimeException) {
+                    Log.w(TAG, "Unable to start microphone-typed foreground service", micTypeError)
+                }
+            }
             if (!includeProjection) {
                 try {
                     ServiceCompat.startForeground(
@@ -335,7 +351,9 @@ class ScreenCastForegroundService : Service() {
 
         castAudioOutput = CastAudioOutput.fromKey(intent.getStringExtra(EXTRA_AUDIO_OUTPUT))
         microphoneSource = intent.getBooleanExtra(EXTRA_USE_MICROPHONE, false)
-        audioMicRequested = castAudioOutput.capturesAudio
+        // System-audio playback capture runs with the mediaProjection FGS type. Do not request
+        // the microphone FGS type unless the user actually selected microphone capture.
+        audioMicRequested = microphoneSource
         if (!ensureForeground(includeProjection = true, includeMicrophone = audioMicRequested)) {
             stopSelf()
             return
@@ -530,8 +548,13 @@ class ScreenCastForegroundService : Service() {
         overlayPcReceiver?.setAudioEnabled(enabled)
         val activeBrowserSender = browserSender
         if (activeBrowserSender != null) {
-            browserAudioMicRequested = enabled && useMicrophone || enabled
-            if (enabled) ensureForeground(includeProjection = true, includeMicrophone = true)
+            browserAudioMicRequested = enabled && useMicrophone
+            if (enabled) {
+                ensureForeground(
+                    includeProjection = true,
+                    includeMicrophone = browserAudioMicRequested,
+                )
+            }
             val current = browserCastConfig ?: WebCastSenderConfig()
             val newConfig = current.copy(audioEnabled = enabled)
             browserCastConfig = newConfig
@@ -539,9 +562,12 @@ class ScreenCastForegroundService : Service() {
             activeBrowserSender.updateConfig(newConfig, useMicrophone)
         }
         if (sender != null) {
-            audioMicRequested = enabled
+            audioMicRequested = enabled && useMicrophone
             if (enabled) {
-                ensureForeground(includeProjection = true, includeMicrophone = true)
+                ensureForeground(
+                    includeProjection = true,
+                    includeMicrophone = audioMicRequested,
+                )
             }
             sender?.updateAudio(enabled, useMicrophone)
         }
@@ -735,7 +761,8 @@ class ScreenCastForegroundService : Service() {
             lightTheme = intent.getBooleanExtra(EXTRA_LIGHT_THEME, false),
         )
         val useMicrophone = microphoneSource
-        browserAudioMicRequested = useMicrophone || config.audioEnabled
+        // Only microphone capture needs the microphone FGS type; system audio does not.
+        browserAudioMicRequested = useMicrophone
         if (!ensureForeground(includeProjection = true, includeMicrophone = browserAudioMicRequested)) {
             stopSelf()
             return
@@ -919,9 +946,12 @@ class ScreenCastForegroundService : Service() {
         )
         val useMicrophone = microphoneSource
         browserCastConfig = config
-        browserAudioMicRequested = useMicrophone || config.audioEnabled
+        browserAudioMicRequested = useMicrophone
         if (config.audioEnabled && projection != null) {
-            ensureForeground(includeProjection = true, includeMicrophone = true)
+            ensureForeground(
+                includeProjection = true,
+                includeMicrophone = browserAudioMicRequested,
+            )
         }
         browserServer?.updateConfig(config)
         browserSender?.updateConfig(config, useMicrophone)
