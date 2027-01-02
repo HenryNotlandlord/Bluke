@@ -123,10 +123,10 @@
     <string name="screen_cast_web_reverse_step_two">點擊「開始投影」並允許螢幕擷取，保持投影通知執行。</string>
     <string name="screen_cast_web_reverse_step_three">在 iPad Safari 或電腦瀏覽器開啟上方位址。</string>
     <string name="screen_cast_web_reverse_step_four">在網頁上點擊聲音按鈕，即可在 iPad 上聽到手機聲音。</string>
-    <string name="screen_cast_web_reverse_step_five">想省電可開啟「暗屏投影」。手機會保持喚醒並調到最低亮度；輕觸螢幕可恢復亮度。</string>
+    <string name="screen_cast_web_reverse_step_five">想省電可開啟「暗屏投影」。使用系統最低亮度；退出 Bluke 後只有懸浮「恢復亮度」按鈕可以恢復亮度。</string>
     <string name="screen_cast_dim_screen">暗屏投影</string>
-    <string name="screen_cast_dim_screen_help">投影期間保持手機喚醒並調到最低亮度。手機真正熄屏時 Android 會停止提供畫面。輕觸螢幕可恢復亮度。</string>
-    <string name="screen_cast_dim_screen_tap_restore">暗屏投影中，輕觸螢幕恢復亮度。</string>
+    <string name="screen_cast_dim_screen_help">投影期間保持喚醒並調低系統亮度（會關閉自動亮度）。退出 Bluke 後右上角出現可拖動的懸浮「恢復亮度」按鈕，只有點按該按鈕才能恢復亮度，點按螢幕無效。該按鈕也會出現在被投影畫面中。停止投影會自動恢復亮度。</string>
+    <string name="screen_cast_dim_screen_tap_restore">暗屏投影中，只有懸浮「恢復亮度」按鈕可以恢復亮度。</string>
     <string name="screen_cast_light_theme">淺色主題</string>
     <string name="screen_cast_sender_mode_casting">投影裝置模式：正在把本機畫面投出</string>
     <string name="screen_cast_sender_mode_receiver_unavailable">接收畫面暫不可用</string>
@@ -761,4 +761,18 @@
     <string name="ui_media_troubleshooting_2">某鍵無效時，在多媒體面板長按該按鈕，點「沒反應，換下一個」自動切換候選並測試；有效後點「這個有效，儲存」。</string>
     <string name="ui_media_troubleshooting_3">在媒體設定頁動作列表點「修改」也可切換可試按鍵；發送日誌可確認是否發出（來源、預設、動作、報告編號、鍵碼、修飾位圖）。</string>
     <string name="ui_media_troubleshooting_4">若懷疑卡鍵，等待防卡鍵自動釋放或重新連線主機；切換模式、離開 App、鎖屏、斷線都會釋放所有按鍵、修飾鍵與滑鼠按鍵。</string>
+    <string name="screen_cast_notification_muted">投影期間本機媒體已靜音。</string>
+    <string name="screen_cast_dim_restore_button">恢復亮度</string>
+    <string name="screen_cast_dim_permission_required">暗屏需要「修改系統設定」和「顯示在其他應用程式上層」權限。</string>
+    <string name="screen_cast_dim_sender_required">請先在本機開始投影，再開啟暗屏投影。</string>
+    <string name="screen_cast_audio_output">聲音輸出</string>
+    <string name="screen_cast_audio_output_receiver">接收端播放</string>
+    <string name="screen_cast_audio_output_sender">僅本機播放</string>
+    <string name="screen_cast_audio_output_both">兩端同時播放</string>
+    <string name="screen_cast_audio_output_hint">接收端播放會靜音本機媒體；僅本機播放不擷取聲音；兩端同時播放不改變本機音量。麥克風音源不靜音。</string>
+    <string name="screen_cast_receiver_audio">播放投影聲音</string>
+    <string name="screen_cast_receiver_audio_help">只控制本接收端播放，與發送端聲音檔位相互獨立。</string>
+    <string name="screen_cast_receiver_view_hint">預覽中可雙指縮放、放大後拖動平移，也可使用旋轉和重設按鈕。</string>
+    <string name="screen_cast_view_rotate">旋轉 90°</string>
+    <string name="screen_cast_view_reset">重設</string>
 </resources>

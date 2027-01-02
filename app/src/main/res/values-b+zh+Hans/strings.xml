@@ -123,10 +123,10 @@
     <string name="screen_cast_web_reverse_step_two">点按“开始投屏”并允许屏幕捕获，保持投屏通知运行。</string>
     <string name="screen_cast_web_reverse_step_three">在 iPad Safari 或电脑浏览器打开上方地址。</string>
     <string name="screen_cast_web_reverse_step_four">在网页上点按声音按钮，即可在 iPad 上听到手机声音。</string>
-    <string name="screen_cast_web_reverse_step_five">想省电可打开“暗屏投屏”。手机会保持唤醒并调到最低亮度；轻触屏幕可恢复亮度。</string>
+    <string name="screen_cast_web_reverse_step_five">想省电可打开“暗屏投屏”。使用系统最低亮度；退出 Bluke 后只有悬浮“恢复亮度”按钮可以恢复亮度。</string>
     <string name="screen_cast_dim_screen">暗屏投屏</string>
-    <string name="screen_cast_dim_screen_help">投屏期间保持手机唤醒并调到最低亮度。手机真正熄屏时安卓会停止提供画面。轻触屏幕可恢复亮度。</string>
-    <string name="screen_cast_dim_screen_tap_restore">暗屏投屏中，轻触屏幕恢复亮度。</string>
+    <string name="screen_cast_dim_screen_help">投屏期间保持唤醒并调低系统亮度（会关闭自动亮度）。退出 Bluke 后右上角出现可拖动的悬浮“恢复亮度”按钮，只有点按该按钮才能恢复亮度，点按屏幕无效。该按钮也会出现在被投画面中。停止投屏会自动恢复亮度。</string>
+    <string name="screen_cast_dim_screen_tap_restore">暗屏投屏中，只有悬浮“恢复亮度”按钮可以恢复亮度。</string>
     <string name="screen_cast_light_theme">浅色主题</string>
     <string name="screen_cast_sender_mode_casting">投屏设备模式：正在把本机画面投出</string>
     <string name="screen_cast_sender_mode_receiver_unavailable">接收画面暂不可用</string>
@@ -761,4 +761,18 @@
     <string name="ui_media_troubleshooting_2">某键无效时，在多媒体面板点顶部“编辑按键”后点该按钮（或长按该按钮），点“没反应，换下一个”自动切换可试按键并测试；有效后点“这个有效，保存”。</string>
     <string name="ui_media_troubleshooting_3">在媒体设置页动作列表点“修改”也可切换可试按键；发送日志可确认是否发出（来源、预设、动作、报告编号、键码、修饰位图）。</string>
     <string name="ui_media_troubleshooting_4">若怀疑卡键，等待防卡键自动释放或重新连接主机；切换模式、离开 App、锁屏、断连都会释放所有按键、修饰键与鼠标按键。</string>
+    <string name="screen_cast_notification_muted">投屏期间本机媒体已静音。</string>
+    <string name="screen_cast_dim_restore_button">恢复亮度</string>
+    <string name="screen_cast_dim_permission_required">暗屏需要“修改系统设置”和“显示在其他应用上层”权限。</string>
+    <string name="screen_cast_dim_sender_required">请先在本机开始投屏，再开启暗屏投屏。</string>
+    <string name="screen_cast_audio_output">声音输出</string>
+    <string name="screen_cast_audio_output_receiver">接收端播放</string>
+    <string name="screen_cast_audio_output_sender">仅本机播放</string>
+    <string name="screen_cast_audio_output_both">两端同时播放</string>
+    <string name="screen_cast_audio_output_hint">接收端播放会静音本机媒体；仅本机播放不采集声音；两端同时播放不改变本机音量。麦克风音源不静音。</string>
+    <string name="screen_cast_receiver_audio">播放投屏声音</string>
+    <string name="screen_cast_receiver_audio_help">只控制本接收端播放，与发送端声音档位相互独立。</string>
+    <string name="screen_cast_receiver_view_hint">预览中可双指缩放、放大后拖动平移，也可使用旋转和重置按钮。</string>
+    <string name="screen_cast_view_rotate">旋转 90°</string>
+    <string name="screen_cast_view_reset">重置</string>
 </resources>

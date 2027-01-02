@@ -606,15 +606,15 @@ class WebCastBrowserServer(
 <style>
 html,body{margin:0;height:100%;background:#000;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}
 #stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;touch-action:none;user-select:none;-webkit-user-select:none}
-#screen{max-width:100vw;max-height:100vh;width:auto;height:auto;display:block;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
-body.light{background:#f4f5f7;color:#111}
-body.light #stage{background:#fff}
-body.light #screen{background:#fff}
-body.light #hud{background:linear-gradient(rgba(255,255,255,.94),rgba(255,255,255,0))}
-body.light #audioBtn{color:#111;border-color:rgba(0,0,0,.35);background:rgba(0,0,0,.06)}
-body.light #audioBtn.on{color:#fff;background:#1677ff;border-color:#1677ff}
-body.light #centerText{color:rgba(0,0,0,.75)}
-body.light #hint{color:rgba(0,0,0,.55)}
+#screen{position:absolute;left:0;top:0;width:0;height:0;display:block;background:#000;transform-origin:0 0;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body.light{background:#f5f6f8;color:#0e1116}
+body.light #stage{background:#f5f6f8}
+body.light #screen{background:#000}
+body.light #hud{background:linear-gradient(rgba(255,255,255,.97),rgba(255,255,255,.86) 70%,rgba(255,255,255,0))}
+body.light .hud-btn,body.light #audioBtn{color:#0e1116;border-color:rgba(14,17,22,.45);background:rgba(255,255,255,.92)}
+body.light .hud-btn.on,body.light #audioBtn.on{color:#fff;background:#0b4fbe;border-color:#0b4fbe}
+body.light #centerText{color:rgba(14,17,22,.82)}
+body.light #hint{color:rgba(14,17,22,.7)}
 #touchStatus{opacity:.85;padding:2px 8px;border-radius:999px;background:rgba(128,128,128,.22)}
 #hud{position:fixed;top:0;left:0;right:0;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top,0px) + 8px) 12px 8px;background:linear-gradient(rgba(0,0,0,.72),rgba(0,0,0,0));font-size:13px;z-index:5}
 #status{opacity:.92}
@@ -622,9 +622,10 @@ body.light #hint{color:rgba(0,0,0,.55)}
 .dot.ok{background:#36cfc9}
 .dot.err{background:#ff4d4f}
 #meta{opacity:.75}
-#audioBtn{padding:8px 14px;border-radius:999px;border:1px solid rgba(255,255,255,.4);background:rgba(255,255,255,.14);color:#fff;font-size:14px;font-weight:600;margin-left:auto}
-#audioBtn.on{background:#1677ff;border-color:#1677ff}
-#hint{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);text-align:center;font-size:12px;color:rgba(255,255,255,.6);padding:0 14px;z-index:4;pointer-events:none}
+.hud-btn,#audioBtn{padding:8px 13px;border-radius:999px;border:1px solid rgba(255,255,255,.55);background:rgba(17,19,24,.78);color:#fff;font-size:13px;font-weight:700;cursor:pointer;line-height:1.2;touch-action:manipulation}
+.hud-btn.on,#audioBtn.on{background:#1f6feb;border-color:#9eb8ff;color:#fff}
+#audioBtn{margin-left:auto}
+#hint{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 10px);text-align:center;font-size:12px;color:rgba(255,255,255,.78);padding:0 14px;z-index:4;pointer-events:none;text-shadow:0 1px 2px rgba(0,0,0,.6)}
 #center{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;z-index:3;pointer-events:none}
 #centerText{font-size:15px;line-height:1.7;color:rgba(255,255,255,.85);max-width:460px}
 #clsPanel{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(520px,88vw);max-height:70vh;overflow:auto;background:rgba(24,24,28,.96);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:14px;padding:16px;z-index:20;display:none;user-select:text;-webkit-user-select:text;touch-action:auto;text-align:left;box-shadow:0 10px 40px rgba(0,0,0,.55)}
@@ -641,11 +642,14 @@ body.light #hint{color:rgba(0,0,0,.55)}
   <span class="dot" id="dot"></span><span id="status">正在连接手机…</span>
   <span id="meta"></span>
   <span id="touchStatus">安卓无障碍反向控制：检测中…</span>
+  <button class="hud-btn" id="rotateBtn" onclick="rotateView()">旋转 90°</button>
+  <button class="hud-btn" id="resetBtn" onclick="resetView()">重置</button>
+  <button class="hud-btn" id="zoomModeBtn" onclick="toggleZoomMode()">缩放模式：关</button>
   <button id="audioBtn" onclick="enableAudio()">点按开启声音</button>
 </div>
 <div id="center"><div id="centerText">等待手机画面…<br>请保持本页打开，不要锁屏或切换到其他应用。</div></div>
 <div id="stage"><canvas id="screen"></canvas></div>
-<div id="hint">画质和帧率在手机的 Bluke 网页投屏页调整；声音需要轻触上方“点按开启声音”。</div>
+<div id="hint">旋转、缩放只改变本页显示，不影响手机画面；缩放模式开启时不转发反向触控。退出 Bluke 后只有手机上的悬浮“恢复亮度”按钮能恢复暗屏。</div>
 <div id="clsPanel">
   <div id="clsTitle">已收到手机剪贴板文本</div>
   <div id="clsPreview"></div>
@@ -676,10 +680,146 @@ body.light #hint{color:rgba(0,0,0,.55)}
   var pendingFrame = null;
   var decoding = false;
   var lastFrameAt = 0;
-  var lastOrientationLandscape = null;
   var reconnectTimer = null;
   var everConnected = false;
   var clsText = '';
+  var stageEl = document.getElementById('stage');
+  var rotateBtn = document.getElementById('rotateBtn');
+  var resetBtn = document.getElementById('resetBtn');
+  var zoomModeBtn = document.getElementById('zoomModeBtn');
+  var MIN_SCALE = 1;
+  var MAX_SCALE = 4;
+  var zoomMode = false;
+  var viewState = { rot: 0, scale: 1, panX: 0, panY: 0 };
+  var contentW = 0;
+  var contentH = 0;
+  var baseW = 0;
+  var baseH = 0;
+  var viewMatrix = null;
+
+  function normRot(r) { return ((r % 4) + 4) % 4; }
+  function rotatedDims(q) { return (normRot(q) % 2 === 1) ? [contentH, contentW] : [contentW, contentH]; }
+  function baseFitScale(W, H, cw, ch, q) {
+    if (!(W > 0 && H > 0 && cw > 0 && ch > 0)) return 1;
+    var rd = rotatedDims(q);
+    var fit = Math.min(W / rd[0], H / rd[1]);
+    return (isFinite(fit) && fit > 0) ? fit : 1;
+  }
+  function clampViewState(state, W, H, cw, ch) {
+    var rot = normRot(state.rot | 0);
+    var rawScale = Number(state.scale);
+    var scale = isFinite(rawScale) ? Math.max(MIN_SCALE, Math.min(MAX_SCALE, rawScale)) : 1;
+    var panX = isFinite(state.panX) ? state.panX : 0;
+    var panY = isFinite(state.panY) ? state.panY : 0;
+    if (!(W > 0 && H > 0 && cw > 0 && ch > 0)) {
+      if (scale <= MIN_SCALE) { panX = 0; panY = 0; }
+      return { rot: rot, scale: scale, panX: panX, panY: panY };
+    }
+    if (scale <= MIN_SCALE) { panX = 0; panY = 0; }
+    var rd = rotatedDims(rot);
+    var fit = baseFitScale(W, H, cw, ch, rot);
+    var visualW = rd[0] * fit * scale;
+    var visualH = rd[1] * fit * scale;
+    var maxPanX = Math.max(0, (visualW - W) / 2) / W;
+    var maxPanY = Math.max(0, (visualH - H) / 2) / H;
+    panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+    panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+    return { rot: rot, scale: scale, panX: panX, panY: panY };
+  }
+  function buildStageMatrix(W, H, cw, ch, state) {
+    var fit = baseFitScale(W, H, cw, ch, state.rot);
+    var bw = cw * fit;
+    var bh = ch * fit;
+    var theta = normRot(state.rot) * Math.PI / 2;
+    var cs = Math.cos(theta);
+    var sn = Math.sin(theta);
+    var k = state.scale;
+    var lx = -bw / 2;
+    var ly = -bh / 2;
+    var sx = k * lx;
+    var sy = k * ly;
+    var rx = cs * sx - sn * sy;
+    var ry = sn * sx + cs * sy;
+    return {
+      a: k * cs,
+      b: k * sn,
+      c: -k * sn,
+      d: k * cs,
+      e: W / 2 + state.panX * W + rx,
+      f: H / 2 + state.panY * H + ry,
+      baseW: bw,
+      baseH: bh
+    };
+  }
+  function invertMatrix(m) {
+    var det = m.a * m.d - m.b * m.c;
+    if (!det || !isFinite(det)) return null;
+    var inv = 1 / det;
+    return {
+      a: m.d * inv,
+      b: -m.b * inv,
+      c: -m.c * inv,
+      d: m.a * inv,
+      e: (m.c * m.f - m.d * m.e) * inv,
+      f: (m.b * m.e - m.a * m.f) * inv
+    };
+  }
+  function applyViewTransform() {
+    if (!(contentW > 0 && contentH > 0)) return;
+    var W = stageEl.clientWidth || window.innerWidth;
+    var H = stageEl.clientHeight || window.innerHeight;
+    if (!(W > 0 && H > 0)) return;
+    viewState = clampViewState(viewState, W, H, contentW, contentH);
+    var m = buildStageMatrix(W, H, contentW, contentH, viewState);
+    baseW = m.baseW;
+    baseH = m.baseH;
+    viewMatrix = m;
+    canvas.style.width = baseW + 'px';
+    canvas.style.height = baseH + 'px';
+    canvas.style.transform = 'matrix(' + m.a + ',' + m.b + ',' + m.c + ',' + m.d + ',' + m.e + ',' + m.f + ')';
+  }
+  function applyGesture(factor, dx, dy) {
+    if (!(contentW > 0 && contentH > 0)) return;
+    var W = stageEl.clientWidth || window.innerWidth;
+    var H = stageEl.clientHeight || window.innerHeight;
+    if (!(W > 0 && H > 0)) return;
+    var newScale = viewState.scale * (isFinite(factor) && factor > 0 ? factor : 1);
+    newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
+    viewState = clampViewState({
+      rot: viewState.rot,
+      scale: newScale,
+      panX: viewState.panX + dx / W,
+      panY: viewState.panY + dy / H
+    }, W, H, contentW, contentH);
+    applyViewTransform();
+  }
+  window.rotateView = function () {
+    viewState = clampViewState({
+      rot: normRot(viewState.rot + 1),
+      scale: viewState.scale,
+      panX: viewState.panX,
+      panY: viewState.panY
+    }, stageEl.clientWidth || window.innerWidth, stageEl.clientHeight || window.innerHeight, contentW, contentH);
+    applyViewTransform();
+  };
+  window.resetView = function () {
+    viewState = { rot: 0, scale: 1, panX: 0, panY: 0 };
+    applyViewTransform();
+  };
+  function updateZoomModeBtn() {
+    zoomModeBtn.textContent = '缩放模式：' + (zoomMode ? '开' : '关');
+    zoomModeBtn.className = 'hud-btn' + (zoomMode ? ' on' : '');
+  }
+  window.toggleZoomMode = function () {
+    zoomMode = !zoomMode;
+    activeTouchId = null;
+    mouseDown = false;
+    mousePan = false;
+    pointers.clear();
+    lastSpan = 0;
+    lastCentroid = null;
+    updateZoomModeBtn();
+  };
 
   function showClsPanel(title, text) {
     clsText = text || '';
@@ -790,6 +930,7 @@ body.light #hint{color:rgba(0,0,0,.55)}
     socket.onclose = function () {
       if (ws !== socket) return;
       ws = null;
+      window.resetView();
       setStatus('连接已断开，正在重连…', 'err');
       if (reconnectTimer) clearTimeout(reconnectTimer);
       reconnectTimer = setTimeout(connect, 1500);
@@ -884,19 +1025,10 @@ body.light #hint{color:rgba(0,0,0,.55)}
     if (!w || !h) return;
     if (canvas.width !== w) canvas.width = w;
     if (canvas.height !== h) canvas.height = h;
-    // The sender may rotate while casting: fit the new aspect and ask the browser to follow.
-    var landscape = w > h;
-    if (lastOrientationLandscape !== landscape) {
-      lastOrientationLandscape = landscape;
-      document.body.classList.toggle('landscape', landscape);
-      try {
-        if (screen.orientation && screen.orientation.lock) {
-          var lockResult = screen.orientation.lock(landscape ? 'landscape' : 'portrait');
-          if (lockResult && lockResult.catch) lockResult.catch(function () { });
-        }
-      } catch (e) { }
-    }
+    contentW = w;
+    contentH = h;
     ctx.drawImage(source, 0, 0, w, h);
+    applyViewTransform();
     if (source.close) { try { source.close(); } catch (e) { } }
     var now = Date.now();
     if (now - lastFrameAt > 900) setStatus('投屏中', 'ok');
@@ -933,18 +1065,85 @@ body.light #hint{color:rgba(0,0,0,.55)}
     node.onended = function () { try { node.disconnect(); } catch (e) { } };
   }
 
+  function clientToContent(clientX, clientY) {
+    if (!viewMatrix || !(baseW > 0 && baseH > 0)) return null;
+    var inv = invertMatrix(viewMatrix);
+    if (!inv) return null;
+    var rect = stageEl.getBoundingClientRect();
+    var sx = clientX - rect.left;
+    var sy = clientY - rect.top;
+    var lx = inv.a * sx + inv.c * sy + inv.e;
+    var ly = inv.b * sx + inv.d * sy + inv.f;
+    return { x: lx / baseW, y: ly / baseH };
+  }
   function sendTouch(action, clientX, clientY) {
-    var rect = canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    var x = (clientX - rect.left) / rect.width;
-    var y = (clientY - rect.top) / rect.height;
-    if (x < 0 || x > 1 || y < 0 || y > 1) return;
-    if (ws && ws.readyState === 1) {
-      ws.send(JSON.stringify({ type: 'touch', action: action, x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 }));
+    if (!(ws && ws.readyState === 1)) return;
+    var p = clientToContent(clientX, clientY);
+    if (!p) return;
+    var x = p.x;
+    var y = p.y;
+    if (action === 'up') {
+      x = Math.max(0, Math.min(1, x));
+      y = Math.max(0, Math.min(1, y));
+    } else if (x < 0 || x > 1 || y < 0 || y > 1) {
+      return;
     }
+    ws.send(JSON.stringify({ type: 'touch', action: action, x: Math.round(x * 10000) / 10000, y: Math.round(y * 10000) / 10000 }));
   }
   var activeTouchId = null;
+  var mouseDown = false;
+  var mousePan = false;
+  var lastMouseX = 0;
+  var lastMouseY = 0;
+  var pointers = new Map();
+  var lastSpan = 0;
+  var lastCentroid = null;
+
+  function pointerCentroidAndSpan() {
+    var pts = [];
+    pointers.forEach(function (p) { pts.push(p); });
+    if (pts.length === 1) {
+      return { centroid: pts[0], span: 0 };
+    }
+    var a = pts[0];
+    var b = pts[1];
+    return {
+      centroid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      span: Math.hypot(b.x - a.x, b.y - a.y)
+    };
+  }
+  function syncPointerGesture(forceStart) {
+    var info = pointerCentroidAndSpan();
+    if (!info.centroid) {
+      lastSpan = 0;
+      lastCentroid = null;
+      return;
+    }
+    if (forceStart || !lastCentroid || (info.span > 0 && lastSpan <= 0)) {
+      lastCentroid = info.centroid;
+      lastSpan = info.span;
+      return;
+    }
+    var dx = info.centroid.x - lastCentroid.x;
+    var dy = info.centroid.y - lastCentroid.y;
+    var factor = (info.span > 0 && lastSpan > 0) ? (info.span / lastSpan) : 1;
+    if (dx !== 0 || dy !== 0 || factor !== 1) {
+      applyGesture(factor, dx, dy);
+    }
+    lastCentroid = info.centroid;
+    lastSpan = info.span;
+  }
+
   canvas.addEventListener('touchstart', function (e) {
+    if (zoomMode) {
+      e.preventDefault();
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var ct = e.changedTouches[i];
+        pointers.set(ct.identifier, { x: ct.clientX, y: ct.clientY });
+      }
+      syncPointerGesture(true);
+      return;
+    }
     e.preventDefault();
     var t = e.changedTouches[0];
     if (!t || activeTouchId !== null) return;
@@ -953,15 +1152,32 @@ body.light #hint{color:rgba(0,0,0,.55)}
   }, { passive: false });
   canvas.addEventListener('touchmove', function (e) {
     e.preventDefault();
-    for (var i = 0; i < e.changedTouches.length; i++) {
-      var t = e.changedTouches[i];
+    if (zoomMode) {
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        var ct = e.changedTouches[i];
+        if (pointers.has(ct.identifier)) {
+          pointers.set(ct.identifier, { x: ct.clientX, y: ct.clientY });
+        }
+      }
+      syncPointerGesture(false);
+      return;
+    }
+    for (var j = 0; j < e.changedTouches.length; j++) {
+      var t = e.changedTouches[j];
       if (t.identifier === activeTouchId) sendTouch('move', t.clientX, t.clientY);
     }
   }, { passive: false });
   function endTouch(e) {
     e.preventDefault();
-    for (var i = 0; i < e.changedTouches.length; i++) {
-      var t = e.changedTouches[i];
+    if (zoomMode) {
+      for (var i = 0; i < e.changedTouches.length; i++) {
+        pointers.delete(e.changedTouches[i].identifier);
+      }
+      syncPointerGesture(true);
+      return;
+    }
+    for (var j = 0; j < e.changedTouches.length; j++) {
+      var t = e.changedTouches[j];
       if (t.identifier === activeTouchId) {
         activeTouchId = null;
         sendTouch('up', t.clientX, t.clientY);
@@ -975,21 +1191,47 @@ body.light #hint{color:rgba(0,0,0,.55)}
     e.preventDefault();
   }, { passive: false });
   document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
-  var mouseDown = false;
   canvas.addEventListener('mousedown', function (e) {
+    if (zoomMode) {
+      e.preventDefault();
+      mousePan = true;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      return;
+    }
     if (activeTouchId !== null) return;
     mouseDown = true;
     sendTouch('down', e.clientX, e.clientY);
   });
-  canvas.addEventListener('mousemove', function (e) {
+  window.addEventListener('mousemove', function (e) {
+    if (zoomMode) {
+      if (!mousePan) return;
+      var dx = e.clientX - lastMouseX;
+      var dy = e.clientY - lastMouseY;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      applyGesture(1, dx, dy);
+      return;
+    }
     if (!mouseDown) return;
     sendTouch('move', e.clientX, e.clientY);
   });
   window.addEventListener('mouseup', function (e) {
+    if (zoomMode) {
+      mousePan = false;
+      return;
+    }
     if (!mouseDown) return;
     mouseDown = false;
     sendTouch('up', e.clientX, e.clientY);
   });
+  canvas.addEventListener('wheel', function (e) {
+    if (!zoomMode) return;
+    e.preventDefault();
+    applyGesture(e.deltaY < 0 ? 1.12 : (1 / 1.12), 0, 0);
+  }, { passive: false });
+  window.addEventListener('resize', function () { applyViewTransform(); });
+  updateZoomModeBtn();
 
   updateMeta();
   updateAudioBtn();

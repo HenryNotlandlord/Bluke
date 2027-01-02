@@ -122,10 +122,10 @@
     <string name="screen_cast_web_reverse_step_two">Tap Start casting and allow screen capture. Keep the casting notification running.</string>
     <string name="screen_cast_web_reverse_step_three">Open the address above in the iPad Safari or computer browser.</string>
     <string name="screen_cast_web_reverse_step_four">Tap the sound button on the web page to hear sound from the phone.</string>
-    <string name="screen_cast_web_reverse_step_five">To save power, turn on Dim screen. The phone stays awake at the lowest brightness; tap the screen to restore brightness.</string>
+    <string name="screen_cast_web_reverse_step_five">To save power, turn on Dim screen. It uses the lowest system brightness; after leaving Bluke, only the floating Restore brightness button restores brightness.</string>
     <string name="screen_cast_dim_screen">Dim screen</string>
-    <string name="screen_cast_dim_screen_help">Keeps the phone awake and sets the screen to the lowest brightness while casting. Android stops sending the picture if the screen really turns off. Tap the screen to restore brightness.</string>
-    <string name="screen_cast_dim_screen_tap_restore">Dim casting is on. Tap the screen to restore brightness.</string>
+    <string name="screen_cast_dim_screen_help">Keeps the device awake and lowers system brightness (automatic brightness is turned off) while casting. After you leave Bluke, a draggable floating Restore brightness button appears at the top right; only that button restores brightness, and tapping the screen does nothing. The button also appears in the cast picture. Stopping the cast restores brightness automatically.</string>
+    <string name="screen_cast_dim_screen_tap_restore">Dim casting is on. Only the floating Restore brightness button restores brightness.</string>
     <string name="screen_cast_light_theme">Light theme</string>
     <string name="screen_cast_sender_mode_casting">Casting device mode: sending this device screen</string>
     <string name="screen_cast_sender_mode_receiver_unavailable">Received picture is not available</string>
@@ -761,4 +761,18 @@
     <string name="ui_media_troubleshooting_2">If a key does nothing, tap Edit keys at the top of the media panel and tap that button (or long-press it), then tap No reaction, try next to switch the candidate and test it. Tap This works, save when it works.</string>
     <string name="ui_media_troubleshooting_3">You can also tap Edit in the media settings action list. The send log shows source, preset, action, report ID, key code and modifier bitmap.</string>
     <string name="ui_media_troubleshooting_4">If a key seems stuck, wait for the watchdog auto release or reconnect. Switching mode, leaving the app, locking the screen or disconnecting releases all keys, modifiers and mouse buttons.</string>
+    <string name="screen_cast_notification_muted">Local media is muted while casting.</string>
+    <string name="screen_cast_dim_restore_button">Restore brightness</string>
+    <string name="screen_cast_dim_permission_required">Dim screen needs both Write system settings and Display over other apps permissions.</string>
+    <string name="screen_cast_dim_sender_required">Start casting from this device before turning on Dim screen.</string>
+    <string name="screen_cast_audio_output">Audio output</string>
+    <string name="screen_cast_audio_output_receiver">Receiver</string>
+    <string name="screen_cast_audio_output_sender">This device only</string>
+    <string name="screen_cast_audio_output_both">Both sides</string>
+    <string name="screen_cast_audio_output_hint">Receiver mutes this device media while casting; This device only does not capture audio; Both sides leaves this device volume unchanged. Microphone source is never muted.</string>
+    <string name="screen_cast_receiver_audio">Play cast audio</string>
+    <string name="screen_cast_receiver_audio_help">Only controls playback on this receiver and is independent of the sender audio mode.</string>
+    <string name="screen_cast_receiver_view_hint">Pinch to zoom, drag to pan after zooming, or use Rotate and Reset on the preview.</string>
+    <string name="screen_cast_view_rotate">Rotate 90°</string>
+    <string name="screen_cast_view_reset">Reset</string>
 </resources>
