@@ -128,6 +128,13 @@ fun MediaSettingsScreen(
                         wheel = 0,
                         owner = InputOwner.MEDIA,
                     )
+                    override fun sendMouseMove(dx: Int, dy: Int) = manager.sendMouseReport(
+                        buttons = 0,
+                        x = dx.coerceIn(-127, 127).toByte(),
+                        y = dy.coerceIn(-127, 127).toByte(),
+                        wheel = 0,
+                        owner = InputOwner.MEDIA,
+                    )
                     override fun releaseAll() = manager.releaseMediaInputs()
                 },
                 scope = scope,
@@ -144,6 +151,9 @@ fun MediaSettingsScreen(
     }
     LaunchedEffect(config.watchdogMillis) {
         controller?.setWatchdogMillis(config.watchdogMillis.toLong())
+    }
+    LaunchedEffect(config.progressHoldMs) {
+        controller?.setProgressHoldMs(config.progressHoldMs)
     }
 
     fun selectProfile(profileId: String) {
@@ -190,7 +200,7 @@ fun MediaSettingsScreen(
         ) {
             SectionCard("普通用法") {
                 Text(
-                    "1. 在多媒体面板点顶部“编辑按键”，再点要改的按钮（长按按钮也可以直接进入修改）。\n" +
+                    "1. 在多媒体面板点顶部“编辑按键”，再点要改的按钮；按钮长按不再进入编辑。\n" +
                         "2. 点“测试发送”，再到主机确认；没反应就点“没反应，换下一个”，会自动换可试按键并再次发送。\n" +
                         "3. 有效就点“这个有效，保存”。首次修改内置预设会自动另存为“我的-原预设名”副本，内置模板不会被改。",
                     style = MaterialTheme.typography.bodyMedium,
@@ -265,7 +275,7 @@ fun MediaSettingsScreen(
                             if (b.channel != MediaChannel.MOUSE_MACRO) b else {
                                 val currentStep = if (horizontal) b.macroStepX else b.macroStepY
                                 val newAbs = (stepAbs ?: abs(currentStep).coerceAtLeast(1))
-                                    .coerceIn(1, 32)
+                                    .coerceIn(1, 64)
                                 val sign = if (currentStep >= 0) 1 else -1
                                 b.copy(
                                     macroHoldMs = (holdMs ?: b.macroHoldMs)
@@ -273,7 +283,7 @@ fun MediaSettingsScreen(
                                     macroStepX = if (horizontal) newAbs * sign else b.macroStepX,
                                     macroStepY = if (!horizontal) newAbs * sign else b.macroStepY,
                                     macroSteps = (steps ?: b.macroSteps)
-                                        .coerceIn(1, MediaDefaults.MACRO_STEPS_MAX),
+                                        .coerceIn(0, MediaDefaults.MACRO_STEPS_MAX),
                                     repeatIntervalMs = (intervalMs ?: b.repeatIntervalMs)
                                         .coerceIn(MediaDefaults.MACRO_INTERVAL_MIN, MediaDefaults.MACRO_INTERVAL_MAX),
                                 )
@@ -324,6 +334,56 @@ fun MediaSettingsScreen(
                     if (shortParamsExpanded) {
                         val prevB = activeProfile.binding(MediaAction.PREV)
                         val nextB = activeProfile.binding(MediaAction.NEXT)
+                        Text("上/下集自动补长按宏", style = MaterialTheme.typography.titleSmall)
+                        if (prevB.channel == MediaChannel.MOUSE_MACRO || nextB.channel == MediaChannel.MOUSE_MACRO) {
+                            val hold = prevB.macroHoldMs
+                            val step = abs(prevB.macroStepY).coerceAtLeast(1)
+                            val steps = prevB.macroSteps.coerceAtLeast(1)
+                            val interval = prevB.repeatIntervalMs
+                            StepperRow(
+                                "上/下集长按保持", "$hold 毫秒",
+                                onMinus = if (hold > 0) { { macroParamUpdate(listOf(MediaAction.PREV, MediaAction.NEXT), false, holdMs = (hold - 100).coerceAtLeast(0)) } } else null,
+                                onPlus = if (hold < MediaDefaults.MACRO_HOLD_MAX) { { macroParamUpdate(listOf(MediaAction.PREV, MediaAction.NEXT), false, holdMs = (hold + 100).coerceAtMost(MediaDefaults.MACRO_HOLD_MAX)) } } else null,
+                            )
+                            StepperRow(
+                                "上/下集每步垂直位移", "$step",
+                                onMinus = if (step > 1) { { macroParamUpdate(listOf(MediaAction.PREV, MediaAction.NEXT), false, stepAbs = step - 1) } } else null,
+                                onPlus = if (step < 64) { { macroParamUpdate(listOf(MediaAction.PREV, MediaAction.NEXT), false, stepAbs = step + 1) } } else null,
+                            )
+                            StepperRow(
+                                "上/下集拖动步数", "$steps 步（总行程 ${step * steps}）",
+                                onMinus = if (steps > 1) { { macroParamUpdate(listOf(MediaAction.PREV, MediaAction.NEXT), false, steps = steps - 1) } } else null,
+                                onPlus = if (steps < MediaDefaults.MACRO_STEPS_MAX) { { macroParamUpdate(listOf(MediaAction.PREV, MediaAction.NEXT), false, steps = steps + 1) } } else null,
+                            )
+                            StepperRow(
+                                "上/下集拖动间隔", "$interval 毫秒",
+                                onMinus = if (interval > MediaDefaults.MACRO_INTERVAL_MIN) { { macroParamUpdate(listOf(MediaAction.PREV, MediaAction.NEXT), false, intervalMs = (interval - 10).coerceAtLeast(MediaDefaults.MACRO_INTERVAL_MIN)) } } else null,
+                                onPlus = if (interval < MediaDefaults.MACRO_INTERVAL_MAX) { { macroParamUpdate(listOf(MediaAction.PREV, MediaAction.NEXT), false, intervalMs = (interval + 10).coerceAtMost(MediaDefaults.MACRO_INTERVAL_MAX)) } } else null,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "方向：${if (prevB.macroStepY < 0) "已反向（上滑上一个/下滑下一个）" else "默认（下滑上一个/上滑下一个）"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = {
+                                        listOf(MediaAction.PREV, MediaAction.NEXT).forEach { action ->
+                                            editBindingParam(action) { b ->
+                                                if (b.channel == MediaChannel.MOUSE_MACRO) b.copy(macroStepY = -b.macroStepY) else b
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("short_episode_reverse_btn"),
+                                ) { Text("方向反转") }
+                            }
+                        } else {
+                            Text(
+                                "上下条当前不是自动补长按宏；换回鼠标宏候选后可改参数。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text("上下条滚轮", style = MaterialTheme.typography.titleSmall)
                         if (prevB.channel == MediaChannel.WHEEL || nextB.channel == MediaChannel.WHEEL) {
                             val grid = prevB.wheelGrid.coerceIn(
@@ -420,18 +480,18 @@ fun MediaSettingsScreen(
                                 val interval = seekB.repeatIntervalMs
                                 StepperRow(
                                     "长按保持", "$hold 毫秒",
-                                    onMinus = if (hold > 0) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, holdMs = (hold - 20).coerceAtLeast(0)) } } else null,
-                                    onPlus = if (hold < 500) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, holdMs = (hold + 20).coerceAtMost(500)) } } else null,
+                                    onMinus = if (hold > 0) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, holdMs = (hold - 100).coerceAtLeast(0)) } } else null,
+                                    onPlus = if (hold < MediaDefaults.MACRO_HOLD_MAX) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, holdMs = (hold + 100).coerceAtMost(MediaDefaults.MACRO_HOLD_MAX)) } } else null,
                                 )
                                 StepperRow(
                                     "每步水平位移", "$step",
                                     onMinus = if (step > 1) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, stepAbs = step - 1) } } else null,
-                                    onPlus = if (step < 24) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, stepAbs = step + 1) } } else null,
+                                    onPlus = if (step < 64) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, stepAbs = step + 1) } } else null,
                                 )
                                 StepperRow(
                                     "拖动步数", "$steps 步",
                                     onMinus = if (steps > 1) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, steps = steps - 1) } } else null,
-                                    onPlus = if (steps < 30) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, steps = steps + 1) } } else null,
+                                    onPlus = if (steps < MediaDefaults.MACRO_STEPS_MAX) { { macroParamUpdate(listOf(MediaAction.REWIND, MediaAction.FAST_FORWARD), true, steps = steps + 1) } } else null,
                                 )
                                 StepperRow(
                                     "拖动间隔", "$interval 毫秒",
@@ -464,8 +524,17 @@ fun MediaSettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            Text("进度拖动自动补长按", style = MaterialTheme.typography.titleSmall)
+                            val progressHold = config.progressHoldMs.coerceIn(
+                                MediaDefaults.PROGRESS_HOLD_MIN, MediaDefaults.PROGRESS_HOLD_MAX,
+                            )
+                            StepperRow(
+                                "进度补长按", "$progressHold 毫秒",
+                                onMinus = if (progressHold > MediaDefaults.PROGRESS_HOLD_MIN) { { config = store.save(config.copy(progressHoldMs = (progressHold - 100).coerceAtLeast(MediaDefaults.PROGRESS_HOLD_MIN))) } } else null,
+                                onPlus = if (progressHold < MediaDefaults.PROGRESS_HOLD_MAX) { { config = store.save(config.copy(progressHoldMs = (progressHold + 100).coerceAtMost(MediaDefaults.PROGRESS_HOLD_MAX))) } } else null,
+                            )
                             val speedB = activeProfile.binding(MediaAction.SPEED)
-                            Text("倍速垂直拖动宏", style = MaterialTheme.typography.titleSmall)
+                            Text("倍速（长按持续，松开停止，不锁定）", style = MaterialTheme.typography.titleSmall)
                             if (speedB.channel == MediaChannel.MOUSE_MACRO) {
                                 val hold = speedB.macroHoldMs
                                 val step = abs(speedB.macroStepY).coerceAtLeast(1)
@@ -473,18 +542,18 @@ fun MediaSettingsScreen(
                                 val interval = speedB.repeatIntervalMs
                                 StepperRow(
                                     "长按保持", "$hold 毫秒",
-                                    onMinus = if (hold > 0) { { macroParamUpdate(listOf(MediaAction.SPEED), false, holdMs = (hold - 20).coerceAtLeast(0)) } } else null,
-                                    onPlus = if (hold < 500) { { macroParamUpdate(listOf(MediaAction.SPEED), false, holdMs = (hold + 20).coerceAtMost(500)) } } else null,
+                                    onMinus = if (hold > 0) { { macroParamUpdate(listOf(MediaAction.SPEED), false, holdMs = (hold - 100).coerceAtLeast(0)) } } else null,
+                                    onPlus = if (hold < MediaDefaults.MACRO_HOLD_MAX) { { macroParamUpdate(listOf(MediaAction.SPEED), false, holdMs = (hold + 100).coerceAtMost(MediaDefaults.MACRO_HOLD_MAX)) } } else null,
                                 )
                                 StepperRow(
                                     "每步垂直位移", "$step",
                                     onMinus = if (step > 1) { { macroParamUpdate(listOf(MediaAction.SPEED), false, stepAbs = step - 1) } } else null,
-                                    onPlus = if (step < 24) { { macroParamUpdate(listOf(MediaAction.SPEED), false, stepAbs = step + 1) } } else null,
+                                    onPlus = if (step < 64) { { macroParamUpdate(listOf(MediaAction.SPEED), false, stepAbs = step + 1) } } else null,
                                 )
                                 StepperRow(
-                                    "拖动步数", "$steps 步",
+                                    "拖动步数", "$steps 步（总行程 ${step * steps}）",
                                     onMinus = if (steps > 1) { { macroParamUpdate(listOf(MediaAction.SPEED), false, steps = steps - 1) } } else null,
-                                    onPlus = if (steps < 30) { { macroParamUpdate(listOf(MediaAction.SPEED), false, steps = steps + 1) } } else null,
+                                    onPlus = if (steps < MediaDefaults.MACRO_STEPS_MAX) { { macroParamUpdate(listOf(MediaAction.SPEED), false, steps = steps + 1) } } else null,
                                 )
                                 StepperRow(
                                     "拖动间隔", "$interval 毫秒",
@@ -515,13 +584,13 @@ fun MediaSettingsScreen(
                             }
                         } else {
                             val tempB = activeProfile.binding(MediaAction.TEMP_SPEED)
-                            Text("临时2倍速（长按保持）", style = MaterialTheme.typography.titleSmall)
+                            Text("临时2倍速（自动补长按后轻滑）", style = MaterialTheme.typography.titleSmall)
                             if (tempB.channel == MediaChannel.MOUSE_MACRO) {
                                 val hold = tempB.macroHoldMs
                                 StepperRow(
                                     "按住时长", "$hold 毫秒",
-                                    onMinus = if (hold > 100) { { editBindingParam(MediaAction.TEMP_SPEED) { b -> if (b.channel == MediaChannel.MOUSE_MACRO) b.copy(macroHoldMs = (hold - 50).coerceAtLeast(100)) else b } } } else null,
-                                    onPlus = if (hold < 2_000) { { editBindingParam(MediaAction.TEMP_SPEED) { b -> if (b.channel == MediaChannel.MOUSE_MACRO) b.copy(macroHoldMs = (hold + 50).coerceAtMost(2_000)) else b } } } else null,
+                                    onMinus = if (hold > 0) { { editBindingParam(MediaAction.TEMP_SPEED) { b -> if (b.channel == MediaChannel.MOUSE_MACRO) b.copy(macroHoldMs = (hold - 100).coerceAtLeast(0)) else b } } } else null,
+                                    onPlus = if (hold < MediaDefaults.MACRO_HOLD_MAX) { { editBindingParam(MediaAction.TEMP_SPEED) { b -> if (b.channel == MediaChannel.MOUSE_MACRO) b.copy(macroHoldMs = (hold + 100).coerceAtMost(MediaDefaults.MACRO_HOLD_MAX)) else b } } } else null,
                                 )
                             } else {
                                 Text(
@@ -539,18 +608,18 @@ fun MediaSettingsScreen(
                                 val interval = lockB.repeatIntervalMs
                                 StepperRow(
                                     "长按保持", "$hold 毫秒",
-                                    onMinus = if (hold > 0) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, holdMs = (hold - 20).coerceAtLeast(0)) } } else null,
-                                    onPlus = if (hold < 500) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, holdMs = (hold + 20).coerceAtMost(500)) } } else null,
+                                    onMinus = if (hold > 0) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, holdMs = (hold - 100).coerceAtLeast(0)) } } else null,
+                                    onPlus = if (hold < MediaDefaults.MACRO_HOLD_MAX) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, holdMs = (hold + 100).coerceAtMost(MediaDefaults.MACRO_HOLD_MAX)) } } else null,
                                 )
                                 StepperRow(
                                     "每步垂直位移", "$step",
                                     onMinus = if (step > 1) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, stepAbs = step - 1) } } else null,
-                                    onPlus = if (step < 24) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, stepAbs = step + 1) } } else null,
+                                    onPlus = if (step < 64) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, stepAbs = step + 1) } } else null,
                                 )
                                 StepperRow(
-                                    "拖动步数", "$steps 步",
+                                    "拖动步数", "$steps 步（总行程 ${step * steps}）",
                                     onMinus = if (steps > 1) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, steps = steps - 1) } } else null,
-                                    onPlus = if (steps < 30) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, steps = steps + 1) } } else null,
+                                    onPlus = if (steps < MediaDefaults.MACRO_STEPS_MAX) { { macroParamUpdate(listOf(MediaAction.LOCK_SPEED, MediaAction.CANCEL_SPEED), false, steps = steps + 1) } } else null,
                                 )
                                 StepperRow(
                                     "拖动间隔", "$interval 毫秒",
@@ -595,8 +664,41 @@ fun MediaSettingsScreen(
                                 { config = store.save(config.copy(longPressThresholdMs = (threshold + 50).coerceAtMost(MediaDefaults.LONG_PRESS_THRESHOLD_MAX))) }
                             } else null,
                         )
+                        Text("盲操切集（大的方形滑块）", style = MaterialTheme.typography.titleSmall)
+                        val blindHold = config.blindHoldMs.coerceIn(
+                            MediaDefaults.AUTO_LONG_PRESS_MIN, MediaDefaults.AUTO_LONG_PRESS_MAX,
+                        )
+                        StepperRow(
+                            "盲操补长按", "$blindHold 毫秒",
+                            onMinus = if (blindHold > MediaDefaults.AUTO_LONG_PRESS_MIN) { { config = store.save(config.copy(blindHoldMs = (blindHold - 100).coerceAtLeast(MediaDefaults.AUTO_LONG_PRESS_MIN))) } } else null,
+                            onPlus = if (blindHold < MediaDefaults.AUTO_LONG_PRESS_MAX) { { config = store.save(config.copy(blindHoldMs = (blindHold + 100).coerceAtMost(MediaDefaults.AUTO_LONG_PRESS_MAX))) } } else null,
+                        )
+                        val blindTravel = config.blindSwipeTravelUnits.coerceIn(
+                            MediaDefaults.BLIND_SWIPE_TRAVEL_MIN, MediaDefaults.BLIND_SWIPE_TRAVEL_MAX,
+                        )
+                        StepperRow(
+                            "盲操相对行程", "$blindTravel（相对单位）",
+                            onMinus = if (blindTravel > MediaDefaults.BLIND_SWIPE_TRAVEL_MIN) { { config = store.save(config.copy(blindSwipeTravelUnits = (blindTravel - 8).coerceAtLeast(MediaDefaults.BLIND_SWIPE_TRAVEL_MIN))) } } else null,
+                            onPlus = if (blindTravel < MediaDefaults.BLIND_SWIPE_TRAVEL_MAX) { { config = store.save(config.copy(blindSwipeTravelUnits = (blindTravel + 8).coerceAtMost(MediaDefaults.BLIND_SWIPE_TRAVEL_MAX))) } } else null,
+                        )
+                        val blindVelocity = config.blindSwipeMinVelocityDpPerSec.coerceIn(
+                            MediaDefaults.BLIND_SWIPE_VELOCITY_MIN, MediaDefaults.BLIND_SWIPE_VELOCITY_MAX,
+                        )
+                        StepperRow(
+                            "盲操速度阈值", "$blindVelocity dp/秒（为主）",
+                            onMinus = if (blindVelocity > MediaDefaults.BLIND_SWIPE_VELOCITY_MIN) { { config = store.save(config.copy(blindSwipeMinVelocityDpPerSec = (blindVelocity - 50).coerceAtLeast(MediaDefaults.BLIND_SWIPE_VELOCITY_MIN))) } } else null,
+                            onPlus = if (blindVelocity < MediaDefaults.BLIND_SWIPE_VELOCITY_MAX) { { config = store.save(config.copy(blindSwipeMinVelocityDpPerSec = (blindVelocity + 50).coerceAtMost(MediaDefaults.BLIND_SWIPE_VELOCITY_MAX))) } } else null,
+                        )
+                        val blindDistance = config.blindSwipeMinDistanceDp.coerceIn(
+                            MediaDefaults.BLIND_SWIPE_DISTANCE_MIN, MediaDefaults.BLIND_SWIPE_DISTANCE_MAX,
+                        )
+                        StepperRow(
+                            "盲操辅助行程", "$blindDistance dp（为辅）",
+                            onMinus = if (blindDistance > MediaDefaults.BLIND_SWIPE_DISTANCE_MIN) { { config = store.save(config.copy(blindSwipeMinDistanceDp = (blindDistance - 4).coerceAtLeast(MediaDefaults.BLIND_SWIPE_DISTANCE_MIN))) } } else null,
+                            onPlus = if (blindDistance < MediaDefaults.BLIND_SWIPE_DISTANCE_MAX) { { config = store.save(config.copy(blindSwipeMinDistanceDp = (blindDistance + 4).coerceAtMost(MediaDefaults.BLIND_SWIPE_DISTANCE_MAX))) } } else null,
+                        )
                         Text(
-                            "鼠标点击/鼠标宏都是未验证候选：先切触控板/多功能鼠标模式，并把主机指针放到视频画面内再操作。纯 HID 无法读回主机进度、倍速和锁定状态。",
+                            "鼠标点击/鼠标宏都是未验证候选：先切触控板/多功能鼠标模式，并把主机指针放到视频画面内再操作。宏结束后会反向发送相对位移尝试把鼠标归位（待确认）；纯 HID 无法读回主机进度、倍速和锁定状态。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -704,7 +806,7 @@ fun MediaSettingsScreen(
                                     MediaDefaults.shortFlavorOf(activeProfile) == ShortVideoFlavor.KUAISHOU
                                 ) {
                                     Text(
-                                        "倍速：长按后上下滑的鼠标宏候选（需触控板/鼠标模式、指针在视频画面内，未经真机验证）",
+                                        "倍速：长按即持续倍速、松开停止（不锁定）；需触控板/鼠标模式、指针在视频画面内，未经真机验证",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

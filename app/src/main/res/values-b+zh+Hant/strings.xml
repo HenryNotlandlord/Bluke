@@ -758,7 +758,7 @@
     <string name="ui_media_boundary_6">網頁影片先在主機點擊影片畫面或頁面取得焦點，否則方向鍵和空白鍵可能捲動頁面或移動游標；背景或鎖屏手勢不可用；崩潰或強制終止無法補發釋放。</string>
     <string name="ui_media_troubleshooting_title">媒體控制排查清單</string>
     <string name="ui_media_troubleshooting_1">開啟 設定 &gt; 控制與連線 &gt; 媒體控制與手勢（也可從「行為」裡的「媒體控制與手勢」進入）。</string>
-    <string name="ui_media_troubleshooting_2">某鍵無效時，在多媒體面板長按該按鈕，點「沒反應，換下一個」自動切換候選並測試；有效後點「這個有效，儲存」。</string>
+    <string name="ui_media_troubleshooting_2">某鍵無效時，在多媒體面板點頂部「編輯按鍵」後點該按鈕，點「沒反應，換下一個」自動切換候選並測試；有效後點「這個有效，儲存」。按鈕長按不再進入編輯。</string>
     <string name="ui_media_troubleshooting_3">在媒體設定頁動作列表點「修改」也可切換可試按鍵；發送日誌可確認是否發出（來源、預設、動作、報告編號、鍵碼、修飾位圖）。</string>
     <string name="ui_media_troubleshooting_4">若懷疑卡鍵，等待防卡鍵自動釋放或重新連線主機；切換模式、離開 App、鎖屏、斷線都會釋放所有按鍵、修飾鍵與滑鼠按鍵。</string>
 </resources>

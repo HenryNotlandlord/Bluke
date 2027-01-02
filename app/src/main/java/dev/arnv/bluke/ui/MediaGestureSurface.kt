@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.systemGesturesPadding
@@ -51,6 +53,7 @@ import dev.arnv.bluke.media.MediaGesture
 import dev.arnv.bluke.media.MediaGestureConfig
 import dev.arnv.bluke.media.MediaProfile
 import dev.arnv.bluke.media.ShortVideoFlavor
+import dev.arnv.bluke.media.classifyBlindShortSwipe
 import dev.arnv.bluke.media.classifyLongPressDrag
 import dev.arnv.bluke.media.classifyMediaGesture
 import dev.arnv.bluke.media.isInGestureSafeArea
@@ -60,6 +63,7 @@ import dev.arnv.bluke.media.mediaGestureLegend
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -149,6 +153,7 @@ internal fun MediaGesturePad(
     triggerVibration: (Long) -> Unit,
     profile: MediaProfile? = null,
     modifier: Modifier = Modifier,
+    blind: Boolean = true,
     onGestureIgnored: (MediaAction) -> Unit = {},
     onLockedOnly: () -> Unit = {},
     content: @Composable BoxScope.() -> Unit = {},
@@ -156,7 +161,7 @@ internal fun MediaGesturePad(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val gestureModifier = if (enabled) {
-        modifier.pointerInput(enabled, config, controller, profile) {
+        modifier.pointerInput(enabled, config, controller, profile, blind) {
             detectMediaGesture(
                 config = config,
                 controller = controller,
@@ -164,6 +169,7 @@ internal fun MediaGesturePad(
                 scope = scope,
                 pxPerDp = density.density,
                 profile = profile,
+                blind = blind,
                 onIgnored = onGestureIgnored,
                 onLockedOnly = onLockedOnly,
             ) { _, _, _, _ -> true }
@@ -192,6 +198,7 @@ private suspend fun PointerInputScope.detectMediaGesture(
     scope: CoroutineScope,
     pxPerDp: Float,
     profile: MediaProfile? = null,
+    blind: Boolean = false,
     onIgnored: (MediaAction) -> Unit = {},
     onLockedOnly: () -> Unit = {},
     safeStart: (Float, Float, Float, Float) -> Boolean,
@@ -215,11 +222,20 @@ private suspend fun PointerInputScope.detectMediaGesture(
         var fired = false
         var firedAction: MediaAction? = null
         var lastEvaluateAt = startTime
+        var lastEventTime = startTime
+        var longPressTimerDone = false
         val canStart = safeStart(start.x, start.y, width, height)
 
         fun dispatch(gesture: MediaGesture) {
             val action = mediaActionForGesture(gesture, profile) ?: return
-            if (!controller.onGestureAction(action)) {
+            val holdOverride = if (blind) config.blindHoldMs else null
+            val travelOverride = if (blind) config.blindSwipeTravelUnits else null
+            if (!controller.onGestureAction(
+                    action,
+                    holdOverrideMs = holdOverride,
+                    travelOverrideUnits = travelOverride,
+                )
+            ) {
                 if (action == MediaAction.CANCEL_SPEED &&
                     flavor == ShortVideoFlavor.FANQIE && !controller.speedLocked
                 ) {
@@ -258,7 +274,7 @@ private suspend fun PointerInputScope.detectMediaGesture(
         }
 
         fun tryShortFire(now: Long, allowTap: Boolean) {
-            if (fired || !canStart) return
+            if (!canStart) return
             val dxDp = accumulatedDx / pxPerDp
             val dyDp = accumulatedDy / pxPerDp
             val ax = abs(dxDp)
@@ -266,6 +282,18 @@ private suspend fun PointerInputScope.detectMediaGesture(
             val distance = max(ax, ay)
             val duration = (now - startTime).coerceAtLeast(1L)
             val longPressReached = duration >= config.longPressMinMs
+            if (fired) {
+                // 快手型长按已启动持续倍速后，继续水平拖动可切换为快退/快进宏。
+                if (flavor == ShortVideoFlavor.KUAISHOU && firedAction == MediaAction.SPEED &&
+                    longPressReached && distance > tapSlop
+                ) {
+                    val drag = classifyLongPressDrag(dxDp, dyDp, config) ?: return
+                    if (drag == MediaGesture.LONG_PRESS_DRAG_LEFT || drag == MediaGesture.LONG_PRESS_DRAG_RIGHT) {
+                        dispatch(drag)
+                    }
+                }
+                return
+            }
             when {
                 longPressReached && distance > tapSlop -> {
                     // 长按后拖动：按场景映射到快手进度/倍速或番茄锁定/取消。
@@ -273,9 +301,19 @@ private suspend fun PointerInputScope.detectMediaGesture(
                     fired = true
                     dispatch(drag)
                 }
-                longPressReached -> Unit // 长按成立但还没滑动：等拖动或抬手判定。
+                longPressReached -> {
+                    // 快手型：长按本身即持续倍速（模拟鼠标长按），抬手停止；番茄型等拖动或抬手判定。
+                    if (flavor == ShortVideoFlavor.KUAISHOU) {
+                        fired = true
+                        dispatch(MediaGesture.LONG_PRESS)
+                    }
+                }
                 else -> {
-                    val gesture = classifyMediaGesture(dxDp, dyDp, duration, pointerCount, config)
+                    val gesture = if (blind) {
+                        classifyBlindShortSwipe(dxDp, dyDp, duration, config)
+                    } else {
+                        classifyMediaGesture(dxDp, dyDp, duration, pointerCount, config)
+                    }
                     when (gesture) {
                         MediaGesture.SWIPE_UP, MediaGesture.SWIPE_DOWN -> {
                             fired = true
@@ -294,7 +332,33 @@ private suspend fun PointerInputScope.detectMediaGesture(
         }
 
         while (true) {
-            val event = awaitPointerEvent()
+            // 快手型长按不滑动也要在按住期间启动持续倍速：用超时等待下一次触摸事件。
+            val waitLongPress = flavor == ShortVideoFlavor.KUAISHOU && !fired && !cancelled &&
+                pointerCount == 1 && !longPressTimerDone
+            val event = if (waitLongPress) {
+                val remaining = config.longPressMinMs - (lastEventTime - startTime)
+                if (remaining > 0) {
+                    withTimeoutOrNull(remaining) { awaitPointerEvent() }
+                } else {
+                    awaitPointerEvent()
+                }
+            } else {
+                awaitPointerEvent()
+            }
+            if (event == null) {
+                longPressTimerDone = true
+                val dxDp = accumulatedDx / pxPerDp
+                val dyDp = accumulatedDy / pxPerDp
+                if (!fired && canStart && pointerCount == 1 && !cancelled &&
+                    max(abs(dxDp), abs(dyDp)) <= tapSlop
+                ) {
+                    fired = true
+                    dispatch(MediaGesture.LONG_PRESS)
+                }
+                lastEventTime = startTime + config.longPressMinMs
+                continue
+            }
+            lastEventTime = event.changes.firstOrNull()?.uptimeMillis ?: lastEventTime
             val pressed = event.changes.count { it.pressed }
             pointerCount = max(pointerCount, pressed)
             event.changes.forEach { it.consume() }
@@ -334,8 +398,13 @@ private suspend fun PointerInputScope.detectMediaGesture(
                 break
             }
         }
-        if (cancelled || pointerCount > 1) {
+        if (pointerCount > 1) {
             if (fired) controller.onGestureCancelled()
+            return@awaitEachGesture
+        }
+        if (cancelled) {
+            // 滑出边界后已触发的手势按正常抬手收尾：有界宏继续完成，持续宏/进度拖动立即停止。
+            if (fired) controller.onGestureEnd()
             return@awaitEachGesture
         }
         // 一次手势最多触发一次完整动作；快划在移动中已触发，这里只处理剩余位移或单击。
@@ -348,8 +417,8 @@ private suspend fun PointerInputScope.detectMediaGesture(
                 val distance = max(abs(dxDp), abs(dyDp))
                 val duration = (endTime - startTime).coerceAtLeast(1L)
                 if (duration >= config.longPressMinMs && distance <= tapSlop) {
-                    // 番茄型：长按不拖动后释放 = 临时2倍速；快手型长按不滑不做动作。
-                    if (flavor == ShortVideoFlavor.FANQIE) {
+                    // 番茄型：长按不拖动后释放 = 临时2倍速；快手型：长按持续倍速后立即松开停止。
+                    if (flavor == ShortVideoFlavor.FANQIE || flavor == ShortVideoFlavor.KUAISHOU) {
                         fired = true
                         dispatch(MediaGesture.LONG_PRESS)
                     }
@@ -357,7 +426,11 @@ private suspend fun PointerInputScope.detectMediaGesture(
                     fired = true
                     dispatch(MediaGesture.TAP)
                 } else {
-                    val gesture = classifyMediaGesture(dxDp, dyDp, duration, pointerCount, config)
+                    val gesture = if (blind) {
+                        classifyBlindShortSwipe(dxDp, dyDp, duration, config)
+                    } else {
+                        classifyMediaGesture(dxDp, dyDp, duration, pointerCount, config)
+                    }
                     if (gesture == MediaGesture.SWIPE_UP || gesture == MediaGesture.SWIPE_DOWN) {
                         fired = true
                         dispatch(gesture)
@@ -488,12 +561,22 @@ internal fun MediaGestureOverlay(
                     }
                 }
             }
+            Box(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+            val padSide = if (maxWidth < maxHeight) maxWidth else maxHeight
             MediaGesturePad(
                 enabled = true,
                 config = config,
                 controller = controller,
                 triggerVibration = triggerVibration,
                 profile = profile,
+                blind = true,
                 onGestureIgnored = { action ->
                     hint = if (!MediaDefaults.isActionSupported(action, profile)) {
                         "当前场景不支持：${MediaDefaults.actionLabel(action, profile)}"
@@ -505,8 +588,7 @@ internal fun MediaGestureOverlay(
                     hint = "倍速尚未锁定：请先长按上滑锁定，或先把本地状态改为已锁"
                 },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
+                    .size(padSide)
                     .clip(RoundedCornerShape(18.dp))
                     .background(palette.overlayPad)
                     .border(2.dp, palette.selectedBorder, RoundedCornerShape(18.dp))
@@ -560,6 +642,8 @@ internal fun MediaGestureOverlay(
                         }
                     }
                 }
+            }
+            }
             }
             if (showHelp) {
                 Surface(

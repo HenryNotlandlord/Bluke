@@ -758,7 +758,7 @@
     <string name="ui_media_boundary_6">网页视频先在主机点击视频画面或页面获取焦点，否则方向键和空格键可能滚动页面或移动光标；后台或锁屏手势不可用；崩溃或强杀无法补发释放。</string>
     <string name="ui_media_troubleshooting_title">媒体控制排查清单</string>
     <string name="ui_media_troubleshooting_1">打开 设置 &gt; 控制与连接 &gt; 媒体控制与手势（也可从“行为”里的“媒体控制与手势”进入）。</string>
-    <string name="ui_media_troubleshooting_2">某键无效时，在多媒体面板点顶部“编辑按键”后点该按钮（或长按该按钮），点“没反应，换下一个”自动切换可试按键并测试；有效后点“这个有效，保存”。</string>
+    <string name="ui_media_troubleshooting_2">某键无效时，在多媒体面板点顶部“编辑按键”后点该按钮，点“没反应，换下一个”自动切换可试按键并测试；有效后点“这个有效，保存”。按钮长按不再进入编辑。</string>
     <string name="ui_media_troubleshooting_3">在媒体设置页动作列表点“修改”也可切换可试按键；发送日志可确认是否发出（来源、预设、动作、报告编号、键码、修饰位图）。</string>
     <string name="ui_media_troubleshooting_4">若怀疑卡键，等待防卡键自动释放或重新连接主机；切换模式、离开 App、锁屏、断连都会释放所有按键、修饰键与鼠标按键。</string>
 </resources>

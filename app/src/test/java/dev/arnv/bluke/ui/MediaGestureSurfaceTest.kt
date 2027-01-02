@@ -65,6 +65,9 @@ class MediaGestureSurfaceTest {
         override fun sendMouseDrag(dx: Int, dy: Int) {
             events += "drag:$dx:$dy"
         }
+        override fun sendMouseMove(dx: Int, dy: Int) {
+            events += "move:$dx:$dy"
+        }
         override fun releaseAll() {
             // Reset is counted by the controller; not part of the key event stream.
         }
@@ -243,7 +246,7 @@ class MediaGestureSurfaceTest {
     }
 
     @Test
-    fun shortVideoSwipeUpAndDownSendsLongStrokeWheelBursts() {
+    fun shortVideoBlindSwipeUpAndDownAutoLongPressAndSlideMacros() {
         val transport = RecordingTransport()
         composeTestRule.setContent {
             val scope = rememberCoroutineScope()
@@ -264,23 +267,34 @@ class MediaGestureSurfaceTest {
             swipeUp(startY = bottom - 20f, endY = top + 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        idleMainLooper(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 14L)
+        assertEquals("一次上滑先按住左键: ${transport.events}", "mouse:down", transport.events.firstOrNull())
+        idleMainLooper(MediaDefaults.BLIND_HOLD_DEFAULT.toLong() + 100L)
         assertEquals(
-            "一次上滑发一整轮小步滚轮向下: ${transport.events}",
-            List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:-1" },
+            "一次上滑自动补长按后按可调相对行程上滑并归位: ${transport.events}",
+            listOf(
+                "mouse:down",
+                "drag:0:-${MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT}",
+                "mouse:up",
+                "move:0:${MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT}",
+            ),
             transport.events,
         )
         idleMainLooper(500)
-        assertEquals("抬手后发满一轮就停", MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
+        assertEquals("有界宏完成后不再多发", 4, transport.events.size)
         transport.events.clear()
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
             swipeDown(startY = top + 20f, endY = bottom - 20f, durationMillis = 100)
         }
         composeTestRule.waitForIdle()
-        idleMainLooper(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 14L)
+        idleMainLooper(MediaDefaults.BLIND_HOLD_DEFAULT.toLong() + 100L)
         assertEquals(
-            "一次下滑发一整轮小步滚轮向上: ${transport.events}",
-            List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:1" },
+            "一次下滑自动补长按后向下滑并归位: ${transport.events}",
+            listOf(
+                "mouse:down",
+                "drag:0:${MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT}",
+                "mouse:up",
+                "move:0:-${MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT}",
+            ),
             transport.events,
         )
     }
@@ -339,10 +353,15 @@ class MediaGestureSurfaceTest {
             up()
         }
         composeTestRule.waitForIdle()
-        idleMainLooper(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 14L)
+        idleMainLooper(MediaDefaults.BLIND_HOLD_DEFAULT.toLong() + 100L)
         assertEquals(
-            "一次滑动只触发一轮长行程: ${transport.events}",
-            List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:-1" },
+            "一次滑动只触发一次自动补长按宏: ${transport.events}",
+            listOf(
+                "mouse:down",
+                "drag:0:-${MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT}",
+                "mouse:up",
+                "move:0:${MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT}",
+            ),
             transport.events,
         )
     }
@@ -407,8 +426,13 @@ class MediaGestureSurfaceTest {
         composeTestRule.waitForIdle()
         assertEquals("长按后左滑应发鼠标宏而不是滚轮: ${transport.events}", "mouse:down", transport.events.firstOrNull())
         assertTrue(transport.events.none { it.startsWith("wheel") })
-        idleMainLooper(600)
-        assertEquals("mouse:up", transport.events.last())
+        idleMainLooper(MediaDefaults.BLIND_HOLD_DEFAULT.toLong() + 400L)
+        assertEquals("events=${transport.events}", "mouse:up", transport.events[transport.events.size - 2])
+        assertEquals(
+            "events=${transport.events}",
+            "move:${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}:0",
+            transport.events.last(),
+        )
     }
 
     @Test
@@ -429,7 +453,7 @@ class MediaGestureSurfaceTest {
                 )
             }
         }
-        // 长按不拖动后释放 = 临时2倍速：只按住左键不拖动，随后释放。
+        // 长按不拖动后释放 = 临时2倍速：自动补长按后轻滑再释放，避免误判为左键单击。
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
             down(center)
             advanceEventTime(600)
@@ -437,8 +461,16 @@ class MediaGestureSurfaceTest {
         }
         composeTestRule.waitForIdle()
         assertEquals(listOf("mouse:down"), transport.events)
-        idleMainLooper(MediaDefaults.TEMP_SPEED_HOLD_DEFAULT + 50L)
-        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
+        idleMainLooper(MediaDefaults.TEMP_SPEED_HOLD_DEFAULT.toLong() + 100L)
+        assertEquals(
+            listOf(
+                "mouse:down",
+                "drag:0:-${MediaDefaults.TEMP_SPEED_STEP_Y}",
+                "mouse:up",
+                "move:0:${MediaDefaults.TEMP_SPEED_STEP_Y}",
+            ),
+            transport.events,
+        )
         transport.events.clear()
         // 未锁定时长按下滑取消：不发左键，并给出仅已锁定时按的提示。
         composeTestRule.onNodeWithTag("media_gesture_overlay_pad").performTouchInput {
@@ -476,7 +508,7 @@ class MediaGestureSurfaceTest {
         composeTestRule.onNodeWithTag("media_gesture_help_toggle").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithText("长按后左/右滑 快退/快进", substring = true).assertExists()
-        composeTestRule.onNodeWithText("长按后上/下滑 倍速", substring = true).assertExists()
+        composeTestRule.onNodeWithText("长按 倍速（松开停止）", substring = true).assertExists()
     }
 
     @Test

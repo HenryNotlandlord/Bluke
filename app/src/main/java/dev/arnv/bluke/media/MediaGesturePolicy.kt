@@ -30,6 +30,14 @@ data class MediaGestureConfig(
     val longPressMinMs: Long = 450L,
     /** 系统没有返回真实手势安全边距时的兜底值（40-60dp 之间）。 */
     val fallbackEdgeMarginDp: Float = 48f,
+    /** 盲操切集自动补长按时长（毫秒）。 */
+    val blindHoldMs: Int = MediaDefaults.BLIND_HOLD_DEFAULT,
+    /** 盲操切集相对鼠标滑动行程（HID 相对单位）。 */
+    val blindSwipeTravelUnits: Int = MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT,
+    /** 盲操切集速度阈值（dp/秒，为主）。 */
+    val blindSwipeMinVelocityDpPerSec: Int = MediaDefaults.BLIND_SWIPE_VELOCITY_DEFAULT,
+    /** 盲操切集辅助行程阈值（dp，为辅）。 */
+    val blindSwipeMinDistanceDp: Int = MediaDefaults.BLIND_SWIPE_DISTANCE_DEFAULT,
 )
 
 /**
@@ -93,7 +101,8 @@ fun mediaActionForGesture(gesture: MediaGesture, profile: MediaProfile?): MediaA
         MediaGesture.SWIPE_UP -> MediaAction.NEXT
         MediaGesture.SWIPE_DOWN -> MediaAction.PREV
         MediaGesture.SWIPE_LEFT, MediaGesture.SWIPE_RIGHT -> null
-        MediaGesture.LONG_PRESS -> if (flavor == ShortVideoFlavor.FANQIE) MediaAction.TEMP_SPEED else null
+        // 快手型：长按本身即持续倍速（模拟鼠标长按），松开停止；番茄型长按不拖动为临时倍速。
+        MediaGesture.LONG_PRESS -> if (flavor == ShortVideoFlavor.FANQIE) MediaAction.TEMP_SPEED else MediaAction.SPEED
         MediaGesture.LONG_PRESS_DRAG_LEFT ->
             if (flavor == ShortVideoFlavor.KUAISHOU) MediaAction.REWIND else null
         MediaGesture.LONG_PRESS_DRAG_RIGHT ->
@@ -104,6 +113,38 @@ fun mediaActionForGesture(gesture: MediaGesture, profile: MediaProfile?): MediaA
             if (flavor == ShortVideoFlavor.KUAISHOU) MediaAction.SPEED else MediaAction.CANCEL_SPEED
         MediaGesture.MULTI_TOUCH, MediaGesture.NONE -> null
     }
+}
+
+/**
+ * 盲操切集判定：速度为主、行程辅助，且阈值按相对 dp 计算，不依赖屏幕长边。
+ * - 速度达到 [minVelocityDpPerSec] 时，短距离快速滑动即可触发；
+ * - 速度不够时，滑动距离达到 [minDistanceDp] 也可触发（辅助）；
+ * - 最小死区 4dp，极短拖动不误触。
+ * 只映射上下滑；普通左右滑不发送，避免和长按宏混用。
+ */
+fun classifyBlindShortSwipe(
+    dxDp: Float,
+    dyDp: Float,
+    durationMs: Long,
+    config: MediaGestureConfig = MediaGestureConfig(),
+): MediaGesture {
+    val sensitivity = config.sensitivity.coerceIn(0.3f, 3f)
+    val ax = abs(dxDp)
+    val ay = abs(dyDp)
+    val distance = max(ax, ay)
+    val deadZoneDp = 4f / sensitivity
+    if (distance < deadZoneDp) return MediaGesture.NONE
+    val duration = durationMs.coerceAtLeast(1L)
+    val velocity = distance / (duration / 1000f)
+    val speedThreshold = config.blindSwipeMinVelocityDpPerSec / sensitivity
+    val distanceThreshold = config.blindSwipeMinDistanceDp / sensitivity
+    val fastEnough = velocity >= speedThreshold
+    val longEnough = distance >= distanceThreshold
+    if (!fastEnough && !longEnough) return MediaGesture.NONE
+    if (ax >= ay) {
+        return if (dxDp < 0f) MediaGesture.SWIPE_LEFT else MediaGesture.SWIPE_RIGHT
+    }
+    return if (dyDp < 0f) MediaGesture.SWIPE_UP else MediaGesture.SWIPE_DOWN
 }
 
 /** 长按已成立后的滑动方向判定；距离不够时返回 null（继续等）。 */
@@ -187,7 +228,7 @@ fun mediaGestureLegend(profile: MediaProfile? = null): String {
     if (flavor == ShortVideoFlavor.KUAISHOU) {
         if (allowed(MediaAction.NEXT)) parts += "上滑 ${label(MediaAction.NEXT)}"
         if (allowed(MediaAction.PREV)) parts += "下滑 ${label(MediaAction.PREV)}"
-        if (allowed(MediaAction.SPEED)) parts += "长按后上/下滑 ${label(MediaAction.SPEED)}"
+        if (allowed(MediaAction.SPEED)) parts += "长按 ${label(MediaAction.SPEED)}（松开停止）"
         parts += "长按后左/右滑 ${label(MediaAction.REWIND)}/${label(MediaAction.FAST_FORWARD)}"
     } else if (flavor == ShortVideoFlavor.FANQIE) {
         if (allowed(MediaAction.NEXT)) parts += "上滑 ${label(MediaAction.NEXT)}"

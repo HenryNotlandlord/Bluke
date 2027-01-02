@@ -758,7 +758,7 @@
     <string name="ui_media_boundary_6">Click the video or page first on the host to give it focus; arrow keys and Space can otherwise scroll the page or move the caret. Background and lock-screen gestures are unavailable. A crash or force stop cannot send releases.</string>
     <string name="ui_media_troubleshooting_title">Media controls troubleshooting</string>
     <string name="ui_media_troubleshooting_1">Open Settings &gt; Controls &amp; connection &gt; Media controls and gestures (also available from Behavior).</string>
-    <string name="ui_media_troubleshooting_2">If a key does nothing, tap Edit keys at the top of the media panel and tap that button (or long-press it), then tap No reaction, try next to switch the candidate and test it. Tap This works, save when it works.</string>
+    <string name="ui_media_troubleshooting_2">If a key does nothing, tap Edit keys at the top of the media panel and tap that button, then tap No reaction, try next to switch the candidate and test it. Tap This works, save when it works. Long-pressing a button no longer opens editing.</string>
     <string name="ui_media_troubleshooting_3">You can also tap Edit in the media settings action list. The send log shows source, preset, action, report ID, key code and modifier bitmap.</string>
     <string name="ui_media_troubleshooting_4">If a key seems stuck, wait for the watchdog auto release or reconnect. Switching mode, leaving the app, locking the screen or disconnecting releases all keys, modifiers and mouse buttons.</string>
 </resources>

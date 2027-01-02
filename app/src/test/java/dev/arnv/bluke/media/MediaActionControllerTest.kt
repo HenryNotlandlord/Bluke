@@ -36,6 +36,10 @@ class MediaActionControllerTest {
             events += "drag:$dx:$dy"
         }
 
+        override fun sendMouseMove(dx: Int, dy: Int) {
+            events += "move:$dx:$dy"
+        }
+
         override fun releaseAll() {
             releaseAllCount++
         }
@@ -394,7 +398,7 @@ class MediaActionControllerTest {
     }
 
     @Test
-    fun shortVideoDefaultsAreMousePlayPauseAndLongStrokeWheelPaging() = runTest {
+    fun shortVideoDefaultsAreMousePlayPauseAndAutoLongPressSlideMacros() = runTest {
         MediaSendLog.clear()
         val transport = RecordingTransport()
         val controller = MediaActionController(transport, this)
@@ -415,57 +419,54 @@ class MediaActionControllerTest {
         transport.events.clear()
         controller.onActionUp(MediaAction.PLAY_PAUSE)
 
-        // 下一条默认：滚轮长行程连续小步报告（每次 -1，间隔 60 毫秒），不是单次 wheel。
+        // 下一个默认：自动补长按 1100 毫秒，再连续 6 步上滑（每步 -4），最后释放并把鼠标归位。
         assertTrue(controller.onActionDown(MediaAction.NEXT, source = "按钮"))
         runCurrent()
-        assertEquals(listOf("wheel:-1"), transport.events)
-        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong())
+        assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(MediaDefaults.AUTO_LONG_PRESS_DEFAULT.toLong() - 1)
         runCurrent()
-        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong())
+        assertEquals("补长按未满前不应拖动: ${transport.events}", listOf("mouse:down"), transport.events)
+        advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf("wheel:-1", "wheel:-1", "wheel:-1"), transport.events)
-        // 抬手停止：已发不足一轮时补满一轮（10 小步），之后不再继续。
-        controller.onActionUp(MediaAction.NEXT)
-        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 10L)
+        assertEquals(listOf("mouse:down", "drag:0:-${MediaDefaults.MACRO_STEP_DEFAULT}"), transport.events)
+        advanceTimeBy(MediaDefaults.MACRO_INTERVAL_DEFAULT.toLong() * 10L)
         runCurrent()
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
-        assertTrue(transport.events.all { it == "wheel:-1" })
-        advanceTimeBy(1_000)
-        runCurrent()
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
+        assertEquals(
+            listOf("mouse:down") +
+                List(MediaDefaults.MACRO_STEPS_DEFAULT) { "drag:0:-${MediaDefaults.MACRO_STEP_DEFAULT}" } +
+                listOf("mouse:up", "move:0:${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}"),
+            transport.events,
+        )
         assertTrue(
             MediaSendLog.snapshot().any {
-                it.contains("动作=next") && it.contains("方式=wheel") && it.contains("报告2") &&
-                    it.contains("滚轮步数=-10") && it.contains("最少=10步")
+                it.contains("动作=next") && it.contains("自动补长按=${MediaDefaults.AUTO_LONG_PRESS_DEFAULT}毫秒") &&
+                    it.contains("报告2")
             },
         )
-        assertTrue(MediaSendLog.snapshot().any { it.contains("滚轮小步=10") })
+        assertTrue(MediaSendLog.snapshot().any { it.contains("动作=鼠标归位") && it.contains("待确认") })
         transport.events.clear()
 
-        // 按住超过一轮后抬手立即停止，不多发。
+        // 抬手不会打断有界宏：自动补长按后仍会完成滑动并释放。
         assertTrue(controller.onActionDown(MediaAction.NEXT))
-        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 11L)
-        runCurrent()
-        val heldCount = transport.events.size
-        assertTrue("按住时持续发送小步: $heldCount", heldCount >= MediaDefaults.SHORT_WHEEL_STEPS + 1)
         controller.onActionUp(MediaAction.NEXT)
-        advanceTimeBy(1_000)
+        advanceTimeBy(MediaDefaults.AUTO_LONG_PRESS_DEFAULT.toLong() + 600)
         runCurrent()
-        assertEquals(heldCount, transport.events.size)
+        assertEquals("mouse:up", transport.events[transport.events.size - 2])
+        assertEquals("move:0:${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}", transport.events.last())
         transport.events.clear()
 
-        // 上一条默认：同一条长行程，方向相反（每次 +1）。
+        // 上一个默认：自动补长按后向下滑（每步 +4），反向归位。
         assertTrue(controller.onActionDown(MediaAction.PREV))
+        advanceTimeBy(MediaDefaults.AUTO_LONG_PRESS_DEFAULT.toLong() + 600)
         runCurrent()
-        controller.onActionUp(MediaAction.PREV)
-        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 10L)
-        runCurrent()
-        assertEquals(List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:1" }, transport.events)
+        assertTrue(transport.events.contains("drag:0:${MediaDefaults.MACRO_STEP_DEFAULT}"))
+        assertEquals("mouse:up", transport.events[transport.events.size - 2])
+        assertEquals("move:0:-${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}", transport.events.last())
         MediaSendLog.clear()
     }
 
     @Test
-    fun shortVideoGestureSendsWheelLongStrokeMousePlayPauseAndSeekKeys() = runTest {
+    fun shortVideoGestureAutoLongPressCompletesAfterGestureEndAndCancelsSafely() = runTest {
         val transport = RecordingTransport()
         val controller = MediaActionController(transport, this)
         controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
@@ -477,32 +478,34 @@ class MediaActionControllerTest {
         assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
         transport.events.clear()
 
-        // 上滑=下一条：连续多个小步滚轮报告，抬手停止并保证一轮长行程。
+        // 上滑=下一个：手势触发后自动补长按再上滑；抬手不会打断有界宏。
         assertTrue(controller.onGestureAction(MediaAction.NEXT))
         runCurrent()
-        assertEquals(listOf("wheel:-1"), transport.events)
-        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 2L)
-        runCurrent()
-        assertTrue(transport.events.size >= 2)
+        assertEquals(listOf("mouse:down"), transport.events)
         controller.onGestureEnd()
-        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 12L)
+        advanceTimeBy(MediaDefaults.AUTO_LONG_PRESS_DEFAULT.toLong() - 1)
         runCurrent()
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
-        assertTrue(transport.events.all { it == "wheel:-1" })
-        advanceTimeBy(1_000)
+        assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(MediaDefaults.AUTO_LONG_PRESS_DEFAULT.toLong() + 600)
         runCurrent()
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, transport.events.size)
+        assertEquals(
+            listOf("mouse:down") +
+                List(MediaDefaults.MACRO_STEPS_DEFAULT) { "drag:0:-${MediaDefaults.MACRO_STEP_DEFAULT}" } +
+                listOf("mouse:up", "move:0:${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}"),
+            transport.events,
+        )
         transport.events.clear()
 
-        // 下滑=上一条：反向长行程。
+        // 下滑=上一个：反向滑动与反向归位。
         assertTrue(controller.onGestureAction(MediaAction.PREV))
         controller.onGestureEnd()
-        advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 12L)
+        advanceTimeBy(MediaDefaults.AUTO_LONG_PRESS_DEFAULT.toLong() + 600)
         runCurrent()
-        assertEquals(List(MediaDefaults.SHORT_WHEEL_STEPS) { "wheel:1" }, transport.events)
+        assertTrue(transport.events.contains("drag:0:${MediaDefaults.MACRO_STEP_DEFAULT}"))
+        assertEquals("move:0:-${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}", transport.events.last())
         transport.events.clear()
 
-        // 快手型快退/快进默认是鼠标宏：左键按下后取消/多指立即补发左键释放。
+        // 快手型快退/快进默认是鼠标宏：取消/多指立即补发左键释放。
         assertTrue(controller.onGestureAction(MediaAction.REWIND))
         assertEquals(listOf("mouse:down"), transport.events)
         controller.onGestureCancelled()
@@ -551,18 +554,23 @@ class MediaActionControllerTest {
         runCurrent()
         transport.events.clear()
 
-        // 快手型倍速默认：垂直拖动鼠标宏（左键保持→上拖→释放），报告 2。
+        // 快手型倍速默认：长按持续倍速（左键保持），松开才停止并归位；不锁定。
         assertTrue(controller.onActionDown(MediaAction.SPEED))
         assertEquals(listOf("mouse:down"), transport.events)
-        advanceTimeBy(1_000)
+        advanceTimeBy(1_500)
         runCurrent()
-        assertEquals("mouse:up", transport.events.last())
-        assertEquals(1 + MediaDefaults.MACRO_STEPS_DEFAULT + 1, transport.events.size)
+        assertEquals("mouse:down", transport.events.first())
+        assertTrue("持续倍速未松开前不应抬起左键: ${transport.events}", "mouse:up" !in transport.events)
         assertTrue(transport.events.contains("drag:0:-${MediaDefaults.MACRO_STEP_DEFAULT}"))
+        assertFalse(controller.speedLocked)
+        controller.onActionUp(MediaAction.SPEED)
+        assertEquals("mouse:up", transport.events[transport.events.size - 2])
+        assertEquals("move:0:${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}", transport.events.last())
+        assertFalse(controller.speedLocked)
         transport.events.clear()
 
         // 修复弹窗测试候选滚轮：走完整一轮长行程后自动停止。
-        val wheelCandidate = MediaDefaults.candidatesFor(MediaAction.NEXT, short).first()
+        val wheelCandidate = MediaDefaults.candidatesFor(MediaAction.NEXT, short).first { it.channel == MediaChannel.WHEEL }
         assertTrue(controller.testBinding(MediaAction.NEXT, wheelCandidate, source = "测试"))
         advanceTimeBy(MediaDefaults.WHEEL_INTERVAL_DEFAULT.toLong() * 12L)
         runCurrent()
@@ -618,7 +626,8 @@ class MediaActionControllerTest {
         transport.events.clear()
 
         // 方向反转后 PREV 变成向下滚轮；候选反转也能直接保存。
-        val reversedPrev = MediaDefaults.nextCandidate(MediaAction.PREV, base, base.binding(MediaAction.PREV))!!
+        val reversedPrev = MediaDefaults.candidatesFor(MediaAction.PREV, base)
+            .first { it.channel == MediaChannel.WHEEL && it.wheelSteps < 0 }
         assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, reversedPrev.wheelSteps)
         controller.setProfile(base.copy(id = "rev", category = ProfileCategory.CUSTOM, builtIn = false, baseProfileId = MediaDefaults.SHORT_VIDEO_ID, bindings = base.bindings + (MediaAction.PREV to reversedPrev)))
         assertTrue(controller.onActionDown(MediaAction.PREV))
@@ -635,19 +644,24 @@ class MediaActionControllerTest {
         controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
         assertTrue(controller.onActionDown(MediaAction.REWIND))
         assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(MediaDefaults.AUTO_LONG_PRESS_DEFAULT.toLong() - 1)
+        runCurrent()
+        assertEquals("自动补长按未满前不应拖动", listOf("mouse:down"), transport.events)
         advanceTimeBy(200)
         runCurrent()
         assertTrue(transport.events.contains("drag:-${MediaDefaults.MACRO_STEP_DEFAULT}:0"))
         advanceTimeBy(600)
         runCurrent()
-        assertEquals("mouse:up", transport.events.last())
-        assertEquals(1 + MediaDefaults.MACRO_STEPS_DEFAULT + 1, transport.events.size)
+        assertEquals("mouse:up", transport.events[transport.events.size - 2])
+        assertEquals("move:${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}:0", transport.events.last())
+        assertEquals(1 + MediaDefaults.MACRO_STEPS_DEFAULT + 2, transport.events.size)
         // 再次连点可累计：第二次单独一轮宏。
         transport.events.clear()
         assertTrue(controller.onActionDown(MediaAction.FAST_FORWARD))
-        advanceTimeBy(1_000)
+        advanceTimeBy(2_000)
         runCurrent()
-        assertEquals("mouse:up", transport.events.last())
+        assertEquals("mouse:up", transport.events[transport.events.size - 2])
+        assertEquals("move:-${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.MACRO_STEPS_DEFAULT}:0", transport.events.last())
         assertTrue(transport.events.contains("drag:${MediaDefaults.MACRO_STEP_DEFAULT}:0"))
     }
 
@@ -660,19 +674,22 @@ class MediaActionControllerTest {
         assertFalse(controller.onActionDown(MediaAction.CANCEL_SPEED))
         assertTrue(transport.events.isEmpty())
         assertFalse(controller.speedLocked)
-        // 锁定宏：按住左键→上拖→释放，并把本地状态置为已锁。
+        // 锁定宏：自动补长按→上拖→释放并归位，拖动行程加大（12 步），并把本地状态置为已锁。
+        assertEquals(MediaDefaults.FANQIE_SPEED_TRAVEL_STEPS, profile(MediaDefaults.FANQIE_DRAMA_ID).binding(MediaAction.LOCK_SPEED).macroSteps)
         assertTrue(controller.onActionDown(MediaAction.LOCK_SPEED))
-        advanceTimeBy(1_000)
+        advanceTimeBy(2_000)
         runCurrent()
-        assertEquals("mouse:up", transport.events.last())
+        assertEquals("mouse:up", transport.events[transport.events.size - 2])
+        assertEquals("move:0:${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.FANQIE_SPEED_TRAVEL_STEPS}", transport.events.last())
         assertTrue(transport.events.contains("drag:0:-${MediaDefaults.MACRO_STEP_DEFAULT}"))
         assertTrue(controller.speedLocked)
         transport.events.clear()
         // 已锁定时取消宏可用，发送后清为未锁。
         assertTrue(controller.onActionDown(MediaAction.CANCEL_SPEED))
-        advanceTimeBy(1_000)
+        advanceTimeBy(2_000)
         runCurrent()
         assertTrue(transport.events.contains("drag:0:${MediaDefaults.MACRO_STEP_DEFAULT}"))
+        assertEquals("move:0:-${MediaDefaults.MACRO_STEP_DEFAULT * MediaDefaults.FANQIE_SPEED_TRAVEL_STEPS}", transport.events.last())
         assertFalse(controller.speedLocked)
         // 手动纠正本地状态；切场景清除。
         controller.setSpeedLockedManually(true)
@@ -683,13 +700,13 @@ class MediaActionControllerTest {
         transport.events.clear()
         val cancelCandidate = MediaDefaults.candidatesFor(MediaAction.CANCEL_SPEED, profile(MediaDefaults.FANQIE_DRAMA_ID)).first()
         assertTrue(controller.testBinding(MediaAction.CANCEL_SPEED, cancelCandidate, source = "测试"))
-        advanceTimeBy(1_000)
+        advanceTimeBy(2_000)
         runCurrent()
-        assertEquals("mouse:up", transport.events.last())
+        assertEquals("mouse:up", transport.events[transport.events.size - 2])
     }
 
     @Test
-    fun fanqieTempSpeedMacroHoldsLeftWithoutDragAndReleases() = runTest {
+    fun fanqieTempSpeedAutoLongPressThenLightSlideReleasesAndReturns() = runTest {
         val transport = RecordingTransport()
         val controller = MediaActionController(transport, this)
         controller.setProfile(profile(MediaDefaults.FANQIE_DRAMA_ID))
@@ -700,8 +717,16 @@ class MediaActionControllerTest {
         assertEquals(listOf("mouse:down"), transport.events)
         advanceTimeBy(1)
         runCurrent()
-        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
-        assertTrue(transport.events.none { it.startsWith("drag:") })
+        // 只有一步轻滑：补长按结束后立即发送轻滑、释放并归位，避免被主机误判为左键单击。
+        assertEquals(
+            listOf(
+                "mouse:down",
+                "drag:0:-${MediaDefaults.TEMP_SPEED_STEP_Y}",
+                "mouse:up",
+                "move:0:${MediaDefaults.TEMP_SPEED_STEP_Y}",
+            ),
+            transport.events,
+        )
     }
 
     @Test
@@ -721,17 +746,144 @@ class MediaActionControllerTest {
         assertTrue(controller.onActionDown(MediaAction.REWIND))
         controller.setProfile(profile(MediaDefaults.FANQIE_DRAMA_ID))
         assertTrue(transport.events.contains("mouse:up"))
-        // 进度滑块：按下立即按住左键，左右相对位移持续发鼠标水平移动，松手释放。
+        // 进度滑块：按下立即按住左键，先自动补长按，随后左右相对位移发鼠标水平移动，松手释放并归位。
         transport.events.clear()
         controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
         assertTrue(controller.startProgressDrag("滑块"))
         assertEquals(listOf("mouse:down"), transport.events)
         controller.progressDragBy(dxDp = 10f)
         controller.progressDragBy(dxDp = 5f)
+        assertEquals("自动补长按未满前不应移动", listOf("mouse:down"), transport.events)
+        advanceTimeBy(MediaDefaults.PROGRESS_HOLD_DEFAULT.toLong())
+        runCurrent()
+        assertEquals(listOf("mouse:down", "drag:30:0"), transport.events)
         controller.endProgressDrag()
-        assertEquals("mouse:up", transport.events.last())
-        assertTrue(transport.events.contains("drag:20:0"))
-        assertEquals("mouse:down", transport.events.first())
+        assertEquals(
+            listOf("mouse:down", "drag:30:0", "mouse:up", "move:-30:0"),
+            transport.events,
+        )
+    }
+
+    @Test
+    fun kuaishouSpeedContinuousStopsOnReleaseEvenBeforeAllDragStepsFinish() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
+        assertTrue(controller.onActionDown(MediaAction.SPEED))
+        advanceTimeBy(MediaDefaults.AUTO_LONG_PRESS_DEFAULT.toLong() + 100)
+        runCurrent()
+        // 1100ms 后每 40ms 一步：此时已发 3 步（1100/1140/1180）。
+        val sentDrags = transport.events.count { it.startsWith("drag:") }
+        assertEquals(3, sentDrags)
+        assertTrue("持续倍速未松开前不应抬起", "mouse:up" !in transport.events)
+        controller.onActionUp(MediaAction.SPEED)
+        assertEquals("mouse:up", transport.events[transport.events.size - 2])
+        assertEquals("move:0:12", transport.events.last())
+        val afterRelease = transport.events.size
+        advanceTimeBy(600)
+        runCurrent()
+        assertEquals("松开后不再继续拖动: ${transport.events}", afterRelease, transport.events.size)
+        assertFalse(controller.speedLocked)
+    }
+
+    @Test
+    fun progressDragReleaseBeforeAutoLongPressFinishesSendsNoMovement() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
+        assertTrue(controller.startProgressDrag("滑块"))
+        controller.progressDragBy(dxDp = 20f)
+        advanceTimeBy(500)
+        runCurrent()
+        controller.endProgressDrag()
+        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(listOf("mouse:down", "mouse:up"), transport.events)
+    }
+
+    @Test
+    fun progressDragUsesConfigurableAutoLongPressAndReturnsPointer() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
+        controller.setProgressHoldMs(400)
+        assertTrue(controller.startProgressDrag("滑块"))
+        controller.progressDragBy(dxDp = -12f, dyDp = 5f)
+        advanceTimeBy(399)
+        runCurrent()
+        assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(listOf("mouse:down", "drag:-24:0", "drag:0:5"), transport.events)
+        controller.endProgressDrag()
+        assertEquals(
+            listOf("mouse:down", "drag:-24:0", "drag:0:5", "mouse:up", "move:24:-5"),
+            transport.events,
+        )
+    }
+
+    @Test
+    fun blindGestureOverrideAppliesHoldAndRelativeTravelAndReturnsPointer() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        controller.setProfile(profile(MediaDefaults.SHORT_VIDEO_ID))
+        assertTrue(
+            controller.onGestureAction(
+                MediaAction.NEXT,
+                holdOverrideMs = 900,
+                travelOverrideUnits = 60,
+            ),
+        )
+        assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(899)
+        runCurrent()
+        assertEquals(listOf("mouse:down"), transport.events)
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(
+            listOf("mouse:down", "drag:0:-60", "mouse:up", "move:0:60"),
+            transport.events,
+        )
+        transport.events.clear()
+        assertTrue(
+            controller.onGestureAction(
+                MediaAction.PREV,
+                holdOverrideMs = 800,
+                travelOverrideUnits = 48,
+            ),
+        )
+        advanceTimeBy(800)
+        runCurrent()
+        assertEquals(
+            listOf("mouse:down", "drag:0:48", "mouse:up", "move:0:-48"),
+            transport.events,
+        )
+    }
+
+    @Test
+    fun mouseReturnChunksLargeTravelAndCompensatesExactDistance() = runTest {
+        val transport = RecordingTransport()
+        val controller = MediaActionController(transport, this)
+        val fanqie = profile(MediaDefaults.FANQIE_DRAMA_ID)
+        val tuned = fanqie.copy(
+            id = "tuned_fanqie",
+            category = ProfileCategory.CUSTOM,
+            builtIn = false,
+            baseProfileId = MediaDefaults.FANQIE_DRAMA_ID,
+            bindings = fanqie.bindings +
+                (MediaAction.LOCK_SPEED to MediaDefaults.mouseMacro(holdMs = 0, stepY = 12, steps = 20, intervalMs = 20)),
+        )
+        controller.setProfile(tuned)
+        assertTrue(controller.onActionDown(MediaAction.LOCK_SPEED))
+        advanceTimeBy(1_000)
+        runCurrent()
+        val drags = transport.events.filter { it.startsWith("drag:") }
+        assertEquals(20, drags.size)
+        assertEquals("drag:0:12", drags.first())
+        assertEquals("mouse:up", transport.events[transport.events.size - 3])
+        assertEquals("move:0:-127", transport.events[transport.events.size - 2])
+        assertEquals("move:0:-113", transport.events.last())
     }
 
     @Test

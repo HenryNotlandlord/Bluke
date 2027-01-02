@@ -2,6 +2,7 @@ package dev.arnv.bluke.ui
 
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -9,8 +10,10 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.media.ActionBinding
@@ -183,11 +186,13 @@ class MediaUiContractTest {
         composeTestRule.onNodeWithText("退出盲操").assertExists()
         composeTestRule.onNodeWithText("手势已开启").assertExists()
         composeTestRule.onNodeWithText("关闭手势").assertExists()
-        // 盲操开启时不展开长提示条，手势区占屏幕主体（明显大于旧 196dp 底部面板）。
+        // 盲操开启时不展开长提示条，手势区是大的方形滑块。
         composeTestRule.onNodeWithTag("media_tip_bar").assertDoesNotExist()
         val rootHeight = composeTestRule.onNodeWithTag("media_presentation_view_root").fetchSemanticsNode().size.height
-        val padHeight = composeTestRule.onNodeWithTag("media_gesture_overlay_pad").fetchSemanticsNode().size.height
-        assert(padHeight >= rootHeight * 0.70) { "手势区高度 ${padHeight}px 应占屏幕主体（约 70%-80%），屏幕高 ${rootHeight}px" }
+        val rootWidth = composeTestRule.onNodeWithTag("media_presentation_view_root").fetchSemanticsNode().size.width
+        val padSize = composeTestRule.onNodeWithTag("media_gesture_overlay_pad").fetchSemanticsNode().size
+        assert(padSize.width == padSize.height) { "盲操手势区应为方形，实际 ${padSize.width}x${padSize.height}" }
+        assert(padSize.height >= rootWidth * 0.75) { "方形滑块应足够大，实际 ${padSize.height}px，屏幕宽 ${rootWidth}px，高 ${rootHeight}px" }
         // 手势提示按当前场景能力动态显示：可可脚本显示上下一集。
         composeTestRule.onAllNodesWithText("上滑 下一集 · 下滑 上一集 · 单击 播放/暂停").onFirst().assertExists()
         // 详细说明默认收起，点“说明”才展开。
@@ -490,14 +495,54 @@ class MediaUiContractTest {
         listOf("上一集", "下一集", "视频全屏", "换源").forEach { label ->
             composeTestRule.onNodeWithText(label).assertDoesNotExist()
         }
-        // 快手型独有：进度滑块、指针常驻提示；不出现番茄三个倍速宏。
+        // 快手型独有：进度滑块、竖向倍速行程滑块（不锁定）、指针常驻提示；不出现番茄三个倍速宏。
         composeTestRule.onNodeWithText("进度拖动").assertExists()
         composeTestRule.onNodeWithText("左退右进 · 初始在中间").assertExists()
         composeTestRule.onNodeWithText("需先把主机指针放到视频画面内").assertExists()
         composeTestRule.onAllNodesWithText("需先放指针到画面").onFirst().assertExists()
+        composeTestRule.onNodeWithTag("kuaishou_speed_travel_slider").assertExists()
+        composeTestRule.onNodeWithContentDescription("竖向滑块调倍速行程，当前6步，不锁定").assertExists()
+        composeTestRule.onNodeWithText("倍速：已锁定").assertDoesNotExist()
         listOf("临时倍速", "锁定倍速", "取消倍速（仅已锁定时按）").forEach { label ->
             composeTestRule.onNodeWithText(label).assertDoesNotExist()
         }
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h780dp-port-xhdpi")
+    fun longPressOnMediaButtonDoesNotEnterEditOrOpenRepair() {
+        val prefs = context.getSharedPreferences("media-ui-contract-longpress", Context.MODE_PRIVATE)
+        prefs.edit().clear().commit()
+        MediaProfileStore(prefs).save(
+            MediaDefaults.defaultConfig().withActiveProfile(HostFamily.OTHER, MediaDefaults.SHORT_VIDEO_ID),
+        )
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                MediaPresentationView(
+                    btManager = manager,
+                    onClose = {},
+                    launchMode = InputMode.MEDIA_PRESENTATION.id,
+                    onModeChange = {},
+                    sharedPrefs = prefs,
+                    isConnected = false,
+                    postureOverride = MultimediaPosture.PORTRAIT_HELD,
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        if (composeTestRule.onAllNodesWithTag("media_tip_bar").fetchSemanticsNodes().isNotEmpty()) {
+            composeTestRule.onNodeWithText("收起").performClick()
+            composeTestRule.waitForIdle()
+        }
+        composeTestRule.onNodeWithContentDescription("快退").performTouchInput { longClick() }
+        composeTestRule.waitForIdle()
+        // 长按不再进入编辑/修复；编辑只走顶部“编辑按键”按钮。
+        composeTestRule.onNodeWithText("测试发送").assertDoesNotExist()
+        composeTestRule.onAllNodesWithText("· 改", substring = true).assertCountEquals(0)
+        composeTestRule.onNodeWithText("编辑按键").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("完成编辑").assertExists()
+        composeTestRule.onAllNodesWithText("· 改", substring = true).onFirst().assertExists()
     }
 
     @Test
@@ -546,7 +591,7 @@ class MediaUiContractTest {
 
     @Test
     @Config(sdk = [36], qualifiers = "w360dp-h780dp-port-xhdpi")
-    fun shortVideoParamsCardEditsWheelAndAutoCopiesBuiltIn() {
+    fun shortVideoParamsCardEditsAutoLongPressMacroAndAutoCopiesBuiltIn() {
         val prefs = context.getSharedPreferences("media-ui-contract-short-params", Context.MODE_PRIVATE)
         prefs.edit().clear().commit()
         MediaProfileStore(prefs).save(
@@ -561,27 +606,36 @@ class MediaUiContractTest {
         composeTestRule.onNodeWithText("短视频参数").assertExists()
         composeTestRule.onNodeWithText("展开参数").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("每步格数").assertExists()
-        composeTestRule.onNodeWithText("次数（行程＝格数×次数）").assertExists()
+        composeTestRule.onNodeWithText("上/下集自动补长按宏").assertExists()
+        composeTestRule.onNodeWithText("上/下集长按保持").assertExists()
         composeTestRule.onNodeWithText("长按阈值").assertExists()
+        composeTestRule.onNodeWithText("盲操切集（大的方形滑块）").assertExists()
+        composeTestRule.onNodeWithText("盲操相对行程").assertExists()
         composeTestRule.onNodeWithText("快手型短视频（保守模板）").assertExists()
-        composeTestRule.onNodeWithTag("step_plus_每步格数").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("step_plus_上/下集拖动步数").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         // 改内置预设参数后自动生成“我的”副本并记住；内置模板不变。
         val saved = MediaProfileStore(prefs).load()
         val active = saved.activeProfile(HostFamily.OTHER)
         assert(active.id.startsWith("custom_")) { "应自动生成我的副本，实际=${active.id}" }
-        assertEquals(2, active.binding(MediaAction.PREV).wheelGrid)
-        assertEquals(2, active.binding(MediaAction.NEXT).wheelGrid)
-        assertEquals(1, saved.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.PREV).wheelGrid)
-        composeTestRule.onNodeWithTag("short_wheel_reverse_btn").performScrollTo().performClick()
+        assertEquals(MediaDefaults.MACRO_STEPS_DEFAULT + 1, active.binding(MediaAction.PREV).macroSteps)
+        assertEquals(MediaDefaults.MACRO_STEPS_DEFAULT + 1, active.binding(MediaAction.NEXT).macroSteps)
+        assertEquals(MediaDefaults.MACRO_STEPS_DEFAULT, saved.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.PREV).macroSteps)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, active.binding(MediaAction.PREV).macroHoldMs)
+        composeTestRule.onNodeWithTag("short_episode_reverse_btn").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         val reversed = MediaProfileStore(prefs).load().activeProfile(HostFamily.OTHER)
-        assert(reversed.binding(MediaAction.PREV).wheelSteps < 0)
-        assert(reversed.binding(MediaAction.NEXT).wheelSteps > 0)
+        assert(reversed.binding(MediaAction.PREV).macroStepY < 0)
+        assert(reversed.binding(MediaAction.NEXT).macroStepY > 0)
+        // 盲操相对行程可调并持久化。
+        val beforeBlind = MediaProfileStore(prefs).load().blindSwipeTravelUnits
+        composeTestRule.onNodeWithTag("step_plus_盲操相对行程").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        val afterBlind = MediaProfileStore(prefs).load().blindSwipeTravelUnits
+        assertEquals((beforeBlind + 8).coerceAtMost(MediaDefaults.BLIND_SWIPE_TRAVEL_MAX), afterBlind)
         composeTestRule.onNodeWithText("收起参数").performScrollTo().performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText("每步格数").assertDoesNotExist()
+        composeTestRule.onNodeWithText("上/下集自动补长按宏").assertDoesNotExist()
     }
 
     @Test
@@ -606,14 +660,18 @@ class MediaUiContractTest {
                 )
             }
         }
-        composeTestRule.onNodeWithText("可试按键 1/8：滚轮向下（长行程）").assertExists()
+        composeTestRule.onNodeWithText("可试按键 1/10：鼠标宏（自动补长按后上滑）").assertExists()
+        composeTestRule.onNodeWithText("测试发送").performClick()
+        assert(tested!!.channel == dev.arnv.bluke.media.MediaChannel.MOUSE_MACRO && tested!!.macroStepY < 0)
+        composeTestRule.onNodeWithText("没反应，换下一个").performClick()
+        composeTestRule.onNodeWithText("可试按键 2/10：鼠标宏（自动补长按后下滑）").assertExists()
+        assert(tested!!.macroStepY > 0)
+        composeTestRule.onNodeWithText("没反应，换下一个").performClick()
+        composeTestRule.onNodeWithText("可试按键 3/10：滚轮向下（长行程）").assertExists()
         composeTestRule.onNodeWithText("测试发送").performClick()
         assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, tested!!.wheelSteps)
-        composeTestRule.onNodeWithText("没反应，换下一个").performClick()
-        composeTestRule.onNodeWithText("可试按键 2/8：滚轮向上（长行程）").assertExists()
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, tested!!.wheelSteps)
         composeTestRule.onNodeWithText("这个有效，保存").performClick()
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, saved!!.wheelSteps)
+        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, saved!!.wheelSteps)
         composeTestRule.onNodeWithText("该App可能不支持外部键", substring = true).assertExists()
         composeTestRule.onNodeWithText("触控板", substring = true).assertExists()
     }
