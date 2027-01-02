@@ -164,6 +164,8 @@ data class ActionBinding(
     val macroStepY: Int = 0,
     /** 鼠标宏：拖动步数；0 表示只按住左键不拖动，然后释放。 */
     val macroSteps: Int = 0,
+    /** 鼠标宏：true 时拖动后保持左键按下，直到松开按钮/手势才释放（快手持续倍速）。 */
+    val macroContinuous: Boolean = false,
 ) {
     val isBound: Boolean get() = channel != MediaChannel.UNBOUND
 }
@@ -194,6 +196,16 @@ data class MediaProfileConfig(
     val watchdogMillis: Int = MediaDefaults.WATCHDOG_DEFAULT_MILLIS,
     /** 长按判定阈值（毫秒）；短视频/短剧的长按后手势都按它识别。 */
     val longPressThresholdMs: Int = MediaDefaults.LONG_PRESS_THRESHOLD_DEFAULT,
+    /** 进度拖动自动补长按时长（毫秒）。 */
+    val progressHoldMs: Int = MediaDefaults.PROGRESS_HOLD_DEFAULT,
+    /** 盲操手势自动补长按时长（毫秒）。 */
+    val blindHoldMs: Int = MediaDefaults.BLIND_HOLD_DEFAULT,
+    /** 盲操切集的相对鼠标滑动行程（HID 相对单位，正数向下，按下/上滑取反）。 */
+    val blindSwipeTravelUnits: Int = MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT,
+    /** 盲操切集速度阈值（dp/秒，为主）。 */
+    val blindSwipeMinVelocityDpPerSec: Int = MediaDefaults.BLIND_SWIPE_VELOCITY_DEFAULT,
+    /** 盲操切集辅助行程阈值（dp，为辅）。 */
+    val blindSwipeMinDistanceDp: Int = MediaDefaults.BLIND_SWIPE_DISTANCE_DEFAULT,
 ) {
     fun profileById(id: String?): MediaProfile? = profiles.firstOrNull { it.id == id }
 
@@ -353,17 +365,43 @@ object MediaDefaults {
     const val WHEEL_GRID_MIN = 1
     const val WHEEL_GRID_MAX = 10
 
+    /** 自动补长按：目标 App 需长按约 1 秒多再滑动/拖动；预设宏默认自动补这个时长。 */
+    const val AUTO_LONG_PRESS_DEFAULT = 1_100
+    const val AUTO_LONG_PRESS_MIN = 800
+    const val AUTO_LONG_PRESS_MAX = 2_500
+
     /** 鼠标宏默认参数（均为未验证候选，可按真机校准）。 */
-    const val MACRO_HOLD_DEFAULT = 120
+    const val MACRO_HOLD_DEFAULT = AUTO_LONG_PRESS_DEFAULT
     const val MACRO_HOLD_MIN = 0
-    const val MACRO_HOLD_MAX = 2_000
+    const val MACRO_HOLD_MAX = 2_500
     const val MACRO_STEP_DEFAULT = 4
     const val MACRO_STEPS_DEFAULT = 6
-    const val MACRO_STEPS_MAX = 40
+    const val MACRO_STEPS_MAX = 60
     const val MACRO_INTERVAL_DEFAULT = 40
     const val MACRO_INTERVAL_MIN = 20
     const val MACRO_INTERVAL_MAX = 200
-    const val TEMP_SPEED_HOLD_DEFAULT = 350
+    const val TEMP_SPEED_HOLD_DEFAULT = AUTO_LONG_PRESS_DEFAULT
+    /** 番茄临时倍速长按后的轻微滑动（避免被主机误判为左键单击）。 */
+    const val TEMP_SPEED_STEP_Y = 2
+    /** 番茄锁定/取消倍速的默认滑动步数（增大可调行程）。 */
+    const val FANQIE_SPEED_TRAVEL_STEPS = 12
+
+    /** 进度拖动自动补长按默认时长（毫秒）。 */
+    const val PROGRESS_HOLD_DEFAULT = AUTO_LONG_PRESS_DEFAULT
+    const val PROGRESS_HOLD_MIN = 0
+    const val PROGRESS_HOLD_MAX = 3_000
+
+    /** 盲操切集参数：大的方形滑块、可调相对行程，速度为主、行程辅助。 */
+    const val BLIND_HOLD_DEFAULT = AUTO_LONG_PRESS_DEFAULT
+    const val BLIND_SWIPE_TRAVEL_DEFAULT = 48
+    const val BLIND_SWIPE_TRAVEL_MIN = 8
+    const val BLIND_SWIPE_TRAVEL_MAX = 127
+    const val BLIND_SWIPE_VELOCITY_DEFAULT = 500
+    const val BLIND_SWIPE_VELOCITY_MIN = 100
+    const val BLIND_SWIPE_VELOCITY_MAX = 3_000
+    const val BLIND_SWIPE_DISTANCE_DEFAULT = 32
+    const val BLIND_SWIPE_DISTANCE_MIN = 8
+    const val BLIND_SWIPE_DISTANCE_MAX = 120
     const val LONG_PRESS_THRESHOLD_DEFAULT = 450
     const val LONG_PRESS_THRESHOLD_MIN = 250
     const val LONG_PRESS_THRESHOLD_MAX = 1_200
@@ -603,6 +641,8 @@ object MediaDefaults {
             MediaAction.PREV -> when {
                 music -> listOf(consumer(MediaAction.PREV), keyTap(K.KEY_PAGEUP), keyTap(K.KEY_LBRACKET))
                 short -> listOf(
+                    mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
+                    mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
                     wheel(SHORT_WHEEL_STEPS),
                     wheel(-SHORT_WHEEL_STEPS),
                     keyTap(K.KEY_PAGEUP),
@@ -624,6 +664,8 @@ object MediaDefaults {
             MediaAction.NEXT -> when {
                 music -> listOf(consumer(MediaAction.NEXT), keyTap(K.KEY_PAGEDOWN), keyTap(K.KEY_RBRACKET))
                 short -> listOf(
+                    mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
+                    mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
                     wheel(-SHORT_WHEEL_STEPS),
                     wheel(SHORT_WHEEL_STEPS),
                     keyTap(K.KEY_PAGEDOWN),
@@ -693,8 +735,8 @@ object MediaDefaults {
             MediaAction.SOURCE_SWITCH -> listOf(keyTap(K.KEY_F4))
             MediaAction.SPEED -> when {
                 kuaishou -> listOf(
-                    mouseMacro(holdMs = 150, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
-                    mouseMacro(holdMs = 150, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
+                    mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT, continuous = true),
+                    mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT, continuous = true),
                     mouseClick(),
                     keyTap(K.KEY_F6),
                 )
@@ -702,17 +744,17 @@ object MediaDefaults {
                 else -> listOf(keyTap(K.KEY_F6))
             }
             MediaAction.TEMP_SPEED -> if (fanqie) listOf(
+                mouseMacro(holdMs = TEMP_SPEED_HOLD_DEFAULT, stepX = 0, stepY = -TEMP_SPEED_STEP_Y, steps = 1),
                 mouseMacro(holdMs = TEMP_SPEED_HOLD_DEFAULT, stepX = 0, stepY = 0, steps = 0),
-                mouseMacro(holdMs = 700, stepX = 0, stepY = 0, steps = 0),
             ) else emptyList()
             MediaAction.LOCK_SPEED -> if (fanqie) listOf(
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = FANQIE_SPEED_TRAVEL_STEPS),
                 mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
-                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = -MACRO_STEP_DEFAULT, steps = 10),
                 mouseClick(),
             ) else emptyList()
             MediaAction.CANCEL_SPEED -> if (fanqie) listOf(
+                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = FANQIE_SPEED_TRAVEL_STEPS),
                 mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = MACRO_STEPS_DEFAULT),
-                mouseMacro(holdMs = MACRO_HOLD_DEFAULT, stepX = 0, stepY = MACRO_STEP_DEFAULT, steps = 10),
                 mouseClick(),
             ) else emptyList()
             MediaAction.MUTE -> listOf(consumer(MediaAction.MUTE), keyTap(K.KEY_M))
@@ -802,6 +844,7 @@ object MediaDefaults {
         stepY: Int = 0,
         steps: Int = MACRO_STEPS_DEFAULT,
         intervalMs: Int = MACRO_INTERVAL_DEFAULT,
+        continuous: Boolean = false,
     ): ActionBinding = ActionBinding(
         channel = MediaChannel.MOUSE_MACRO,
         macroHoldMs = holdMs.coerceIn(MACRO_HOLD_MIN, MACRO_HOLD_MAX),
@@ -809,7 +852,25 @@ object MediaDefaults {
         macroStepY = stepY.coerceIn(-127, 127),
         macroSteps = steps.coerceIn(0, MACRO_STEPS_MAX),
         repeatIntervalMs = intervalMs.coerceIn(MACRO_INTERVAL_MIN, MACRO_INTERVAL_MAX),
+        macroContinuous = continuous,
     )
+
+    /** 盲操切集宏：自动补长按后按可调相对行程竖向滑动；PREV 向下，NEXT 向上。 */
+    fun blindSwipeMacro(
+        action: MediaAction,
+        holdMs: Int = BLIND_HOLD_DEFAULT,
+        travelUnits: Int = BLIND_SWIPE_TRAVEL_DEFAULT,
+        intervalMs: Int = MACRO_INTERVAL_DEFAULT,
+    ): ActionBinding {
+        val sign = if (action == MediaAction.PREV) 1 else -1
+        return mouseMacro(
+            holdMs = holdMs,
+            stepX = 0,
+            stepY = sign * travelUnits.coerceIn(1, 127),
+            steps = 1,
+            intervalMs = intervalMs,
+        )
+    }
 
     /** 方向反转后的绑定；滚轮翻转方向，鼠标宏翻转相对位移。不支持时返回 null。 */
     fun reversedBinding(binding: ActionBinding): ActionBinding? = when (binding.channel) {
@@ -915,8 +976,18 @@ object MediaDefaults {
         true,
         volumeBindings() + mapOf(
             MediaAction.PLAY_PAUSE to mouseClick(),
-            MediaAction.PREV to wheel(SHORT_WHEEL_STEPS),
-            MediaAction.NEXT to wheel(-SHORT_WHEEL_STEPS),
+            MediaAction.PREV to mouseMacro(
+                holdMs = MACRO_HOLD_DEFAULT,
+                stepX = 0,
+                stepY = MACRO_STEP_DEFAULT,
+                steps = MACRO_STEPS_DEFAULT,
+            ),
+            MediaAction.NEXT to mouseMacro(
+                holdMs = MACRO_HOLD_DEFAULT,
+                stepX = 0,
+                stepY = -MACRO_STEP_DEFAULT,
+                steps = MACRO_STEPS_DEFAULT,
+            ),
             MediaAction.REWIND to mouseMacro(
                 holdMs = MACRO_HOLD_DEFAULT,
                 stepX = -MACRO_STEP_DEFAULT,
@@ -929,11 +1000,13 @@ object MediaDefaults {
                 stepY = 0,
                 steps = MACRO_STEPS_DEFAULT,
             ),
+            // 快手倍速：长按期间保持鼠标左键（持续倍速），松开即停止；不锁定。
             MediaAction.SPEED to mouseMacro(
-                holdMs = 150,
+                holdMs = MACRO_HOLD_DEFAULT,
                 stepX = 0,
                 stepY = -MACRO_STEP_DEFAULT,
                 steps = MACRO_STEPS_DEFAULT,
+                continuous = true,
             ),
         ),
     )
@@ -950,25 +1023,37 @@ object MediaDefaults {
         true,
         volumeBindings() + mapOf(
             MediaAction.PLAY_PAUSE to mouseClick(),
-            MediaAction.PREV to wheel(SHORT_WHEEL_STEPS),
-            MediaAction.NEXT to wheel(-SHORT_WHEEL_STEPS),
-            MediaAction.TEMP_SPEED to mouseMacro(
-                holdMs = TEMP_SPEED_HOLD_DEFAULT,
+            MediaAction.PREV to mouseMacro(
+                holdMs = MACRO_HOLD_DEFAULT,
                 stepX = 0,
-                stepY = 0,
-                steps = 0,
+                stepY = MACRO_STEP_DEFAULT,
+                steps = MACRO_STEPS_DEFAULT,
             ),
-            MediaAction.LOCK_SPEED to mouseMacro(
+            MediaAction.NEXT to mouseMacro(
                 holdMs = MACRO_HOLD_DEFAULT,
                 stepX = 0,
                 stepY = -MACRO_STEP_DEFAULT,
                 steps = MACRO_STEPS_DEFAULT,
             ),
+            // 临时2倍速：自动补长按后轻微竖滑再释放，避免被主机误判为左键单击。
+            MediaAction.TEMP_SPEED to mouseMacro(
+                holdMs = TEMP_SPEED_HOLD_DEFAULT,
+                stepX = 0,
+                stepY = -TEMP_SPEED_STEP_Y,
+                steps = 1,
+            ),
+            // 锁定/取消倍速：自动补长按后上下滑，行程加大且可调。
+            MediaAction.LOCK_SPEED to mouseMacro(
+                holdMs = MACRO_HOLD_DEFAULT,
+                stepX = 0,
+                stepY = -MACRO_STEP_DEFAULT,
+                steps = FANQIE_SPEED_TRAVEL_STEPS,
+            ),
             MediaAction.CANCEL_SPEED to mouseMacro(
                 holdMs = MACRO_HOLD_DEFAULT,
                 stepX = 0,
                 stepY = MACRO_STEP_DEFAULT,
-                steps = MACRO_STEPS_DEFAULT,
+                steps = FANQIE_SPEED_TRAVEL_STEPS,
             ),
         ),
     )
@@ -1129,12 +1214,15 @@ object MediaDefaults {
         }
         MediaChannel.WHEEL -> MediaKeyNames.wheelName(binding.wheelSteps)
         MediaChannel.MOUSE_MACRO -> when (action) {
-            MediaAction.REWIND -> if (binding.macroStepX > 0) "鼠标宏（反向右移微调）" else "鼠标宏（按住左移微调）"
-            MediaAction.FAST_FORWARD -> if (binding.macroStepX < 0) "鼠标宏（反向左移微调）" else "鼠标宏（按住右移微调）"
-            MediaAction.SPEED -> if (binding.macroStepY > 0) "鼠标宏（按住下滑倍速）" else "鼠标宏（按住上滑倍速）"
-            MediaAction.TEMP_SPEED -> "鼠标宏（按住左键不拖动）"
-            MediaAction.LOCK_SPEED -> if (binding.macroStepY > 0) "鼠标宏（按住下拖锁定）" else "鼠标宏（按住上拖锁定）"
-            MediaAction.CANCEL_SPEED -> if (binding.macroStepY < 0) "鼠标宏（按住上拖取消）" else "鼠标宏（按住下拖取消）"
+            MediaAction.PREV -> if (binding.macroStepY < 0) "鼠标宏（自动补长按后上滑）" else "鼠标宏（自动补长按后下滑）"
+            MediaAction.NEXT -> if (binding.macroStepY > 0) "鼠标宏（自动补长按后下滑）" else "鼠标宏（自动补长按后上滑）"
+            MediaAction.REWIND -> if (binding.macroStepX > 0) "鼠标宏（反向右移微调）" else "鼠标宏（自动补长按左移）"
+            MediaAction.FAST_FORWARD -> if (binding.macroStepX < 0) "鼠标宏（反向左移微调）" else "鼠标宏（自动补长按右移）"
+            MediaAction.SPEED -> if (binding.macroContinuous) "鼠标宏（长按持续倍速）"
+                else if (binding.macroStepY > 0) "鼠标宏（按住下滑倍速）" else "鼠标宏（按住上滑倍速）"
+            MediaAction.TEMP_SPEED -> if (binding.macroSteps > 0) "鼠标宏（自动补长按后轻滑）" else "鼠标宏（自动补长按后按住）"
+            MediaAction.LOCK_SPEED -> if (binding.macroStepY > 0) "鼠标宏（自动补长按后下拖锁定）" else "鼠标宏（自动补长按后上拖锁定）"
+            MediaAction.CANCEL_SPEED -> if (binding.macroStepY < 0) "鼠标宏（自动补长按后上拖取消）" else "鼠标宏（自动补长按后下拖取消）"
             else -> "鼠标宏"
         }
         MediaChannel.MOUSE_CLICK -> when (action) {

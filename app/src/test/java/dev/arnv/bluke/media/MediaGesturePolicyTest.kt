@@ -85,9 +85,9 @@ class MediaGesturePolicyTest {
         val shortLegend = mediaGestureLegend(shortVideo)
         assertTrue(shortLegend.contains("上滑 下一个"))
         assertTrue(shortLegend.contains("下滑 上一个"))
-        // 快手型：普通左右滑不发宏；长按后才映射到倍速/进度，不混用。
+        // 快手型：普通左右滑不发宏；长按本身即持续倍速（松开停止），长按住后可左右滑快退/快进，不混用。
         assertFalse(shortLegend.contains("左滑 快退"))
-        assertTrue(shortLegend.contains("长按后上/下滑 倍速"))
+        assertTrue(shortLegend.contains("长按 倍速（松开停止）"))
         assertTrue(shortLegend.contains("长按后左/右滑 快退/快进"))
         val fanqie = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.FANQIE_DRAMA_ID }
         val fanqieLegend = mediaGestureLegend(fanqie)
@@ -137,12 +137,12 @@ class MediaGesturePolicyTest {
         assertNull(mediaActionForGesture(MediaGesture.SWIPE_LEFT, kuaishou))
         assertNull(mediaActionForGesture(MediaGesture.SWIPE_RIGHT, fanqie))
 
-        // 快手型长按后：上下=倍速，左右=快退/快进；长按不滑不动作。
+        // 快手型：长按本身=持续倍速（松开停止），长按后上下滑仍=倍速，左右=快退/快进。
+        assertEquals(MediaAction.SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS, kuaishou))
         assertEquals(MediaAction.SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_UP, kuaishou))
         assertEquals(MediaAction.SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_DOWN, kuaishou))
         assertEquals(MediaAction.REWIND, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_LEFT, kuaishou))
         assertEquals(MediaAction.FAST_FORWARD, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_RIGHT, kuaishou))
-        assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS, kuaishou))
 
         // 番茄型长按=临时倍速，长按上滑=锁定，下滑=取消；不做左右进度，也不混入快手倍速。
         assertEquals(MediaAction.TEMP_SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS, fanqie))
@@ -150,11 +150,33 @@ class MediaGesturePolicyTest {
         assertEquals(MediaAction.CANCEL_SPEED, mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_DOWN, fanqie))
         assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_LEFT, fanqie))
         assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS_DRAG_RIGHT, fanqie))
-        assertNull(mediaActionForGesture(MediaGesture.LONG_PRESS, kuaishou))
 
         assertEquals(MediaGesture.LONG_PRESS_DRAG_LEFT, classifyLongPressDrag(-60f, 5f, config))
         assertEquals(MediaGesture.LONG_PRESS_DRAG_UP, classifyLongPressDrag(5f, -60f, config))
         assertNull(classifyLongPressDrag(5f, 5f, config))
+    }
+
+    @Test
+    fun blindShortSwipeUsesSpeedPrimaryAndDistanceAssistWithAdjustableThresholds() {
+        // 速度为主：短距离但够快（10dp / 20ms = 500dp/s）即可上滑切下一个。
+        assertEquals(MediaGesture.SWIPE_UP, classifyBlindShortSwipe(0f, -10f, 20, config))
+        // 速度不够且距离短：不触发。
+        assertEquals(MediaGesture.NONE, classifyBlindShortSwipe(0f, -10f, 200, config))
+        // 行程辅助：慢但够长（40dp >= 32dp 辅助阈值）也可下滑切上一个。
+        assertEquals(MediaGesture.SWIPE_DOWN, classifyBlindShortSwipe(0f, 40f, 500, config))
+        // 极短拖动在死区内不误触。
+        assertEquals(MediaGesture.NONE, classifyBlindShortSwipe(0f, -2f, 5, config))
+        // 阈值可调：提高速度阈值并增大辅助行程后，10dp/20ms 不再触发。
+        val strict = config.copy(
+            blindSwipeMinVelocityDpPerSec = 1_200,
+            blindSwipeMinDistanceDp = 60,
+        )
+        assertEquals(MediaGesture.NONE, classifyBlindShortSwipe(0f, -10f, 20, strict))
+        assertEquals(MediaGesture.SWIPE_UP, classifyBlindShortSwipe(0f, -30f, 20, strict))
+        // 普通左右滑不映射到短视频动作，避免混用长按宏。
+        val kuaishou = MediaDefaults.defaultProfiles().first { it.id == MediaDefaults.SHORT_VIDEO_ID }
+        assertEquals(MediaGesture.SWIPE_LEFT, classifyBlindShortSwipe(-12f, 0f, 10, config))
+        assertNull(mediaActionForGesture(MediaGesture.SWIPE_LEFT, kuaishou))
     }
 
     @Test

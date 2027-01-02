@@ -49,6 +49,9 @@ interface MediaTransport {
     /** 按住左键时的鼠标相对移动（报告编号 2，左键位保持按下）。 */
     fun sendMouseDrag(dx: Int, dy: Int) {}
 
+    /** 松开左键后的鼠标相对移动（报告编号 2，按钮位为 0），用于宏结束后的鼠标归位补偿。 */
+    fun sendMouseMove(dx: Int, dy: Int) {}
+
     /** 只释放归属为媒体的按键、修饰键和系统媒体键。 */
     fun releaseAll()
 }
@@ -96,6 +99,13 @@ class MediaActionController(
     private var wheelReleaseLog: Boolean = false
     private var macroJob: Job? = null
     private var progressResidual: Float = 0f
+    private var progressHolding: Boolean = false
+    private var progressPendingX: Float = 0f
+    private var progressPendingY: Float = 0f
+    private var progressHoldMs: Long = MediaDefaults.PROGRESS_HOLD_DEFAULT.toLong()
+    /** 当前鼠标宏/进度拖动已发送的相对位移总量，用于结束后反向补偿归位。 */
+    private var mouseMovedX: Int = 0
+    private var mouseMovedY: Int = 0
 
     /** 番茄型短剧的本地“已锁定倍速”标记；纯 HID 无回执，不代表主机真实状态。 */
     var speedLocked: Boolean by mutableStateOf(false)
@@ -107,6 +117,13 @@ class MediaActionController(
 
     fun clearSpeedLock() {
         speedLocked = false
+    }
+
+    /** 设置进度拖动自动补长按时长（毫秒），0 表示不补长按。 */
+    fun setProgressHoldMs(millis: Int) {
+        progressHoldMs = millis.coerceIn(
+            MediaDefaults.PROGRESS_HOLD_MIN, MediaDefaults.PROGRESS_HOLD_MAX,
+        ).toLong()
     }
 
     fun setProfile(newProfile: MediaProfile) {
@@ -147,7 +164,11 @@ class MediaActionController(
     fun onActionUp(action: MediaAction) {
         val current = active ?: return
         if (current.action != action) return
-        if (current.binding.channel == MediaChannel.MOUSE_MACRO) return
+        if (current.binding.channel == MediaChannel.MOUSE_MACRO) {
+            // 持续宏（快手倍速）松开即停止；有界宏自行完成“补长按→滑动→松开”。
+            if (current.binding.macroContinuous || current.progressDrag) releaseActive(force = true)
+            return
+        }
         if (isMinimumHoldChannel(current.binding.channel)) return
         releaseActive(force = false)
     }
@@ -159,10 +180,20 @@ class MediaActionController(
      * 手势动作：按键/鼠标左键为一次带最小时长的点击；滚轮发一次；系统媒体键/按住/连发按时长自动释放。
      * 未绑定或不支持的动作不发送并返回 false（手势层据此轻提示并双短震）。
      */
-    fun onGestureAction(action: MediaAction): Boolean {
+    fun onGestureAction(
+        action: MediaAction,
+        source: String = "手势",
+        holdOverrideMs: Int? = null,
+        travelOverrideUnits: Int? = null,
+    ): Boolean {
         releaseActive(force = true)
-        val binding = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
-        if (!startAction(action, binding, "手势")) return false
+        val resolved = MediaDefaults.effectiveBinding(action, profile, forceShowAll) ?: return false
+        val binding = if (resolved.channel == MediaChannel.MOUSE_MACRO) {
+            applyGestureOverrides(action, resolved, holdOverrideMs, travelOverrideUnits)
+        } else {
+            resolved
+        }
+        if (!startAction(action, binding, source)) return false
         if (binding.channel == MediaChannel.WHEEL || binding.channel == MediaChannel.MOUSE_MACRO ||
             isMinimumHoldChannel(binding.channel)
         ) return true
@@ -187,13 +218,38 @@ class MediaActionController(
     fun onGestureEnd(action: MediaAction? = null) {
         val current = active ?: return
         if (action != null && current.action != action) return
-        if (current.binding.channel == MediaChannel.MOUSE_MACRO && !current.progressDrag) {
-            // 抬手/松开立即补发左键释放；有界宏也由自己收尾，不会卡键。
-            releaseActive(force = true, logRelease = false)
+        if (current.binding.channel == MediaChannel.MOUSE_MACRO) {
+            // 持续宏（快手倍速）抬手即停；有界宏（自动补长按→滑动→松开）由自己收尾。
+            if (current.binding.macroContinuous || current.progressDrag) {
+                releaseActive(force = true, logRelease = false)
+            }
             return
         }
         if (current.binding.channel != MediaChannel.WHEEL) return
         releaseActive(force = false, logRelease = false)
+    }
+
+    /** 盲操/长按手势覆盖：统一补长按；上下集可覆盖为可调相对行程竖向滑动。 */
+    private fun applyGestureOverrides(
+        action: MediaAction,
+        binding: ActionBinding,
+        holdOverrideMs: Int?,
+        travelOverrideUnits: Int?,
+    ): ActionBinding {
+        val hold = holdOverrideMs?.coerceIn(MediaDefaults.MACRO_HOLD_MIN, MediaDefaults.MACRO_HOLD_MAX)
+        val travelAction = action == MediaAction.PREV || action == MediaAction.NEXT
+        if (travelOverrideUnits != null && travelAction) {
+            val sign = if (action == MediaAction.PREV) 1 else -1
+            val travel = travelOverrideUnits.coerceIn(1, 127)
+            return binding.copy(
+                macroHoldMs = hold ?: binding.macroHoldMs,
+                macroStepX = 0,
+                macroStepY = sign * travel,
+                macroSteps = 1,
+                macroContinuous = false,
+            )
+        }
+        return if (hold != null) binding.copy(macroHoldMs = hold) else binding
     }
 
     /**
@@ -263,6 +319,9 @@ class MediaActionController(
         macroJob?.cancel()
         macroJob = null
         progressResidual = 0f
+        progressHolding = false
+        progressPendingX = 0f
+        progressPendingY = 0f
         val current = active
         if (current != null && current.binding.channel == MediaChannel.WHEEL) {
             if (!force && wheelSent < wheelMinimum) {
@@ -295,9 +354,35 @@ class MediaActionController(
             }
             MediaChannel.KEY_TAP -> binding.keyCode?.let { transport.sendKey(it, false) }
             MediaChannel.MOUSE_CLICK -> transport.sendMouseClick(false)
-            MediaChannel.MOUSE_MACRO -> transport.sendMouseClick(false)
+            MediaChannel.MOUSE_MACRO -> {
+                transport.sendMouseClick(false)
+                sendMouseReturn()
+            }
             MediaChannel.WHEEL, MediaChannel.UNBOUND -> Unit
         }
+    }
+
+    /** 把当前动作期间发出的鼠标相对位移反向补回（待确认：纯 HID 无法读回指针真实位置）。 */
+    private fun sendMouseReturn() {
+        val movedX = mouseMovedX
+        val movedY = mouseMovedY
+        mouseMovedX = 0
+        mouseMovedY = 0
+        if (movedX == 0 && movedY == 0) return
+        var remainX = -movedX
+        var remainY = -movedY
+        var guard = 0
+        while ((remainX != 0 || remainY != 0) && guard < 64) {
+            guard++
+            val chunkX = remainX.coerceIn(-127, 127)
+            val chunkY = remainY.coerceIn(-127, 127)
+            transport.sendMouseMove(chunkX, chunkY)
+            remainX -= chunkX
+            remainY -= chunkY
+        }
+        MediaSendLog.add(
+            "来源=归位 预设=${profile.name} 动作=鼠标归位 报告2 反向补偿X=${-movedX} Y=${-movedY}（待确认）",
+        )
     }
 
     /** 只释放媒体层归属的按键、修饰键与系统媒体键；不触发全局释放。 */
@@ -308,19 +393,35 @@ class MediaActionController(
         macroJob?.cancel()
         macroJob = null
         progressResidual = 0f
+        progressHolding = false
+        progressPendingX = 0f
+        progressPendingY = 0f
+        mouseMovedX = 0
+        mouseMovedY = 0
         generation++
         transport.releaseAll()
         onLog("RELEASE_ALL")
         MediaSendLog.add("RELEASE_ALL")
     }
 
-    /** 进度滑块：按下立即按住左键，并保持到手指松开。 */
-    fun startProgressDrag(source: String = "滑块"): Boolean {
+    /**
+     * 进度滑块：按下立即按住左键，先自动补长按 [holdMs]（默认取设置），补满后再按手指位移拖动。
+     * 手指在补长按期间的位移先累计，补满后统一发送；松手立即补发左键释放并做鼠标归位补偿。
+     */
+    fun startProgressDrag(source: String = "滑块", holdMs: Int? = null): Boolean {
         releaseActive(force = true)
         val gen = ++generation
-        transport.sendMouseClick(true)
+        mouseMovedX = 0
+        mouseMovedY = 0
         progressResidual = 0f
-        val binding = ActionBinding(channel = MediaChannel.MOUSE_MACRO, macroHoldMs = 0)
+        progressPendingX = 0f
+        progressPendingY = 0f
+        val hold = (holdMs ?: progressHoldMs.toInt()).coerceIn(
+            MediaDefaults.PROGRESS_HOLD_MIN, MediaDefaults.PROGRESS_HOLD_MAX,
+        ).toLong()
+        progressHolding = hold > 0L
+        transport.sendMouseClick(true)
+        val binding = ActionBinding(channel = MediaChannel.MOUSE_MACRO, macroHoldMs = hold.toInt())
         active = Active(
             action = MediaAction.FAST_FORWARD,
             binding = binding,
@@ -328,7 +429,20 @@ class MediaActionController(
             keyDown = true,
             progressDrag = true,
         )
-        MediaSendLog.add("来源=$source 预设=${profile.name} 动作=progress_drag 方式=mouse_macro 报告2 鼠标左键按下（立即保持）")
+        MediaSendLog.add(
+            "来源=$source 预设=${profile.name} 动作=progress_drag 方式=mouse_macro 报告2 " +
+                "鼠标左键按下（立即保持）自动补长按=${hold}毫秒",
+        )
+        if (hold > 0L) {
+            macroJob?.cancel()
+            macroJob = scope.launch {
+                delay(hold)
+                if (gen == generation && active?.progressDrag == true) {
+                    progressHolding = false
+                    flushProgressPending()
+                }
+            }
+        }
         startWatchdog(gen)
         return true
     }
@@ -337,7 +451,25 @@ class MediaActionController(
     fun progressDragBy(dxDp: Float, dyDp: Float = 0f) {
         val current = active ?: return
         if (!current.progressDrag) return
-        progressResidual += dxDp * MediaDefaults.SLIDER_UNITS_PER_DP
+        val unitsX = dxDp * MediaDefaults.SLIDER_UNITS_PER_DP
+        if (progressHolding) {
+            progressPendingX += unitsX
+            progressPendingY += dyDp
+            return
+        }
+        sendProgressUnits(unitsX, dyDp)
+    }
+
+    private fun flushProgressPending() {
+        val pendingX = progressPendingX
+        val pendingY = progressPendingY
+        progressPendingX = 0f
+        progressPendingY = 0f
+        if (pendingX != 0f || pendingY != 0f) sendProgressUnits(pendingX, pendingY)
+    }
+
+    private fun sendProgressUnits(unitsX: Float, unitsY: Float) {
+        progressResidual += unitsX
         val dx = kotlin.math.round(progressResidual).toInt()
         if (dx != 0) {
             progressResidual -= dx
@@ -345,15 +477,21 @@ class MediaActionController(
             while (remaining != 0) {
                 val chunk = remaining.coerceIn(-127, 127)
                 transport.sendMouseDrag(chunk, 0)
+                mouseMovedX += chunk
                 MediaSendLog.add("来源=滑块 预设=${profile.name} 动作=progress_drag 方式=mouse_macro 报告2 水平移动=$chunk")
                 remaining -= chunk
             }
         }
-        val dy = kotlin.math.round(dyDp).toInt()
-        if (dy != 0) transport.sendMouseDrag(0, dy.coerceIn(-127, 127))
+        val dy = kotlin.math.round(unitsY).toInt()
+        if (dy != 0) {
+            val chunk = dy.coerceIn(-127, 127)
+            transport.sendMouseDrag(0, chunk)
+            mouseMovedY += chunk
+            MediaSendLog.add("来源=滑块 预设=${profile.name} 动作=progress_drag 方式=mouse_macro 报告2 垂直移动=$chunk")
+        }
     }
 
-    /** 进度滑块：松手立即补发左键释放。 */
+    /** 进度滑块：松手立即补发左键释放，并把拖动期间发出的位移反向补回（待确认）。 */
     fun endProgressDrag() {
         val current = active ?: return
         if (!current.progressDrag) return
@@ -396,12 +534,15 @@ class MediaActionController(
                 if (action == MediaAction.CANCEL_SPEED && !speedLocked && !allowUnlockedCancel) return false
                 if (action == MediaAction.LOCK_SPEED) speedLocked = true
                 if (action == MediaAction.CANCEL_SPEED) speedLocked = false
+                mouseMovedX = 0
+                mouseMovedY = 0
                 transport.sendMouseClick(true)
                 active = Active(action, binding, gen, keyDown = true)
                 log(
                     action, binding,
-                    "鼠标左键按下保持=${binding.macroHoldMs}毫秒 拖动步数=${binding.macroSteps} " +
-                        "每步X=${binding.macroStepX} Y=${binding.macroStepY} 间隔=${binding.repeatIntervalMs}毫秒",
+                    "鼠标左键按下自动补长按=${binding.macroHoldMs}毫秒 拖动步数=${binding.macroSteps} " +
+                        "每步X=${binding.macroStepX} Y=${binding.macroStepY} 间隔=${binding.repeatIntervalMs}毫秒 " +
+                        "持续=${binding.macroContinuous}",
                     source,
                 )
                 startMacroLoop(gen, action, binding, source)
@@ -526,6 +667,8 @@ class MediaActionController(
                 for (i in 1..steps) {
                     if (!isActive || gen != generation) return@launch
                     transport.sendMouseDrag(stepX, stepY)
+                    mouseMovedX += stepX
+                    mouseMovedY += stepY
                     MediaSendLog.add(
                         "来源=$source 预设=${profile.name} 动作=${action.id} 方式=mouse_macro 报告2 " +
                             "鼠标宏拖动步=$i 每步X=$stepX Y=$stepY 间隔=${interval}毫秒",
@@ -533,6 +676,8 @@ class MediaActionController(
                     if (i < steps) delay(interval)
                 }
             }
+            // 持续宏（快手倍速）保持左键按下，等松开/取消时统一释放并补偿归位。
+            if (binding.macroContinuous) return@launch
             if (gen == generation) finishMacroRelease(gen)
         }
     }
@@ -546,6 +691,7 @@ class MediaActionController(
         watchdogJob?.cancel()
         watchdogJob = null
         transport.sendMouseClick(false)
+        sendMouseReturn()
         logRelease(current)
     }
 

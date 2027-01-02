@@ -138,31 +138,38 @@ class MediaProfileTest {
         assertEquals(KeyboardLayouts.KEY_F6, profile(MediaDefaults.KEKE_SCRIPT_ID).binding(MediaAction.SPEED).keyCode)
 
         val short = profile(MediaDefaults.SHORT_VIDEO_ID)
-        // 短视频默认：播放/暂停为鼠标左键点击画面中心；上/下一条为长行程连续小步滚轮。
+        // 短视频默认：播放/暂停为鼠标左键点击画面中心；上/下条为自动补长按后上/下滑的鼠标宏。
         assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.PLAY_PAUSE).channel)
-        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.PREV).channel)
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
-        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.PREV).repeatIntervalMs)
-        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.NEXT).channel)
-        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
-        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.NEXT).repeatIntervalMs)
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, 10)
-        // 快手型：快退/快进/倍速都是鼠标宏候选；番茄型使用三个独立倍速宏。
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.PREV).channel)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, short.binding(MediaAction.PREV).macroHoldMs)
+        assertTrue(short.binding(MediaAction.PREV).macroStepY > 0)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.NEXT).channel)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, short.binding(MediaAction.NEXT).macroHoldMs)
+        assertTrue(short.binding(MediaAction.NEXT).macroStepY < 0)
+        // 快手型：快退/快进/倍速都是鼠标宏；倍速为长按持续（松开停止）且不锁定。
         assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.REWIND).channel)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, short.binding(MediaAction.REWIND).macroHoldMs)
         assertTrue(short.binding(MediaAction.REWIND).macroStepX < 0)
         assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.FAST_FORWARD).channel)
         assertTrue(short.binding(MediaAction.FAST_FORWARD).macroStepX > 0)
         assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.SPEED).channel)
         assertTrue(short.binding(MediaAction.SPEED).macroStepY < 0)
+        assertTrue(short.binding(MediaAction.SPEED).macroContinuous)
         assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.BRIGHTNESS_UP).channel)
         val fanqieDefault = profile(MediaDefaults.FANQIE_DRAMA_ID)
         assertEquals(MediaChannel.MOUSE_CLICK, fanqieDefault.binding(MediaAction.PLAY_PAUSE).channel)
-        assertEquals(MediaChannel.WHEEL, fanqieDefault.binding(MediaAction.PREV).channel)
-        assertEquals(MediaChannel.WHEEL, fanqieDefault.binding(MediaAction.NEXT).channel)
+        assertEquals(MediaChannel.MOUSE_MACRO, fanqieDefault.binding(MediaAction.PREV).channel)
+        assertEquals(MediaChannel.MOUSE_MACRO, fanqieDefault.binding(MediaAction.NEXT).channel)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, fanqieDefault.binding(MediaAction.PREV).macroHoldMs)
         assertEquals(MediaChannel.MOUSE_MACRO, fanqieDefault.binding(MediaAction.TEMP_SPEED).channel)
-        assertEquals(0, fanqieDefault.binding(MediaAction.TEMP_SPEED).macroSteps)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, fanqieDefault.binding(MediaAction.TEMP_SPEED).macroHoldMs)
+        assertEquals(MediaDefaults.TEMP_SPEED_STEP_Y, -fanqieDefault.binding(MediaAction.TEMP_SPEED).macroStepY)
+        assertEquals(1, fanqieDefault.binding(MediaAction.TEMP_SPEED).macroSteps)
         assertEquals(MediaChannel.MOUSE_MACRO, fanqieDefault.binding(MediaAction.LOCK_SPEED).channel)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, fanqieDefault.binding(MediaAction.LOCK_SPEED).macroHoldMs)
+        assertEquals(MediaDefaults.FANQIE_SPEED_TRAVEL_STEPS, fanqieDefault.binding(MediaAction.LOCK_SPEED).macroSteps)
         assertEquals(MediaChannel.MOUSE_MACRO, fanqieDefault.binding(MediaAction.CANCEL_SPEED).channel)
+        assertEquals(MediaDefaults.FANQIE_SPEED_TRAVEL_STEPS, fanqieDefault.binding(MediaAction.CANCEL_SPEED).macroSteps)
         assertFalse(fanqieDefault.binding(MediaAction.REWIND).isBound)
         assertFalse(fanqieDefault.binding(MediaAction.FAST_FORWARD).isBound)
         assertEquals(MediaChannel.CONSUMER, fanqieDefault.binding(MediaAction.BRIGHTNESS_UP).channel)
@@ -177,8 +184,9 @@ class MediaProfileTest {
         assertEquals(MediaChannel.CONSUMER, short.binding(MediaAction.BRIGHTNESS_DOWN).channel)
         assertEquals(0x70, short.binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
         assertEquals("鼠标左键（点击画面中心）", MediaDefaults.bindingDisplayName(MediaAction.PLAY_PAUSE, short.binding(MediaAction.PLAY_PAUSE)))
-        assertEquals("滚轮向下（长行程）", MediaDefaults.bindingDisplayName(MediaAction.NEXT, short.binding(MediaAction.NEXT)))
-        assertEquals("滚轮向上（长行程）", MediaDefaults.bindingDisplayName(MediaAction.PREV, short.binding(MediaAction.PREV)))
+        assertEquals("鼠标宏（自动补长按后上滑）", MediaDefaults.bindingDisplayName(MediaAction.NEXT, short.binding(MediaAction.NEXT)))
+        assertEquals("鼠标宏（自动补长按后下滑）", MediaDefaults.bindingDisplayName(MediaAction.PREV, short.binding(MediaAction.PREV)))
+        assertEquals("鼠标宏（长按持续倍速）", MediaDefaults.bindingDisplayName(MediaAction.SPEED, short.binding(MediaAction.SPEED)))
         // 反向滚轮与 PageDown/PageUp 等仍在候选列表里，可一键反转方向。
         assertTrue(MediaDefaults.candidatesFor(MediaAction.NEXT, short).any { it.channel == MediaChannel.WHEEL && it.wheelSteps > 0 })
         assertTrue(MediaDefaults.candidatesFor(MediaAction.PREV, short).any { it.channel == MediaChannel.WHEEL && it.wheelSteps < 0 })
@@ -331,10 +339,11 @@ class MediaProfileTest {
         assertEquals(listOf("系统上一曲键", "上一页键", "左方括号键"), names(MediaAction.PREV, legacyMusic))
         assertEquals(listOf("系统下一曲键", "下一页键", "右方括号键"), names(MediaAction.NEXT, legacyMusic))
 
-        // 短视频候选修复：上下条优先长行程滚轮，紧跟反向滚轮、PageDown/PageUp、方向键、系统上下曲键。
+        // 短视频候选修复：上下条优先自动补长按后滑动的鼠标宏，紧跟反向宏、长行程滚轮、PageDown/PageUp、方向键、系统上下曲键。
         val short = profile(MediaDefaults.SHORT_VIDEO_ID)
         assertEquals(
             listOf(
+                "鼠标宏（自动补长按后上滑）", "鼠标宏（自动补长按后下滑）",
                 "滚轮向下（长行程）", "滚轮向上（长行程）", "下一页键", "下方向键",
                 "系统下一曲键", "F8键", "右方括号键", "P键",
             ),
@@ -342,6 +351,7 @@ class MediaProfileTest {
         )
         assertEquals(
             listOf(
+                "鼠标宏（自动补长按后下滑）", "鼠标宏（自动补长按后上滑）",
                 "滚轮向上（长行程）", "滚轮向下（长行程）", "上一页键", "上方向键",
                 "系统上一曲键", "F7键", "左方括号键", "N键",
             ),
@@ -352,33 +362,33 @@ class MediaProfileTest {
             listOf("鼠标左键（点击画面中心）", "空格键", "系统播放/暂停键", "F9键", "K键"),
             names(MediaAction.PLAY_PAUSE, short),
         )
-        // 快手型快退/快进候选：默认水平微调鼠标宏 + 反向宏，后才轮到侧边点击、方向键、系统快退快进键。
+        // 快手型快退/快进候选：默认自动补长按后水平微调宏 + 反向宏，后才轮到侧边点击、方向键、系统快退快进键。
         assertEquals(
             listOf(
-                "鼠标宏（按住左移微调）", "鼠标宏（反向右移微调）", "鼠标左键（屏幕左侧点击）",
+                "鼠标宏（自动补长按左移）", "鼠标宏（反向右移微调）", "鼠标左键（屏幕左侧点击）",
                 "左方向键（按住）", "左方向键（连发）", "左方向键", "系统快退键", "J键",
             ),
             names(MediaAction.REWIND, short),
         )
         assertEquals(
             listOf(
-                "鼠标宏（按住右移微调）", "鼠标宏（反向左移微调）", "鼠标左键（屏幕右侧点击）",
+                "鼠标宏（自动补长按右移）", "鼠标宏（反向左移微调）", "鼠标左键（屏幕右侧点击）",
                 "右方向键（按住）", "右方向键（连发）", "右方向键", "系统快进键", "L键",
             ),
             names(MediaAction.FAST_FORWARD, short),
         )
-        // 快手型倍速默认垂直拖动鼠标宏，候选反向宏、点击倍速菜单、F6 弱候选；亮度走已声明的系统亮度键。
+        // 快手型倍速默认长按持续倍速宏，候选反向持续宏、点击倍速菜单、F6 弱候选；亮度走已声明的系统亮度键。
         assertEquals(
-            listOf("鼠标宏（按住上滑倍速）", "鼠标宏（按住下滑倍速）", "鼠标左键（点击倍速菜单）", "F6键"),
+            listOf("鼠标宏（长按持续倍速）", "鼠标宏（长按持续倍速）", "鼠标左键（点击倍速菜单）", "F6键"),
             names(MediaAction.SPEED, short),
         )
         assertEquals(listOf("系统亮度加键"), names(MediaAction.BRIGHTNESS_UP, short))
         assertEquals(listOf("系统亮度减键"), names(MediaAction.BRIGHTNESS_DOWN, short))
-        // 番茄型三个倍速宏候选，默认都是鼠标宏。
+        // 番茄型三个倍速宏候选，默认都是自动补长按鼠标宏。
         val fanqie = profile(MediaDefaults.FANQIE_DRAMA_ID)
-        assertEquals("鼠标宏（按住左键不拖动）", names(MediaAction.TEMP_SPEED, fanqie).first())
-        assertEquals("鼠标宏（按住上拖锁定）", names(MediaAction.LOCK_SPEED, fanqie).first())
-        assertEquals("鼠标宏（按住下拖取消）", names(MediaAction.CANCEL_SPEED, fanqie).first())
+        assertEquals("鼠标宏（自动补长按后轻滑）", names(MediaAction.TEMP_SPEED, fanqie).first())
+        assertEquals("鼠标宏（自动补长按后上拖锁定）", names(MediaAction.LOCK_SPEED, fanqie).first())
+        assertEquals("鼠标宏（自动补长按后下拖取消）", names(MediaAction.CANCEL_SPEED, fanqie).first())
 
         // The fullscreen combo must be Ctrl+Cmd+F.
         val combo = MediaDefaults.candidatesFor(MediaAction.VIDEO_FULLSCREEN, web).last()

@@ -33,6 +33,32 @@ object MediaProfileJson {
                 MediaDefaults.LONG_PRESS_THRESHOLD_MAX,
             ),
         )
+        root.put(
+            "progressHoldMs",
+            config.progressHoldMs.coerceIn(MediaDefaults.PROGRESS_HOLD_MIN, MediaDefaults.PROGRESS_HOLD_MAX),
+        )
+        root.put(
+            "blindHoldMs",
+            config.blindHoldMs.coerceIn(MediaDefaults.AUTO_LONG_PRESS_MIN, MediaDefaults.AUTO_LONG_PRESS_MAX),
+        )
+        root.put(
+            "blindSwipeTravelUnits",
+            config.blindSwipeTravelUnits.coerceIn(
+                MediaDefaults.BLIND_SWIPE_TRAVEL_MIN, MediaDefaults.BLIND_SWIPE_TRAVEL_MAX,
+            ),
+        )
+        root.put(
+            "blindSwipeMinVelocityDpPerSec",
+            config.blindSwipeMinVelocityDpPerSec.coerceIn(
+                MediaDefaults.BLIND_SWIPE_VELOCITY_MIN, MediaDefaults.BLIND_SWIPE_VELOCITY_MAX,
+            ),
+        )
+        root.put(
+            "blindSwipeMinDistanceDp",
+            config.blindSwipeMinDistanceDp.coerceIn(
+                MediaDefaults.BLIND_SWIPE_DISTANCE_MIN, MediaDefaults.BLIND_SWIPE_DISTANCE_MAX,
+            ),
+        )
         val profiles = JSONArray()
         config.profiles.forEach { profile ->
             val p = JSONObject()
@@ -68,6 +94,7 @@ object MediaProfileJson {
         if (binding.macroStepX != 0) o.put("macroStepX", binding.macroStepX)
         if (binding.macroStepY != 0) o.put("macroStepY", binding.macroStepY)
         if (binding.macroSteps != 0) o.put("macroSteps", binding.macroSteps)
+        if (binding.macroContinuous) o.put("macroContinuous", true)
         return o
     }
 
@@ -127,6 +154,22 @@ object MediaProfileJson {
             "longPressThresholdMs",
             MediaDefaults.LONG_PRESS_THRESHOLD_DEFAULT,
         ).coerceIn(MediaDefaults.LONG_PRESS_THRESHOLD_MIN, MediaDefaults.LONG_PRESS_THRESHOLD_MAX)
+        val progressHoldMs = root.optInt("progressHoldMs", MediaDefaults.PROGRESS_HOLD_DEFAULT)
+            .coerceIn(MediaDefaults.PROGRESS_HOLD_MIN, MediaDefaults.PROGRESS_HOLD_MAX)
+        val blindHoldMs = root.optInt("blindHoldMs", MediaDefaults.BLIND_HOLD_DEFAULT)
+            .coerceIn(MediaDefaults.AUTO_LONG_PRESS_MIN, MediaDefaults.AUTO_LONG_PRESS_MAX)
+        val blindSwipeTravelUnits = root.optInt(
+            "blindSwipeTravelUnits",
+            MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT,
+        ).coerceIn(MediaDefaults.BLIND_SWIPE_TRAVEL_MIN, MediaDefaults.BLIND_SWIPE_TRAVEL_MAX)
+        val blindSwipeMinVelocityDpPerSec = root.optInt(
+            "blindSwipeMinVelocityDpPerSec",
+            MediaDefaults.BLIND_SWIPE_VELOCITY_DEFAULT,
+        ).coerceIn(MediaDefaults.BLIND_SWIPE_VELOCITY_MIN, MediaDefaults.BLIND_SWIPE_VELOCITY_MAX)
+        val blindSwipeMinDistanceDp = root.optInt(
+            "blindSwipeMinDistanceDp",
+            MediaDefaults.BLIND_SWIPE_DISTANCE_DEFAULT,
+        ).coerceIn(MediaDefaults.BLIND_SWIPE_DISTANCE_MIN, MediaDefaults.BLIND_SWIPE_DISTANCE_MAX)
 
         if (strict) {
             // 旧版内置系统/短视频预设刷新为最新默认（能力矩阵与整页翻页键修正）；
@@ -139,6 +182,11 @@ object MediaProfileJson {
                 // 并补齐快退/快进、倍速、亮度绑定。
                 MediaDefaults.SHORT_VIDEO_ID -> {
                     val latest = latestDefaults[MediaDefaults.SHORT_VIDEO_ID]
+                    latest == null || profile.bindings != latest.bindings
+                }
+                // 旧番茄型内置默认（滚轮上下条、按住左键不拖动、短促宏）刷新为自动补长按宏。
+                MediaDefaults.FANQIE_DRAMA_ID -> {
+                    val latest = latestDefaults[MediaDefaults.FANQIE_DRAMA_ID]
                     latest == null || profile.bindings != latest.bindings
                 }
                 // 旧系统默认绑定了视频全屏/快退快进/亮度/换源/倍速，或主键不是系统媒体键。
@@ -185,6 +233,11 @@ object MediaProfileJson {
                 forceShowAll = forceShowAll,
                 watchdogMillis = watchdogMillis,
                 longPressThresholdMs = longPressThresholdMs,
+                progressHoldMs = progressHoldMs,
+                blindHoldMs = blindHoldMs,
+                blindSwipeTravelUnits = blindSwipeTravelUnits,
+                blindSwipeMinVelocityDpPerSec = blindSwipeMinVelocityDpPerSec,
+                blindSwipeMinDistanceDp = blindSwipeMinDistanceDp,
             )
         } else {
             migrateLegacy(
@@ -196,6 +249,11 @@ object MediaProfileJson {
                 forceShowAll = forceShowAll,
                 watchdogMillis = watchdogMillis,
                 longPressThresholdMs = longPressThresholdMs,
+                progressHoldMs = progressHoldMs,
+                blindHoldMs = blindHoldMs,
+                blindSwipeTravelUnits = blindSwipeTravelUnits,
+                blindSwipeMinVelocityDpPerSec = blindSwipeMinVelocityDpPerSec,
+                blindSwipeMinDistanceDp = blindSwipeMinDistanceDp,
             )
         }
     }
@@ -238,6 +296,11 @@ object MediaProfileJson {
         forceShowAll: Boolean,
         watchdogMillis: Int,
         longPressThresholdMs: Int,
+        progressHoldMs: Int,
+        blindHoldMs: Int,
+        blindSwipeTravelUnits: Int,
+        blindSwipeMinVelocityDpPerSec: Int,
+        blindSwipeMinDistanceDp: Int,
     ): MediaProfileConfig {
         val defaults = MediaDefaults.defaultProfiles()
         val defaultIds = defaults.mapTo(mutableSetOf()) { it.id }
@@ -317,6 +380,11 @@ object MediaProfileJson {
             forceShowAll = forceShowAll,
             watchdogMillis = watchdogMillis,
             longPressThresholdMs = longPressThresholdMs,
+            progressHoldMs = progressHoldMs,
+            blindHoldMs = blindHoldMs,
+            blindSwipeTravelUnits = blindSwipeTravelUnits,
+            blindSwipeMinVelocityDpPerSec = blindSwipeMinVelocityDpPerSec,
+            blindSwipeMinDistanceDp = blindSwipeMinDistanceDp,
         )
     }
 
@@ -350,6 +418,7 @@ object MediaProfileJson {
             macroStepX = o.optInt("macroStepX", 0),
             macroStepY = o.optInt("macroStepY", 0),
             macroSteps = o.optInt("macroSteps", 0),
+            macroContinuous = o.optBoolean("macroContinuous", false),
         )
     }
 
@@ -417,6 +486,8 @@ object MediaProfileJson {
                 steps = if (previous.channel == MediaChannel.MOUSE_MACRO) previous.macroSteps else MediaDefaults.MACRO_STEPS_DEFAULT,
                 intervalMs = if (previous.channel == MediaChannel.MOUSE_MACRO) previous.repeatIntervalMs
                     else MediaDefaults.MACRO_INTERVAL_DEFAULT,
+                continuous = if (previous.channel == MediaChannel.MOUSE_MACRO) previous.macroContinuous
+                    else action == MediaAction.SPEED && MediaDefaults.shortFlavorOf(profile) == ShortVideoFlavor.KUAISHOU,
             )
         }
     }

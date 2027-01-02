@@ -88,6 +88,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -122,6 +123,7 @@ import dev.arnv.bluke.RemoteVolumeKeyHost
 import dev.arnv.bluke.bluetooth.BluetoothKeyboardManager
 import dev.arnv.bluke.bluetooth.ConsumerControl
 import dev.arnv.bluke.bluetooth.InputOwner
+import dev.arnv.bluke.media.ActionBinding
 import dev.arnv.bluke.media.MediaAction
 import dev.arnv.bluke.media.MediaActionController
 import dev.arnv.bluke.media.MediaChannel
@@ -330,10 +332,21 @@ internal fun MediaPresentationView(
     val configuration = LocalConfiguration.current
     val hostFamily = resolveHostFamily(mediaConfig.manualHost, connectedDeviceName)
     val activeProfile = mediaConfig.activeProfile(hostFamily)
-    val gestureConfig = remember(mediaConfig.gestureSensitivity, mediaConfig.longPressThresholdMs) {
+    val gestureConfig = remember(
+        mediaConfig.gestureSensitivity,
+        mediaConfig.longPressThresholdMs,
+        mediaConfig.blindHoldMs,
+        mediaConfig.blindSwipeTravelUnits,
+        mediaConfig.blindSwipeMinVelocityDpPerSec,
+        mediaConfig.blindSwipeMinDistanceDp,
+    ) {
         MediaGestureConfig(
             sensitivity = mediaConfig.gestureSensitivity,
             longPressMinMs = mediaConfig.longPressThresholdMs.toLong(),
+            blindHoldMs = mediaConfig.blindHoldMs,
+            blindSwipeTravelUnits = mediaConfig.blindSwipeTravelUnits,
+            blindSwipeMinVelocityDpPerSec = mediaConfig.blindSwipeMinVelocityDpPerSec,
+            blindSwipeMinDistanceDp = mediaConfig.blindSwipeMinDistanceDp,
         )
     }
     val mediaScope = rememberCoroutineScope()
@@ -358,6 +371,13 @@ internal fun MediaPresentationView(
                 )
                 override fun sendMouseDrag(dx: Int, dy: Int) = btManager.sendMouseReport(
                     buttons = 1,
+                    x = dx.coerceIn(-127, 127).toByte(),
+                    y = dy.coerceIn(-127, 127).toByte(),
+                    wheel = 0,
+                    owner = InputOwner.MEDIA,
+                )
+                override fun sendMouseMove(dx: Int, dy: Int) = btManager.sendMouseReport(
+                    buttons = 0,
                     x = dx.coerceIn(-127, 127).toByte(),
                     y = dy.coerceIn(-127, 127).toByte(),
                     wheel = 0,
@@ -408,6 +428,14 @@ internal fun MediaPresentationView(
     }
     LaunchedEffect(mediaConfig.watchdogMillis) {
         mediaController.setWatchdogMillis(mediaConfig.watchdogMillis.toLong())
+    }
+    LaunchedEffect(mediaConfig.progressHoldMs) {
+        mediaController.setProgressHoldMs(mediaConfig.progressHoldMs)
+    }
+    val updateShortBinding: (MediaAction, (ActionBinding) -> ActionBinding) -> Unit = { action, transform ->
+        val current = mediaConfig.activeProfile(hostFamily)
+        val updated = transform(current.binding(action))
+        mediaConfig = mediaStore.saveBindingEdit(mediaConfig, current.id, action, updated)
     }
     LaunchedEffect(isConnected, connectedAddress) {
         mediaController.releaseAll()
@@ -640,6 +668,7 @@ internal fun MediaPresentationView(
                             mediaController = mediaController,
                             editMode = editMode,
                             onRepair = { repairTarget = it },
+                            onUpdateBinding = updateShortBinding,
                             modifier = Modifier.fillMaxSize().zIndex(1f),
                         )
                     }
@@ -687,6 +716,7 @@ internal fun MediaPresentationView(
                             gestureEnabled = mediaConfig.gestureEnabled,
                             onToggleGesture = toggleGesture,
                             onRepair = { repairTarget = it },
+                            onUpdateBinding = updateShortBinding,
                             modifier = Modifier.fillMaxSize().zIndex(1f),
                         )
                     }
@@ -972,6 +1002,7 @@ private fun MultimediaControlCanvas(
     mediaController: MediaActionController,
     editMode: Boolean,
     onRepair: (MediaAction) -> Unit,
+    onUpdateBinding: (MediaAction, (ActionBinding) -> ActionBinding) -> Unit,
     modifier: Modifier,
 ) {
     BoxWithConstraints(
@@ -1031,6 +1062,15 @@ private fun MultimediaControlCanvas(
                 profile = profile,
                 mediaController = mediaController,
                 editMode = editMode,
+                onSpeedTravelDelta = { delta ->
+                    onUpdateBinding(MediaAction.SPEED) { b ->
+                        if (b.channel == MediaChannel.MOUSE_MACRO) {
+                            b.copy(macroSteps = (b.macroSteps + delta).coerceIn(1, MediaDefaults.MACRO_STEPS_MAX))
+                        } else {
+                            b
+                        }
+                    }
+                },
                 modifier = Modifier
                     .weight(if (posture == MultimediaPosture.LANDSCAPE) 0.975f else 1.08f)
                     .fillMaxHeight(),
@@ -1186,6 +1226,7 @@ private fun MultimediaPointerDeck(
     profile: MediaProfile,
     mediaController: MediaActionController,
     editMode: Boolean,
+    onSpeedTravelDelta: (Int) -> Unit,
     modifier: Modifier,
 ) {
     val gap = if (compact) 7.dp else 8.dp
@@ -1210,7 +1251,22 @@ private fun MultimediaPointerDeck(
                     FanqieSpeedLockBar(mediaController, compact = true, modifier = Modifier.fillMaxWidth())
                 }
                 if (flavor == ShortVideoFlavor.KUAISHOU && !editMode) {
-                    KuaishouProgressSlider(mediaController, compact = true, modifier = Modifier.fillMaxWidth())
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(if (compact) 44.dp else 52.dp),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        KuaishouSpeedTravelSlider(
+                            steps = profile.binding(MediaAction.SPEED).macroSteps,
+                            onDelta = onSpeedTravelDelta,
+                            compact = true,
+                            modifier = Modifier.width(40.dp).fillMaxHeight(),
+                        )
+                        KuaishouProgressSlider(
+                            mediaController,
+                            compact = true,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
                 }
                 MouseButtonRow(btManager, Modifier.fillMaxWidth().height(mouseThickness), gap, triggerVibration, mouseSoundPlayer)
             }
@@ -1235,7 +1291,22 @@ private fun MultimediaPointerDeck(
                     FanqieSpeedLockBar(mediaController, compact = true, modifier = Modifier.fillMaxWidth())
                 }
                 if (flavor == ShortVideoFlavor.KUAISHOU && !editMode) {
-                    KuaishouProgressSlider(mediaController, compact = true, modifier = Modifier.fillMaxWidth())
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(if (compact) 44.dp else 52.dp),
+                        horizontalArrangement = Arrangement.spacedBy(gap),
+                    ) {
+                        KuaishouSpeedTravelSlider(
+                            steps = profile.binding(MediaAction.SPEED).macroSteps,
+                            onDelta = onSpeedTravelDelta,
+                            compact = true,
+                            modifier = Modifier.width(40.dp).fillMaxHeight(),
+                        )
+                        KuaishouProgressSlider(
+                            mediaController,
+                            compact = true,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
                 }
             }
             MouseButtonColumn(btManager, Modifier.width(mouseThickness).fillMaxHeight(), gap, triggerVibration, mouseSoundPlayer)
@@ -1244,8 +1315,70 @@ private fun MultimediaPointerDeck(
 }
 
 /**
- * 快手型短剧的进度拖动滑块：按住立即按下左键并保持；左右相对位移持续发鼠标水平移动；
- * 松手立即补发左键释放，滑块回到中间初始位置。纯 HID 无法知道主机进度，未验证。
+ * 快手型竖向滑块：上下拖动调整倍速行程（拖动步数），只改行程参数，不锁定倍速。
+ */
+@Composable
+private fun KuaishouSpeedTravelSlider(
+    steps: Int,
+    onDelta: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val currentOnDelta by rememberUpdatedState(onDelta)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(RemoteTouchpadColor)
+            .border(1.dp, MediaBorderColor, RoundedCornerShape(8.dp))
+            .testTag("kuaishou_speed_travel_slider")
+            .semantics { contentDescription = "竖向滑块调倍速行程，当前${steps}步，不锁定" }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    var lastY = down.position.y
+                    var accum = 0f
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.count { it.pressed } > 1) break
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || !change.pressed) break
+                            accum += change.position.y - lastY
+                            lastY = change.position.y
+                            val threshold = 24f
+                            while (accum > threshold) {
+                                currentOnDelta(+1)
+                                accum -= threshold
+                            }
+                            while (accum < -threshold) {
+                                currentOnDelta(-1)
+                                accum += threshold
+                            }
+                        }
+                    } finally {
+                        // 仅调整行程参数，不发送任何按键，也不改变锁定状态。
+                    }
+                }
+            },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("行程", color = RemoteMutedColor, fontSize = if (compact) 6.sp else 7.sp, maxLines = 1)
+        Text(
+            "${steps}步",
+            color = RemoteContentColor,
+            fontSize = if (compact) 8.sp else 9.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 快手型短剧的进度拖动滑块：按住立即按下左键并保持，先自动补长按，随后左右相对位移发鼠标水平移动；
+ * 松手立即补发左键释放并做鼠标归位补偿，滑块回到中间初始位置。纯 HID 无法知道主机进度，未验证。
  */
 @Composable
 private fun KuaishouProgressSlider(
@@ -1624,7 +1757,8 @@ private fun MultimediaMediaActionButton(
             contentColor = RemoteContentColor,
             enabled = enabled,
             onPressFeedback = { if (enabled) triggerVibration(15) },
-            onLongPress = if (enabled) onLongPress else null,
+            // 已取消长按进入编辑：只能通过顶部“编辑”按钮进入编辑/修改。
+            onLongPress = null,
             onPressedChange = { pressed ->
                 if (editMode) {
                     if (pressed) onLongPress()
@@ -1944,6 +2078,7 @@ private fun MultimediaPortraitControls(
     gestureEnabled: Boolean,
     onToggleGesture: () -> Unit,
     onRepair: (MediaAction) -> Unit,
+    onUpdateBinding: (MediaAction, (ActionBinding) -> ActionBinding) -> Unit,
     modifier: Modifier,
 ) {
     val bottomModes = listOf("触控板/滚轮", "方向盘/确认", "盲操手势区")
@@ -2052,10 +2187,31 @@ private fun MultimediaPortraitControls(
         ) {
             Column(Modifier.fillMaxSize().padding(8.dp)) {
                 if (MediaDefaults.shortFlavorOf(profile) == ShortVideoFlavor.KUAISHOU && !editMode) {
-                    KuaishouProgressSlider(
-                        mediaController = mediaController,
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                    )
+                    val speedSteps = profile.binding(MediaAction.SPEED).macroSteps
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(44.dp).padding(bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        KuaishouSpeedTravelSlider(
+                            steps = speedSteps,
+                            onDelta = { delta ->
+                                onUpdateBinding(MediaAction.SPEED) { b ->
+                                    if (b.channel == MediaChannel.MOUSE_MACRO) {
+                                        b.copy(macroSteps = (b.macroSteps + delta).coerceIn(1, MediaDefaults.MACRO_STEPS_MAX))
+                                    } else {
+                                        b
+                                    }
+                                }
+                            },
+                            compact = true,
+                            modifier = Modifier.width(40.dp).fillMaxHeight(),
+                        )
+                        KuaishouProgressSlider(
+                            mediaController = mediaController,
+                            compact = true,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f)) {
                 when (bottomMode) {
@@ -2144,7 +2300,8 @@ private fun MultimediaGridActionButton(
             contentColor = RemoteContentColor,
             enabled = enabled,
             onPressFeedback = { if (enabled) triggerVibration(15) },
-            onLongPress = if (enabled) onRepair else null,
+            // 已取消长按进入编辑：只能通过顶部“编辑”按钮进入编辑/修改。
+            onLongPress = null,
             onPressedChange = { pressed ->
                 if (editMode) {
                     if (pressed) onRepair()
@@ -2371,6 +2528,7 @@ private fun PortraitGesturePanel(
                 controller = controller,
                 triggerVibration = triggerVibration,
                 profile = profile,
+                blind = true,
                 modifier = Modifier.fillMaxSize(),
             ) {
                 Column(

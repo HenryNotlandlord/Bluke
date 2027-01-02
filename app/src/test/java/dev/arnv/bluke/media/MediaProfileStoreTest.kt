@@ -3,6 +3,7 @@ package dev.arnv.bluke.media
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import dev.arnv.bluke.ui.KeyboardLayouts
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -34,6 +35,11 @@ class MediaProfileStoreTest {
                 forceShowAll = true,
                 watchdogMillis = 7_000,
                 longPressThresholdMs = 600,
+                progressHoldMs = 1_400,
+                blindHoldMs = 1_200,
+                blindSwipeTravelUnits = 64,
+                blindSwipeMinVelocityDpPerSec = 650,
+                blindSwipeMinDistanceDp = 44,
             )
             .withProfile(
                 MediaDefaults.defaultConfig().profiles.first { it.id == MediaDefaults.WEB_ID }
@@ -68,6 +74,11 @@ class MediaProfileStoreTest {
         assertEquals(1.4f, decoded.gestureSensitivity, 0.001f)
         assertEquals(7_000, decoded.watchdogMillis)
         assertEquals(600, decoded.longPressThresholdMs)
+        assertEquals(1_400, decoded.progressHoldMs)
+        assertEquals(1_200, decoded.blindHoldMs)
+        assertEquals(64, decoded.blindSwipeTravelUnits)
+        assertEquals(650, decoded.blindSwipeMinVelocityDpPerSec)
+        assertEquals(44, decoded.blindSwipeMinDistanceDp)
         assertEquals(MediaDefaults.WEB_ID, decoded.activeProfileId(HostFamily.IOS))
         assertEquals(MediaDefaults.KEKE_SCRIPT_ID, decoded.activeProfileId(HostFamily.WINDOWS))
         assertEquals(config.profiles.map { it.id }, decoded.profiles.map { it.id })
@@ -436,12 +447,12 @@ class MediaProfileStoreTest {
         assertFalse(web.binding(MediaAction.SOURCE_SWITCH).isBound)
         assertFalse(web.binding(MediaAction.SPEED).isBound)
         val short = decoded.profileById(MediaDefaults.SHORT_VIDEO_ID)!!
-        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.NEXT).channel)
-        assertEquals(-MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.NEXT).wheelSteps)
-        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.NEXT).repeatIntervalMs)
-        assertEquals(MediaChannel.WHEEL, short.binding(MediaAction.PREV).channel)
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, short.binding(MediaAction.PREV).wheelSteps)
-        assertEquals(MediaDefaults.WHEEL_INTERVAL_DEFAULT, short.binding(MediaAction.PREV).repeatIntervalMs)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.NEXT).channel)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, short.binding(MediaAction.NEXT).macroHoldMs)
+        assertTrue(short.binding(MediaAction.NEXT).macroStepY < 0)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.PREV).channel)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, short.binding(MediaAction.PREV).macroHoldMs)
+        assertTrue(short.binding(MediaAction.PREV).macroStepY > 0)
         assertEquals(MediaChannel.MOUSE_CLICK, short.binding(MediaAction.PLAY_PAUSE).channel)
         assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.REWIND).channel)
         assertTrue(short.binding(MediaAction.REWIND).macroStepX < 0)
@@ -452,7 +463,9 @@ class MediaProfileStoreTest {
         // 旧配置里没有番茄型短剧预设时自动补上，旧自定义副本保持。
         val fanqie = decoded.profileById(MediaDefaults.FANQIE_DRAMA_ID)!!
         assertEquals(MediaChannel.MOUSE_MACRO, fanqie.binding(MediaAction.TEMP_SPEED).channel)
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, fanqie.binding(MediaAction.TEMP_SPEED).macroHoldMs)
         assertEquals(MediaChannel.MOUSE_MACRO, fanqie.binding(MediaAction.LOCK_SPEED).channel)
+        assertEquals(MediaDefaults.FANQIE_SPEED_TRAVEL_STEPS, fanqie.binding(MediaAction.LOCK_SPEED).macroSteps)
         assertEquals(MediaChannel.MOUSE_MACRO, fanqie.binding(MediaAction.CANCEL_SPEED).channel)
         assertEquals(0x70, short.binding(MediaAction.BRIGHTNESS_DOWN).consumerUsage)
         val system = decoded.profileById(MediaDefaults.SYSTEM_ID)!!
@@ -524,20 +537,19 @@ class MediaProfileStoreTest {
         val builtIn = start.profileById(MediaDefaults.SHORT_VIDEO_ID)!!
         assertFalse(builtIn.binding(MediaAction.NEXT).wheelSteps > 0)
 
-        // “没反应，换下一个”：下一条从滚轮向下切到反向滚轮向上；首次修改生成自定义副本并记住。
-        val reversedWheel = MediaDefaults.nextCandidate(MediaAction.NEXT, builtIn, builtIn.binding(MediaAction.NEXT))!!
+        // “没反应，换下一个”选到反向滚轮候选；首次修改生成自定义副本并记住，内置默认仍是自动补长按宏。
+        val reversedWheel = MediaDefaults.candidatesFor(MediaAction.NEXT, builtIn)
+            .first { it.channel == MediaChannel.WHEEL && it.wheelSteps > 0 }
         assertEquals(MediaChannel.WHEEL, reversedWheel.channel)
         assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, reversedWheel.wheelSteps)
         val edited = store.saveBindingEdit(start, MediaDefaults.SHORT_VIDEO_ID, MediaAction.NEXT, reversedWheel)
-        assertEquals(
-            -MediaDefaults.SHORT_WHEEL_STEPS,
-            edited.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.NEXT).wheelSteps,
-        )
+        assertEquals(MediaChannel.MOUSE_MACRO, edited.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.NEXT).channel)
+        assertTrue(edited.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.binding(MediaAction.NEXT).macroStepY < 0)
         val copy = edited.activeProfile(HostFamily.OTHER)
         assertFalse(copy.builtIn)
         assertEquals(MediaDefaults.SHORT_VIDEO_ID, copy.baseProfileId)
         assertEquals(reversedWheel, copy.binding(MediaAction.NEXT))
-        assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, copy.binding(MediaAction.PREV).wheelSteps)
+        assertTrue(copy.binding(MediaAction.PREV).macroStepY > 0)
         val reloaded = MediaProfileStore(prefs).load()
         val reloadedCopy = reloaded.profileById(copy.id)!!
         assertEquals(MediaDefaults.SHORT_WHEEL_STEPS, reloadedCopy.binding(MediaAction.NEXT).wheelSteps)
@@ -552,12 +564,65 @@ class MediaProfileStoreTest {
         assertEquals(MediaChannel.CONSUMER, savedSeek.channel)
         assertEquals(0xB4, savedSeek.consumerUsage)
 
-        // 恢复默认回到长行程滚轮。
+        // 恢复默认回到自动补长按后上滑的鼠标宏。
         val restored = store.restoreBinding(editedSeek, copy.id, MediaAction.NEXT)
         assertEquals(
-            MediaDefaults.wheel(-MediaDefaults.SHORT_WHEEL_STEPS),
+            MediaDefaults.defaultBindingFor(MediaAction.NEXT, copy),
             restored.profileById(copy.id)!!.binding(MediaAction.NEXT),
         )
+        assertEquals(MediaChannel.MOUSE_MACRO, restored.profileById(copy.id)!!.binding(MediaAction.NEXT).channel)
+    }
+
+    @Test
+    fun legacyV3JsonWithoutNewShortVideoFieldsReadsWithSafeDefaults() {
+        val defaults = MediaDefaults.defaultConfig()
+        val customLegacy = defaults.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.copy(
+            id = "custom_legacy_short",
+            name = "旧版副本",
+            category = ProfileCategory.CUSTOM,
+            builtIn = false,
+            baseProfileId = MediaDefaults.SHORT_VIDEO_ID,
+            bindings = defaults.profileById(MediaDefaults.SHORT_VIDEO_ID)!!.bindings +
+                (MediaAction.SPEED to MediaDefaults.mouseMacro(holdMs = 900, stepY = -3, steps = 2)),
+        )
+        val json = MediaProfileJson.encode(defaults.withAddedProfile(customLegacy))
+        // 模拟旧版 v3 JSON：没有新增的进度补长按与盲操参数，也没有 macroContinuous 字段。
+        val root = JSONObject(json)
+        listOf(
+            "progressHoldMs",
+            "blindHoldMs",
+            "blindSwipeTravelUnits",
+            "blindSwipeMinVelocityDpPerSec",
+            "blindSwipeMinDistanceDp",
+        ).forEach { root.remove(it) }
+        val profiles = root.getJSONArray("profiles")
+        for (i in 0 until profiles.length()) {
+            val bindings = profiles.getJSONObject(i).optJSONObject("bindings") ?: continue
+            val keys = bindings.keys()
+            val names = mutableListOf<String>()
+            while (keys.hasNext()) names += keys.next()
+            names.forEach { name ->
+                val binding = bindings.optJSONObject(name) ?: return@forEach
+                binding.remove("macroContinuous")
+            }
+        }
+        val stripped = root.toString()
+        val decoded = MediaProfileJson.decode(stripped).getOrThrow()
+        assertEquals(3, decoded.schemaVersion)
+        assertEquals(MediaDefaults.PROGRESS_HOLD_DEFAULT, decoded.progressHoldMs)
+        assertEquals(MediaDefaults.BLIND_HOLD_DEFAULT, decoded.blindHoldMs)
+        assertEquals(MediaDefaults.BLIND_SWIPE_TRAVEL_DEFAULT, decoded.blindSwipeTravelUnits)
+        assertEquals(MediaDefaults.BLIND_SWIPE_VELOCITY_DEFAULT, decoded.blindSwipeMinVelocityDpPerSec)
+        assertEquals(MediaDefaults.BLIND_SWIPE_DISTANCE_DEFAULT, decoded.blindSwipeMinDistanceDp)
+        val short = decoded.profileById(MediaDefaults.SHORT_VIDEO_ID)!!
+        assertEquals(MediaDefaults.AUTO_LONG_PRESS_DEFAULT, short.binding(MediaAction.NEXT).macroHoldMs)
+        assertEquals(MediaChannel.MOUSE_MACRO, short.binding(MediaAction.NEXT).channel)
+        // 旧内置短视频按最新默认刷新：快手倍速默认长按持续（松开即停）。
+        assertTrue(short.binding(MediaAction.SPEED).macroContinuous)
+        // 自定义副本缺少 macroContinuous 时安全默认 false，不会误持续按住。
+        val customDecoded = decoded.profileById("custom_legacy_short")!!
+        assertFalse(customDecoded.binding(MediaAction.SPEED).macroContinuous)
+        assertEquals(900, customDecoded.binding(MediaAction.SPEED).macroHoldMs)
     }
 
     @Test
